@@ -1,0 +1,6 @@
+[submodule "deps/descriptivejs"]
+	path = deps/descriptivejs
+	url = https://github.com/alexstanciu-1/descriptivejs.git
+[submodule "deps/omi-frame"]
+	path = deps/omi-frame
+	url = https://github.com/alexstanciu-1/omi-frame.git
