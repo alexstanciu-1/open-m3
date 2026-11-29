@@ -527,8 +527,8 @@ Purpose: reduce the rule sheet into the smallest practical checklist for the cur
 
 Primary code paths:
 
-- [base/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/model_assembler.phs)
-- [base/db/structure_builder.phs](/home/alexv/__AI/open_m3/open_m3_01/base/db/structure_builder.phs)
+- [base/orm/assemble/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/assemble/model_assembler.phs)
+- [base/orm/db/structure_builder.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/db/structure_builder.phs)
 
 ### A. Materialization Classification In `model_assembler`
 

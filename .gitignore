@@ -11,3 +11,5 @@ Thumbs.db
 **/.asan*/
 .dev-deploy/
 /base/nbproject/
+/materializers/nbproject/private/
+/samples/invoice_project/nbproject/private/

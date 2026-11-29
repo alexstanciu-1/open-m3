@@ -1,0 +1,75 @@
+{
+  "target": "pwa",
+  "engine": {
+    "mode": "remote-backend",
+    "required": true,
+    "runtime": "regular-php",
+    "note": "Invoice sample loads invoice data from a PHP backend backed by MariaDB."
+  },
+  "backend": {
+    "kind": "remote-php",
+    "mode": "remote-backend",
+    "access": "remote-only",
+    "uiBoundary": "app-backend",
+    "remoteBackendAccess": "via-app-backend",
+    "baseUrl": "./api",
+    "persistence": "mariadb",
+    "apiRouting": {
+      "uiBoundary": "app-backend",
+      "defaultTarget": "app-backend",
+      "remoteBackendAccess": "via-app-backend",
+      "routes": {
+        "db/invoice": {
+          "path": "db/invoice",
+          "target": "app-backend",
+          "kind": "db",
+          "model": "Invoice"
+        },
+        "db/customer": {
+          "path": "db/customer",
+          "target": "app-backend",
+          "kind": "db",
+          "model": "Customer",
+          "methods": [
+            "POST"
+          ]
+        },
+        "db/customers": {
+          "path": "db/customers",
+          "target": "app-backend",
+          "kind": "db",
+          "model": "Customer",
+          "methods": [
+            "GET"
+          ]
+        },
+        "process/place-order": {
+          "path": "process/place-order",
+          "target": "app-backend",
+          "kind": "process",
+          "process": "place-order"
+        }
+      }
+    },
+    "orm": {
+      "adapter": "omi-frame",
+      "access": "remote-only",
+      "remoteOnly": true,
+      "mode": "temporary-compatibility",
+      "database": "openm3_invoice_project"
+    }
+  },
+  "capabilities": {
+    "localPersistence": "none",
+    "filesystem": "none",
+    "projectAccess": "none",
+    "nativeDialogs": false,
+    "notifications": "none",
+    "offline": "none",
+    "diagnostics": [
+      "console",
+      "runtime-panel",
+      "backend-json"
+    ]
+  }
+}

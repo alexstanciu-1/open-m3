@@ -1,0 +1,27 @@
+{
+  "model": "OrderItem",
+  "namespace": "Omi\\OpenM3\\OrderToInvoice",
+  "storage": {
+    "table": "OrderItems"
+  },
+  "captionProperties": [
+    "Id",
+    "Description"
+  ],
+  "properties": {
+    "OrderId": {
+      "type": "integer",
+      "required": true
+    },
+    "Description": {
+      "type": "string",
+      "required": true
+    },
+    "Quantity": {
+      "type": "float"
+    },
+    "UnitPrice": {
+      "type": "decimal"
+    }
+  }
+}

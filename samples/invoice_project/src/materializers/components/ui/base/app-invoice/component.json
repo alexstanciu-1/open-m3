@@ -1,0 +1,15 @@
+{
+  "name": "invoice.ui.base.app",
+  "layer": "ui",
+  "order": 120,
+  "targets": ["pwa"],
+  "files": "files",
+  "pathMappings": {
+    "./": "app/ui/main/"
+  },
+  "requires": ["ui.base.app"],
+  "provides": [
+    "invoice.ui.component",
+    "invoice.ui.styles"
+  ]
+}

@@ -1,12 +1,13 @@
 {
     "target": "pwa",
     "engine": {
-        "mode": "none",
-        "required": false,
-        "note": "Hello World uses a local mock adapter action."
+        "mode": "remote-backend",
+        "required": true,
+        "runtime": "regular-php",
+        "note": "Hello World PWA loads Greeting data from a local PHP backend backed by MariaDB."
     },
     "capabilities": {
-        "localPersistence": "none",
+        "localPersistence": "mariadb",
         "filesystem": "none",
         "projectAccess": "none",
         "nativeDialogs": false,
@@ -14,7 +15,16 @@
         "offline": "none",
         "diagnostics": [
             "console",
-            "runtime-panel"
+            "runtime-panel",
+            "backend-json"
         ]
+    },
+    "backend": {
+        "kind": "remote-php",
+        "orm": {
+            "adapter": "omi-frame",
+            "mode": "temporary-compatibility",
+            "database": "openm3_hello_world"
+        }
     }
 }

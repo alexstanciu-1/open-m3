@@ -1,0 +1,14 @@
+{
+  "name": "host.webview.simplecpp.common",
+  "layer": "host",
+  "order": 40,
+  "targets": ["webview-any"],
+  "files": "files",
+  "pathMappings": {
+    "./": "host/"
+  },
+  "requires": ["app.webview"],
+  "provides": [
+    "simplecpp.prism"
+  ]
+}

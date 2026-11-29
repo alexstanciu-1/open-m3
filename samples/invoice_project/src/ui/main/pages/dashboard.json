@@ -1,0 +1,101 @@
+{
+  "type": "view",
+  "id": "invoice_dashboard_page",
+  "layout": "stack",
+  "show": "viewModel.currentPage === 'dashboard'",
+  "children": [
+    {
+      "type": "text",
+      "id": "dashboard_section_title",
+      "variant": "title",
+      "text": "Projects"
+    },
+    {
+      "type": "view",
+      "id": "dashboard_workspace_card",
+      "layout": "stack",
+      "children": [
+        {
+          "type": "text",
+          "id": "dashboard_workspace_name",
+          "text": "invoice_project"
+        },
+        {
+          "type": "text",
+          "id": "dashboard_workspace_path",
+          "text": "Open M3 sample app"
+        },
+        {
+          "type": "text",
+          "id": "dashboard_workspace_status",
+          "text": {
+            "bind": "viewModel.status"
+          },
+          "placeholder": "Status"
+        }
+      ]
+    },
+    {
+      "type": "view",
+      "id": "dashboard_summary_list",
+      "layout": "stack",
+      "children": [
+        {
+          "type": "text",
+          "id": "dashboard_invoice_summary",
+          "text": {
+            "bind": "`${viewModel.invoice.number || 'Invoice'} \u00b7 ${viewModel.invoice.totalText || 'Loading'}`"
+          },
+          "placeholder": "Invoice summary"
+        },
+        {
+          "type": "text",
+          "id": "dashboard_customer_summary",
+          "text": {
+            "bind": "`${viewModel.customerCount} customers`"
+          },
+          "placeholder": "Customers"
+        },
+        {
+          "type": "text",
+          "id": "dashboard_invoice_item_summary",
+          "text": {
+            "bind": "`${viewModel.invoiceItemCount} invoice items`"
+          },
+          "placeholder": "Invoice items"
+        }
+      ]
+    },
+    {
+      "type": "list",
+      "id": "invoice_items",
+      "each": {
+        "items": "viewModel.invoice.items",
+        "item": "item",
+        "key": "item.id"
+      },
+      "empty": "No invoice lines loaded.",
+      "children": [
+        {
+          "type": "include",
+          "component": "invoice_line",
+          "props": {
+            "line": {
+              "bind": "item"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "button",
+      "id": "invoice_reload",
+      "label": "Refresh",
+      "on": {
+        "click": {
+          "action": "invoice.load"
+        }
+      }
+    }
+  ]
+}

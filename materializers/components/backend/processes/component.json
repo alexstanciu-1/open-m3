@@ -1,0 +1,13 @@
+{
+  "name": "backend.processes",
+  "layer": "backend",
+  "order": 25,
+  "targets": ["*"],
+  "files": "files",
+  "pathMappings": {
+    "./": "backend/processes/"
+  },
+  "provides": [
+    "process.runtime.php"
+  ]
+}

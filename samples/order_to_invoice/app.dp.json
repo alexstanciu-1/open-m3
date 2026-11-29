@@ -1,0 +1,10 @@
+{
+  "name": "order_to_invoice",
+  "title": "Order To Invoice",
+  "version": 1,
+  "description": "End-to-end process-oriented sample: place order, confirm it, then issue an invoice.",
+  "targets": [
+    "pwa"
+  ],
+  "entryUi": "main"
+}

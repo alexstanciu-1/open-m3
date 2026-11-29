@@ -1,0 +1,90 @@
+{
+  "kind": "openm3-ui-render-shape",
+  "version": 1,
+  "nodeType": "appMenu",
+  "renderer": "appShell.menu",
+  "source": "appShell.menu",
+  "root": {
+    "type": "view",
+    "layout": "nav",
+    "id": {
+      "fallback": ["node.id", "source.id", "app_menu"]
+    },
+    "attrs": {
+      "data-openm3-menu": {
+        "fallback": ["source.id", "node.id", "app_menu"]
+      }
+    },
+    "children": {
+      "renderer": "appMenu.items",
+      "source": "source.items",
+      "prefix": "nav"
+    }
+  },
+  "itemShapes": {
+    "group": {
+      "type": "view",
+      "layout": "stack",
+      "id": {
+        "pattern": "{prefix}_{id}"
+      },
+      "attrs": {
+        "data-openm3-menu-group": {
+          "value": "{id}"
+        }
+      },
+      "children": [
+        {
+          "type": "text",
+          "id": {
+            "pattern": "{prefix}_{id}_label"
+          },
+          "text": {
+            "fallback": ["item.label", "id"]
+          }
+        },
+        {
+          "type": "view",
+          "layout": "stack",
+          "id": {
+            "pattern": "{prefix}_{id}_items"
+          },
+          "attrs": {
+            "data-openm3-menu-level": "nested"
+          },
+          "children": {
+            "renderer": "appMenu.items",
+            "source": "item.items",
+            "prefix": "{prefix}_{id}"
+          }
+        }
+      ],
+      "passThrough": ["show", "if", "class", "className", "style"]
+    },
+    "link": {
+      "type": "link",
+      "id": {
+        "pattern": "{prefix}_{id}"
+      },
+      "label": {
+        "fallback": ["item.label", "state"]
+      },
+      "state": {
+        "fallback": ["item.state", "id"]
+      },
+      "path": {
+        "fallback": ["item.path"],
+        "defaultPattern": "./{state}"
+      },
+      "class": {
+        "is-active": "viewModel.currentPage === {stateLiteral}"
+      },
+      "attrs": {
+        "aria-current": {
+          "bindPattern": "viewModel.currentPage === {stateLiteral} ? 'page' : 'false'"
+        }
+      },
+      "passThrough": ["show", "if", "className", "style"]
+    }
+  }
+}

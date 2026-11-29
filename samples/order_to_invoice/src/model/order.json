@@ -1,0 +1,33 @@
+{
+  "model": "Order",
+  "namespace": "Omi\\OpenM3\\OrderToInvoice",
+  "storage": {
+    "table": "Orders"
+  },
+  "captionProperties": [
+    "Id",
+    "Number"
+  ],
+  "properties": {
+    "Number": {
+      "type": "string",
+      "required": true
+    },
+    "CustomerName": {
+      "type": "string",
+      "required": true
+    },
+    "Status": {
+      "type": "string",
+      "required": true
+    },
+    "PlacedAt": {
+      "type": "datetime",
+      "nullable": true
+    },
+    "ConfirmedAt": {
+      "type": "datetime",
+      "nullable": true
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "ui.base.app",
+  "layer": "ui",
+  "order": 20,
+  "targets": ["pwa", "webview-any"],
+  "files": "files",
+  "pathMappings": {
+    "./": "app/ui/main/"
+  },
+  "requires": ["ui.base.runtime-descriptivejs"],
+  "provides": [
+    "ui.ir",
+    "ui.manifest",
+    "ui.component",
+    "ui.styles",
+    "ui.routing"
+  ]
+}

@@ -1,0 +1,836 @@
+{
+  "ui": "main",
+  "version": 1,
+  "appShell": {
+    "innerContainer": {
+      "id": "invoice_root",
+      "label": "Invoice Project"
+    },
+    "menu": {
+      "id": "invoice_menu",
+      "items": [
+        {
+          "id": "dashboard",
+          "label": "Home",
+          "state": "dashboard",
+          "path": "./"
+        },
+        {
+          "id": "workspace",
+          "label": "Workspace",
+          "items": [
+            {
+              "id": "invoices",
+              "label": "Invoices",
+              "state": "invoices",
+              "path": "./invoices"
+            },
+            {
+              "id": "customers",
+              "label": {
+                "bind": "`Customers (${viewModel.customerCount})`"
+              },
+              "state": "customers",
+              "path": "./customers"
+            },
+            {
+              "id": "invoice_items",
+              "label": "Invoice Items",
+              "state": "invoiceItems",
+              "path": "./invoice-items"
+            }
+          ]
+        },
+        {
+          "id": "reports",
+          "label": "Reports",
+          "state": "reports",
+          "path": "./reports",
+          "show": "viewModel.invoice.hasItems"
+        }
+      ]
+    }
+  },
+  "viewModel": {
+    "title": "Open M3",
+    "status": "Connected to local invoice workspace.",
+    "invoice": {
+      "number": "Loading invoice...",
+      "customerName": "",
+      "issueDate": "",
+      "dueDate": "",
+      "subtotal": "",
+      "tax": "",
+      "total": "",
+      "items": [],
+      "statusClass": "invoice-empty",
+      "hasItems": false,
+      "itemCount": 0
+    },
+    "statusClass": "invoice-state-loading",
+    "editor": {
+      "customerName": "Acme Travel SRL"
+    },
+    "showAdvanced": false,
+    "highlightTotal": false,
+    "noteHtml": "<strong>MVVM note:</strong> invoice state is live.",
+    "currentPage": "dashboard",
+    "currentPageTitle": "Dashboard",
+    "currentPath": "",
+    "currentParams": {},
+    "customerForm": {
+      "name": "New Customer SRL",
+      "email": "office@example.test",
+      "taxId": "RO12345678"
+    },
+    "customerCount": 2,
+    "customers": [
+      {
+        "id": "customer-1",
+        "name": "Acme Travel SRL",
+        "email": "billing@acme-travel.test",
+        "taxId": "RO100100"
+      },
+      {
+        "id": "customer-2",
+        "name": "Velmar Drams SRL",
+        "email": "accounts@velmar.test",
+        "taxId": "RO200200"
+      }
+    ],
+    "selectedCustomerId": "customer-1",
+    "selectedCustomerName": "Acme Travel SRL",
+    "invoices": [],
+    "invoiceCount": 0,
+    "invoiceHasMore": false,
+    "invoiceItems": [],
+    "invoiceItemCount": 0,
+    "invoiceItemHasMore": false,
+    "customerHasMore": false,
+    "crud": {
+      "modalOpen": false,
+      "collection": "",
+      "mode": "add",
+      "title": "",
+      "saving": false,
+      "form": {
+        "id": "",
+        "number": "",
+        "customerName": "",
+        "issueDate": "",
+        "dueDate": "",
+        "taxRate": 0.19,
+        "name": "",
+        "email": "",
+        "taxId": "",
+        "invoiceId": 1,
+        "description": "",
+        "quantity": 1,
+        "unitPrice": 0
+      }
+    },
+    "searchPlaceholder": "Search invoices, customers, invoice items"
+  },
+  "root": {
+    "type": "view",
+    "id": "invoice_root",
+    "layout": "stack",
+    "children": [
+      {
+        "type": "view",
+        "id": "app_header",
+        "layout": "stack",
+        "children": [
+          {
+            "type": "view",
+            "id": "app_top_bar",
+            "layout": "row",
+            "children": [
+              {
+                "type": "text",
+                "id": "app_menu_icon",
+                "text": "",
+                "attrs": {
+                  "role": "button",
+                  "aria-label": "Open menu",
+                  "data-menu-action": "toggle"
+                }
+              },
+              {
+                "type": "view",
+                "id": "app_identity",
+                "layout": "stack",
+                "children": [
+                  {
+                    "type": "text",
+                    "id": "app_title",
+                    "variant": "title",
+                    "text": {
+                      "bind": "viewModel.title"
+                    },
+                    "placeholder": "Open M3"
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "id": "app_more_icon",
+                "text": "..."
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "id": "app_search",
+            "text": {
+              "bind": "`Search ${viewModel.currentPageTitle.toLowerCase()}`"
+            },
+            "placeholder": "Search"
+          }
+        ]
+      },
+      {
+        "type": "appMenu",
+        "id": "invoice_menu",
+        "source": "appShell.menu"
+      },
+      {
+        "src": "pages/dashboard.json"
+      },
+      {
+        "type": "view",
+        "id": "invoice_invoices_page",
+        "layout": "stack",
+        "show": "viewModel.currentPage === 'invoices'",
+        "children": [
+          {
+            "type": "text",
+            "id": "invoices_page_title",
+            "variant": "title",
+            "text": "Invoices"
+          },
+          {
+            "type": "text",
+            "id": "invoices_page_intro",
+            "text": "Review and update invoices."
+          },
+          {
+            "type": "button",
+            "id": "invoices_add_button",
+            "label": "Add Invoice",
+            "attrs": {
+              "data-crud-action": "add",
+              "data-crud-collection": "invoices"
+            }
+          },
+          {
+            "type": "text",
+            "id": "invoices_count",
+            "text": {
+              "bind": "`Invoices: ${viewModel.invoiceCount}`"
+            },
+            "placeholder": "Invoices count"
+          },
+          {
+            "type": "list",
+            "id": "invoices_page_list",
+            "each": {
+              "items": "viewModel.invoices",
+              "item": "item",
+              "key": "item.id"
+            },
+            "empty": "No invoices loaded.",
+            "children": [
+              {
+                "type": "text",
+                "id": "invoice_row_number",
+                "text": {
+                  "bind": "item.number"
+                },
+                "placeholder": "Number"
+              },
+              {
+                "type": "text",
+                "id": "invoice_row_customer",
+                "text": {
+                  "bind": "item.customerName"
+                },
+                "placeholder": "Customer"
+              },
+              {
+                "type": "text",
+                "id": "invoice_row_dates",
+                "text": {
+                  "bind": "`${item.issueDate} / ${item.dueDate}`"
+                },
+                "placeholder": "Dates"
+              },
+              {
+                "type": "text",
+                "id": "invoice_row_tax",
+                "text": {
+                  "bind": "`Tax ${item.taxRate}`"
+                },
+                "placeholder": "Tax"
+              },
+              {
+                "type": "button",
+                "id": "invoice_row_edit",
+                "label": "Edit",
+                "attrs": {
+                  "data-crud-action": "edit",
+                  "data-crud-collection": "invoices",
+                  "data-crud-id": {
+                    "bind": "item.id"
+                  }
+                }
+              },
+              {
+                "type": "button",
+                "id": "invoice_row_delete",
+                "label": "Delete",
+                "attrs": {
+                  "data-crud-action": "delete",
+                  "data-crud-collection": "invoices",
+                  "data-crud-id": {
+                    "bind": "item.id"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "button",
+            "id": "invoices_load_more",
+            "label": "Load more",
+            "attrs": {
+              "data-crud-action": "load-more",
+              "data-crud-collection": "invoices"
+            },
+            "show": "viewModel.invoiceHasMore"
+          },
+          {
+            "type": "text",
+            "id": "invoices_no_more",
+            "text": "All items loaded.",
+            "show": "!(viewModel.invoiceHasMore)"
+          },
+          {
+            "type": "text",
+            "id": "invoices_page_result",
+            "text": {
+              "bind": "lastAction.message"
+            },
+            "placeholder": "Invoices action result will appear here.",
+            "show": "false"
+          }
+        ]
+      },
+      {
+        "type": "view",
+        "id": "invoice_customers_page",
+        "layout": "stack",
+        "show": "viewModel.currentPage === 'customers'",
+        "children": [
+          {
+            "type": "text",
+            "id": "customers_page_title",
+            "variant": "title",
+            "text": "Customers"
+          },
+          {
+            "type": "text",
+            "id": "customers_page_intro",
+            "text": "Manage customer records."
+          },
+          {
+            "type": "button",
+            "id": "customers_add_button",
+            "label": "Add Customer",
+            "attrs": {
+              "data-crud-action": "add",
+              "data-crud-collection": "customers"
+            }
+          },
+          {
+            "type": "text",
+            "id": "customers_count",
+            "text": {
+              "bind": "`Customers: ${viewModel.customerCount}`"
+            },
+            "placeholder": "Customers count"
+          },
+          {
+            "type": "list",
+            "id": "customers_page_list",
+            "each": {
+              "items": "viewModel.customers",
+              "item": "item",
+              "key": "item.id"
+            },
+            "empty": "No customers loaded.",
+            "children": [
+              {
+                "type": "text",
+                "id": "customer_row_name",
+                "text": {
+                  "bind": "item.name"
+                },
+                "placeholder": "Name"
+              },
+              {
+                "type": "text",
+                "id": "customer_row_email",
+                "text": {
+                  "bind": "item.email"
+                },
+                "placeholder": "Email"
+              },
+              {
+                "type": "text",
+                "id": "customer_row_tax_id",
+                "text": {
+                  "bind": "item.taxId"
+                },
+                "placeholder": "Tax ID"
+              },
+              {
+                "type": "button",
+                "id": "customer_row_edit",
+                "label": "Edit",
+                "attrs": {
+                  "data-crud-action": "edit",
+                  "data-crud-collection": "customers",
+                  "data-crud-id": {
+                    "bind": "item.id"
+                  }
+                }
+              },
+              {
+                "type": "button",
+                "id": "customer_row_delete",
+                "label": "Delete",
+                "attrs": {
+                  "data-crud-action": "delete",
+                  "data-crud-collection": "customers",
+                  "data-crud-id": {
+                    "bind": "item.id"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "button",
+            "id": "customers_load_more",
+            "label": "Load more",
+            "attrs": {
+              "data-crud-action": "load-more",
+              "data-crud-collection": "customers"
+            },
+            "show": "viewModel.customerHasMore"
+          },
+          {
+            "type": "text",
+            "id": "customers_no_more",
+            "text": "All items loaded.",
+            "show": "!(viewModel.customerHasMore)"
+          },
+          {
+            "type": "text",
+            "id": "customers_page_result",
+            "text": {
+              "bind": "lastAction.message"
+            },
+            "placeholder": "Customers action result will appear here.",
+            "show": "false"
+          }
+        ]
+      },
+      {
+        "type": "view",
+        "id": "invoice_items_page",
+        "layout": "stack",
+        "show": "viewModel.currentPage === 'invoiceItems'",
+        "children": [
+          {
+            "type": "text",
+            "id": "invoice_items_page_title",
+            "variant": "title",
+            "text": "Invoice Items"
+          },
+          {
+            "type": "text",
+            "id": "invoice_items_page_intro",
+            "text": "Manage invoice item lines."
+          },
+          {
+            "type": "button",
+            "id": "invoice_items_add_button",
+            "label": "Add Invoice Item",
+            "attrs": {
+              "data-crud-action": "add",
+              "data-crud-collection": "invoiceItems"
+            }
+          },
+          {
+            "type": "text",
+            "id": "invoice_items_count",
+            "text": {
+              "bind": "`Invoice items: ${viewModel.invoiceItemCount}`"
+            },
+            "placeholder": "Invoice items count"
+          },
+          {
+            "type": "list",
+            "id": "invoice_items_page_list",
+            "each": {
+              "items": "viewModel.invoiceItems",
+              "item": "item",
+              "key": "item.id"
+            },
+            "empty": "No invoice items loaded.",
+            "children": [
+              {
+                "type": "text",
+                "id": "service_row_description",
+                "text": {
+                  "bind": "item.description"
+                },
+                "placeholder": "Description"
+              },
+              {
+                "type": "text",
+                "id": "service_row_quantity",
+                "text": {
+                  "bind": "`Qty ${item.quantity}`"
+                },
+                "placeholder": "Qty"
+              },
+              {
+                "type": "text",
+                "id": "service_row_price",
+                "text": {
+                  "bind": "`Unit ${item.unitPrice}`"
+                },
+                "placeholder": "Unit"
+              },
+              {
+                "type": "text",
+                "id": "service_row_total",
+                "text": {
+                  "bind": "item.lineTotalText"
+                },
+                "placeholder": "Total"
+              },
+              {
+                "type": "button",
+                "id": "service_row_edit",
+                "label": "Edit",
+                "attrs": {
+                  "data-crud-action": "edit",
+                  "data-crud-collection": "invoiceItems",
+                  "data-crud-id": {
+                    "bind": "item.id"
+                  }
+                }
+              },
+              {
+                "type": "button",
+                "id": "service_row_delete",
+                "label": "Delete",
+                "attrs": {
+                  "data-crud-action": "delete",
+                  "data-crud-collection": "invoiceItems",
+                  "data-crud-id": {
+                    "bind": "item.id"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "button",
+            "id": "invoice_items_load_more",
+            "label": "Load more",
+            "attrs": {
+              "data-crud-action": "load-more",
+              "data-crud-collection": "invoiceItems"
+            },
+            "show": "viewModel.invoiceItemHasMore"
+          },
+          {
+            "type": "text",
+            "id": "invoice_items_no_more",
+            "text": "All items loaded.",
+            "show": "!(viewModel.invoiceItemHasMore)"
+          },
+          {
+            "type": "text",
+            "id": "invoice_items_page_result",
+            "text": {
+              "bind": "lastAction.message"
+            },
+            "placeholder": "Invoice items action result will appear here.",
+            "show": "false"
+          }
+        ]
+      },
+      {
+        "type": "view",
+        "id": "invoice_reports_page",
+        "layout": "stack",
+        "show": "viewModel.currentPage === 'reports'",
+        "children": [
+          {
+            "type": "text",
+            "variant": "title",
+            "id": "reports_page_title",
+            "text": "Reports"
+          },
+          {
+            "type": "text",
+            "id": "reports_page_total",
+            "text": {
+              "bind": "`Invoice total ${viewModel.invoice.totalText || 'n/a'}`"
+            },
+            "placeholder": "Total"
+          },
+          {
+            "type": "text",
+            "id": "reports_page_tax",
+            "text": {
+              "bind": "`Tax ${viewModel.invoice.taxText || 'n/a'}`"
+            },
+            "placeholder": "Tax"
+          },
+          {
+            "type": "text",
+            "id": "reports_page_hint",
+            "text": "Reporting views will be materialized here."
+          }
+        ]
+      },
+      {
+        "type": "view",
+        "id": "crud_modal",
+        "layout": "stack",
+        "show": "viewModel.crud.modalOpen",
+        "className": "crud-modal",
+        "children": [
+          {
+            "type": "text",
+            "id": "crud_modal_title",
+            "variant": "title",
+            "text": {
+              "bind": "viewModel.crud.title"
+            },
+            "placeholder": "Edit item"
+          },
+          {
+            "type": "input",
+            "id": "crud_invoice_number",
+            "label": "Invoice number",
+            "placeholder": "Invoice number",
+            "model": "viewModel.crud.form.number",
+            "show": "viewModel.crud.collection === 'invoices'"
+          },
+          {
+            "type": "input",
+            "id": "crud_invoice_customer",
+            "label": "Customer name",
+            "placeholder": "Customer name",
+            "model": "viewModel.crud.form.customerName",
+            "show": "viewModel.crud.collection === 'invoices'"
+          },
+          {
+            "type": "input",
+            "id": "crud_invoice_issue",
+            "label": "Issue date",
+            "placeholder": "Issue date",
+            "model": "viewModel.crud.form.issueDate",
+            "show": "viewModel.crud.collection === 'invoices'"
+          },
+          {
+            "type": "input",
+            "id": "crud_invoice_due",
+            "label": "Due date",
+            "placeholder": "Due date",
+            "model": "viewModel.crud.form.dueDate",
+            "show": "viewModel.crud.collection === 'invoices'"
+          },
+          {
+            "type": "input",
+            "id": "crud_invoice_tax",
+            "label": "Tax rate",
+            "placeholder": "Tax rate",
+            "model": "viewModel.crud.form.taxRate",
+            "show": "viewModel.crud.collection === 'invoices'"
+          },
+          {
+            "type": "input",
+            "id": "crud_customer_name",
+            "label": "Customer name",
+            "placeholder": "Customer name",
+            "model": "viewModel.crud.form.name",
+            "show": "viewModel.crud.collection === 'customers'"
+          },
+          {
+            "type": "input",
+            "id": "crud_customer_email",
+            "label": "Email",
+            "placeholder": "Email",
+            "model": "viewModel.crud.form.email",
+            "show": "viewModel.crud.collection === 'customers'",
+            "inputType": "email"
+          },
+          {
+            "type": "input",
+            "id": "crud_customer_tax",
+            "label": "Tax ID",
+            "placeholder": "Tax ID",
+            "model": "viewModel.crud.form.taxId",
+            "show": "viewModel.crud.collection === 'customers'"
+          },
+          {
+            "type": "input",
+            "id": "crud_service_invoice",
+            "label": "Invoice ID",
+            "placeholder": "Invoice ID",
+            "model": "viewModel.crud.form.invoiceId",
+            "show": "viewModel.crud.collection === 'invoiceItems'"
+          },
+          {
+            "type": "input",
+            "id": "crud_service_description",
+            "label": "Description",
+            "placeholder": "Description",
+            "model": "viewModel.crud.form.description",
+            "show": "viewModel.crud.collection === 'invoiceItems'"
+          },
+          {
+            "type": "input",
+            "id": "crud_service_quantity",
+            "label": "Quantity",
+            "placeholder": "Quantity",
+            "model": "viewModel.crud.form.quantity",
+            "show": "viewModel.crud.collection === 'invoiceItems'"
+          },
+          {
+            "type": "input",
+            "id": "crud_service_unit",
+            "label": "Unit price",
+            "placeholder": "Unit price",
+            "model": "viewModel.crud.form.unitPrice",
+            "show": "viewModel.crud.collection === 'invoiceItems'"
+          },
+          {
+            "type": "button",
+            "id": "crud_save",
+            "label": "Save",
+            "attrs": {
+              "data-crud-action": "save"
+            }
+          },
+          {
+            "type": "button",
+            "id": "crud_cancel",
+            "label": "Cancel",
+            "attrs": {
+              "data-crud-action": "cancel"
+            }
+          }
+        ]
+      }
+    ],
+    "attrs": {
+      "aria-label": "Open M3 invoice app",
+      "data-status": {
+        "bind": "viewModel.statusClass"
+      }
+    },
+    "class": {
+      "invoice-ready": "viewModel.invoice.hasItems"
+    }
+  },
+  "components": {
+    "invoice_line": {
+      "params": {
+        "line": "InvoiceItem"
+      },
+      "root": {
+        "type": "view",
+        "id": "invoice_line_component",
+        "layout": "row",
+        "attrs": {
+          "data-line-id": {
+            "bind": "line.id"
+          },
+          "title": {
+            "bind": "line.description"
+          }
+        },
+        "class": {
+          "invoice-line": "true"
+        },
+        "className": {
+          "bind": "line.rowClass"
+        },
+        "children": [
+          {
+            "type": "text",
+            "id": "invoice_item_description",
+            "bind": "line.description",
+            "placeholder": "Item"
+          },
+          {
+            "type": "text",
+            "id": "invoice_item_qty",
+            "bind": "line.qtyText",
+            "placeholder": "Qty"
+          },
+          {
+            "type": "text",
+            "id": "invoice_item_unit",
+            "bind": "line.unitPriceText",
+            "placeholder": "Unit"
+          },
+          {
+            "type": "text",
+            "id": "invoice_item_total",
+            "bind": "line.lineTotalText",
+            "placeholder": "Total"
+          }
+        ]
+      }
+    }
+  },
+  "uiStates": {
+    "dashboard": {
+      "path": "",
+      "title": "Invoice Dashboard",
+      "view": "dashboard",
+      "default": true
+    },
+    "invoices": {
+      "path": "invoices",
+      "title": "Invoices",
+      "view": "invoices"
+    },
+    "customers": {
+      "path": "customers",
+      "title": "Customers",
+      "view": "customers"
+    },
+    "invoiceItems": {
+      "path": "invoice-items",
+      "title": "Invoice Items",
+      "view": "invoiceItems"
+    },
+    "reports": {
+      "path": "reports",
+      "title": "Reports",
+      "view": "reports"
+    }
+  }
+}

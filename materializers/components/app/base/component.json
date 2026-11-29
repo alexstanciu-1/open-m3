@@ -1,0 +1,15 @@
+{
+  "name": "app.base",
+  "layer": "app",
+  "order": 0,
+  "targets": ["*"],
+  "files": "files",
+  "pathMappings": {
+    "./": "app/"
+  },
+  "provides": [
+    "app.description",
+    "app.capabilities",
+    "web.document"
+  ]
+}

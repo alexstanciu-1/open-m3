@@ -1,0 +1,20 @@
+{
+  "model": "Product",
+  "namespace": "Omi\\OpenM3\\OrderToInvoice",
+  "storage": {
+    "table": "Products"
+  },
+  "captionProperties": [
+    "Id",
+    "Name"
+  ],
+  "properties": {
+    "Name": {
+      "type": "string",
+      "required": true
+    },
+    "UnitPrice": {
+      "type": "decimal"
+    }
+  }
+}

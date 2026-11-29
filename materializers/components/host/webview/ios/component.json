@@ -1,0 +1,14 @@
+{
+  "name": "host.webview.ios",
+  "layer": "host",
+  "order": 60,
+  "targets": ["webview-ios"],
+  "files": "files",
+  "pathMappings": {
+    "./": "host/ios/"
+  },
+  "requires": ["host.webview.simplecpp.ios-android"],
+  "provides": [
+    "webview.host.ios"
+  ]
+}

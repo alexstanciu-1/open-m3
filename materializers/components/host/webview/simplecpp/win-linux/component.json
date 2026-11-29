@@ -1,0 +1,14 @@
+{
+  "name": "host.webview.simplecpp.win-linux",
+  "layer": "host",
+  "order": 50,
+  "targets": ["webview-win", "webview-linux"],
+  "files": "files",
+  "pathMappings": {
+    "./": "host/"
+  },
+  "requires": ["host.webview.simplecpp.common"],
+  "provides": [
+    "webview.host.simplecpp.win-linux"
+  ]
+}

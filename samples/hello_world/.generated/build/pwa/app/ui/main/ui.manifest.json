@@ -3,7 +3,7 @@
     "target": "pwa",
     "materializer": "materializers/materialize.php",
     "template": "web_app_basic",
-    "runtime": "descriptivejs-v1-shell",
+    "runtime": "descriptivejs-v1",
     "source": "src/ui/main/ui.json",
     "artifacts": [],
     "diagnostics": []

@@ -1,0 +1,17 @@
+{
+  "name": "app.pwa",
+  "layer": "app",
+  "order": 30,
+  "targets": ["pwa"],
+  "files": "files",
+  "pathMappings": {
+    "./": "app/"
+  },
+  "requires": ["app.base", "ui.base.app", "ui.base.menu"],
+  "provides": [
+    "pwa.manifest",
+    "pwa.service-worker",
+    "pwa.backend-api",
+    "pwa.adapter"
+  ]
+}

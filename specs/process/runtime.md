@@ -13,13 +13,23 @@ The runtime should stay small.
 The runtime exists to execute dynamic behavior that cannot be fully lowered away by generators.
 
 For the process layer, that means the runtime should support:
+The process engine should be replicated across runtime families from the same contract:
+
+- JavaScript for PWA and Simple C++ webview frontends
+- regular PHP for remote-backend and server-side process execution
+- Simple C++ later, once the language/runtime surface is mature enough
+
+The first implementations should share the same lowered process manifest shape rather than each target inventing its own process semantics.
+
 
 - process start
 - step execution
 - hierarchical step traversal
 - persistence of process instance state
 - wait registration
+- schedule registration
 - trigger-based resume
+- scheduled resume via an external scheduler/host/CLI
 - finish/fail transitions
 - process-definition composition support as needed by the lowered form
 
@@ -33,8 +43,10 @@ The `v0.1` process runtime should be responsible for:
 4. moving through the explicit process structure
 5. persisting current state after meaningful transitions
 6. registering waits in a resumable form
-7. resuming a process from a trigger
-8. resolving linked or included process fragments after lowering when needed
+7. registering schedules in a resumable form
+8. listing schedules and due schedules for external schedulers
+9. resuming a process from a trigger or schedule key
+10. resolving linked or included process fragments after lowering when needed
 
 At a high level, the legacy process runtime traversed a structured process tree and used the current step path as a resumable location.
 That should be preserved conceptually in `v0.1` even if the internal representation changes.
@@ -48,11 +60,14 @@ The generator should define:
 - the structure of the process
 - the step graph
 - the transition shape
-- the names and identities of waits/triggers
-- any split or linked process fragments that belong to the same process definition
+- the names and identities of waits/triggers/schedules
+- any split, included, or linked process fragments that belong to the same process definition
 - process-level state sections and their lowered representation
 
 The runtime should execute those results.
+
+Included fragments should preferably be resolved by materialization, producing one explicit lowered process graph.
+If runtime loading remains necessary for a target, the runtime must preserve the same stable identities and resume paths that a fully lowered graph would have exposed.
 
 ## Persistence
 
@@ -64,6 +79,7 @@ The process runtime only needs a stable way to store:
 - definition id
 - current path or step id
 - waiting point id
+- scheduled point id and run-at time
 - process data
 - step-local state as needed
 - current status
@@ -77,6 +93,18 @@ The authored sample also suggests a third practical need:
 
 - the runtime must preserve enough process-level state to continue meaningful work across waits and resumes
 
+## Scheduling Contract
+
+A schedule operation should be explicit and inspectable.
+For `v0.1`, the process runtime should not own real clock execution.
+It should persist scheduled points and expose:
+
+- all scheduled entries
+- due scheduled entries for a given `now`
+- explicit resume by schedule key
+
+This lets PWA, PHP backend, Simple C++ host, CLI, cron, systemd timers, CI, or future scheduler services drive execution without changing process semantics.
+
 ## Resume Contract
 
 A resume operation should be explicit.
@@ -84,7 +112,7 @@ A resume operation should be explicit.
 The runtime should be able to answer:
 
 - which process instance is being resumed
-- which wait point is being satisfied
+- which wait or schedule point is being satisfied
 - what input accompanies the trigger
 
 It should also be able to answer:

@@ -40,11 +40,11 @@ Implemented pieces:
 
 Main code entry points:
 
-- [mysql_schema_reader.phs](/home/alexv/__AI/open_m3/open_m3_01/base/db/mysql_schema_reader.phs:1)
-- [schema_differ.phs](/home/alexv/__AI/open_m3/open_m3_01/base/db/schema_differ.phs:1)
-- [schema_update_sql_emitter.phs](/home/alexv/__AI/open_m3/open_m3_01/base/db/schema_update_sql_emitter.phs:1)
+- [mysql_schema_reader.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/db/mysql_schema_reader.phs:1)
+- [schema_differ.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/db/schema_differ.phs:1)
+- [schema_update_sql_emitter.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/db/schema_update_sql_emitter.phs:1)
 - [schema_live_update_probe/main.phs](/home/alexv/__AI/open_m3/open_m3_01/tools/schema_live_update_probe/main.phs:1)
-- [h2b_compatibility_policy.phs](/home/alexv/__AI/open_m3/open_m3_01/base/db/h2b_compatibility_policy.phs:1)
+- [h2b_compatibility_policy.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/db/h2b_compatibility_policy.phs:1)
 
 Current verified H2B legacy result:
 

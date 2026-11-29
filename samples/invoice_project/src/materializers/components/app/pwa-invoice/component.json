@@ -1,0 +1,14 @@
+{
+  "name": "invoice.app.pwa",
+  "layer": "app",
+  "order": 130,
+  "targets": ["pwa"],
+  "files": "files",
+  "pathMappings": {
+    "./": "app/api/"
+  },
+  "requires": ["app.pwa"],
+  "provides": [
+    "invoice.pwa.backend-api"
+  ]
+}

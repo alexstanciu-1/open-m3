@@ -1,0 +1,16 @@
+{
+  "name": "app.webview",
+  "layer": "app",
+  "order": 30,
+  "targets": ["webview-any"],
+  "files": "files",
+  "pathMappings": {
+    "./": "app/"
+  },
+  "requires": ["app.base", "ui.base.app", "ui.base.menu"],
+  "provides": [
+    "webview.document",
+    "webview.bridge",
+    "webview.adapter"
+  ]
+}

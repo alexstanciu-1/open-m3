@@ -1,0 +1,11 @@
+{
+  "wait": {
+    "trigger": "order.confirm",
+    "input": {
+      "confirmedBy": "string"
+    }
+  },
+  "run": {
+    "action": "order.confirm"
+  }
+}

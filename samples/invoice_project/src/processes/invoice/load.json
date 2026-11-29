@@ -1,0 +1,20 @@
+{
+  "process": "invoice.load",
+  "version": 1,
+  "description": "Startup process that loads invoice data through the runtime adapter.",
+  "identity": {
+    "strategy": "singleton"
+  },
+  "input": {
+    "source": "string"
+  },
+  "data": {},
+  "return": {},
+  "steps": {
+    "loadInvoice": {
+      "run": {
+        "action": "invoice.load"
+      }
+    }
+  }
+}

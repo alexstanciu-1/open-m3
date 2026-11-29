@@ -1,0 +1,10 @@
+{
+  "name": "invoice_project",
+  "title": "Invoice Project",
+  "version": 1,
+  "description": "Small invoice sample for MVVM and backend ORM adapter flow.",
+  "targets": [
+    "pwa"
+  ],
+  "entryUi": "main"
+}

@@ -1,0 +1,14 @@
+{
+  "name": "host.webview.simplecpp.mac",
+  "layer": "host",
+  "order": 50,
+  "targets": ["webview-mac"],
+  "files": "files",
+  "pathMappings": {
+    "./": "host/"
+  },
+  "requires": ["host.webview.simplecpp.common"],
+  "provides": [
+    "webview.host.simplecpp.mac"
+  ]
+}

@@ -16,7 +16,7 @@ Reduce legacy-vs-new ORM DB schema generation to a few seconds by:
 
 ### Metadata / lookup reuse
 
-In [base/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/model_assembler.phs:1):
+In [base/orm/assemble/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/assemble/model_assembler.phs:1):
 
 - added `raw_models_by_key`
 - added `assembled_models_by_key`
@@ -33,7 +33,7 @@ This means:
 
 ### Legacy-style semantic caches
 
-Also in [base/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/model_assembler.phs:1):
+Also in [base/orm/assemble/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/assemble/model_assembler.phs:1):
 
 - added `legacy_instantiable_types_by_type`
 - added `legacy_visible_properties_by_type`
@@ -174,7 +174,7 @@ The next likely cache candidates, if still needed after builder inspection, are:
 
 Inspect:
 
-- [base/db/structure_builder.phs](/home/alexv/__AI/open_m3/open_m3_01/base/db/structure_builder.phs:1)
+- [base/orm/db/structure_builder.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/db/structure_builder.phs:1)
 
 with focus on:
 

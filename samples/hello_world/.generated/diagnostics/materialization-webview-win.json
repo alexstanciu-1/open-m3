@@ -1,7 +1,7 @@
 {
     "ok": true,
     "target": "webview-win",
-    "generatedFiles": 26,
+    "generatedFiles": 37,
     "overwrittenFiles": [
         "app/index.html"
     ]

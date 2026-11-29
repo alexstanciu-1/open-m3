@@ -3,8 +3,10 @@ export function createRuntime(options = {}) {
   const diagnosticsEnabled = options.diagnostics === true;
   const diagnostics = [];
   const bindings = new Map();
+  const listBindings = new Map();
+  const baseState = normalizeInitialState(options.state ?? options.initialState);
   let rootNode = null;
-  let state = { lastAction: null };
+  let state = structuredCloneSafe(baseState);
 
   function record(level, message, data = null) {
     const entry = {
@@ -24,18 +26,24 @@ export function createRuntime(options = {}) {
     if (!domNode) {
       throw new Error('runtime.mount requires a DOM node.');
     }
+    if (!uiIr || typeof uiIr !== 'object' || !uiIr.root) {
+      throw new Error('runtime.mount requires a UI IR with a root node.');
+    }
+
     unmount();
+    state = hydrateState(uiIr);
     rootNode = domNode;
     rootNode.replaceChildren(renderNode(uiIr.root));
     if (diagnosticsEnabled) {
       rootNode.firstElementChild.appendChild(renderDiagnosticsPanel());
     }
     updateBindings();
-    record('info', 'Mounted UI', { ui: uiIr.ui, adapter: adapter.kind });
+    record('info', 'Mounted UI', { ui: uiIr.ui, adapter: adapter.kind, bindings: bindings.size, lists: listBindings.size });
   }
 
   function unmount() {
     bindings.clear();
+    listBindings.clear();
     if (rootNode) {
       rootNode.replaceChildren();
     }
@@ -43,11 +51,14 @@ export function createRuntime(options = {}) {
 
   async function dispatch(actionName, payload = {}) {
     record('info', 'Dispatch action', { action: actionName, payload });
-    const response = await adapter.invoke(actionName, payload);
-    state = {
-      ...state,
-      lastAction: response
-    };
+    const response = await adapter.invoke(actionName, payload, { getState, setState });
+    state = deepMerge(state, {
+      lastAction: response,
+      viewModel: {
+        status: response.message ?? `Action ${actionName} completed.`
+      }
+    });
+    state = deepMerge(state, response.statePatch ?? response.state ?? {});
     updateBindings();
     record('info', 'Action completed', response);
     return response;
@@ -67,7 +78,13 @@ export function createRuntime(options = {}) {
     return diagnostics.slice();
   }
 
-  function renderNode(node) {
+  function hydrateState(uiIr) {
+    return deepMerge(structuredCloneSafe(baseState), {
+      viewModel: structuredCloneSafe(uiIr.viewModel ?? uiIr.model ?? {})
+    });
+  }
+
+  function renderNode(node, scope = null) {
     if (!node || typeof node !== 'object') {
       throw new Error('Invalid UI node.');
     }
@@ -77,7 +94,7 @@ export function createRuntime(options = {}) {
       element.className = `dp-view dp-layout-${node.layout ?? 'stack'}`;
       setNodeId(element, node);
       for (const child of node.children ?? []) {
-        element.appendChild(renderNode(child));
+        element.appendChild(renderNode(child, scope));
       }
       return element;
     }
@@ -88,9 +105,15 @@ export function createRuntime(options = {}) {
       setNodeId(element, node);
       if (node.bind) {
         element.classList.add('dp-bound-text');
-        bindings.set(node.id, { element, path: node.bind, placeholder: node.placeholder ?? '' });
+        if (scope) {
+          element.textContent = readScopedPath(state, node.bind, scope) ?? node.placeholder ?? '';
+        } else {
+          bindings.set(node.id ?? `binding:${bindings.size + 1}`, { element, path: node.bind, placeholder: node.placeholder ?? '' });
+        }
       }
-      element.textContent = node.value ?? node.placeholder ?? '';
+      if (!node.bind) {
+        element.textContent = node.value ?? node.placeholder ?? '';
+      }
       return element;
     }
 
@@ -104,6 +127,20 @@ export function createRuntime(options = {}) {
       return element;
     }
 
+    if (node.type === 'list') {
+      const element = document.createElement('div');
+      element.className = 'dp-list';
+      setNodeId(element, node);
+      listBindings.set(node.id ?? `list:${listBindings.size + 1}`, {
+        element,
+        path: node.bind,
+        itemName: node.itemName ?? 'item',
+        children: node.children ?? [],
+        empty: node.empty ?? 'No items.'
+      });
+      return element;
+    }
+
     throw new Error(`Unsupported UI node type: ${node.type}`);
   }
 
@@ -114,9 +151,33 @@ export function createRuntime(options = {}) {
   }
 
   function updateBindings() {
+    updateLists();
     for (const binding of bindings.values()) {
       const value = readPath(state, binding.path);
       binding.element.textContent = value ?? binding.placeholder;
+    }
+  }
+
+  function updateLists() {
+    for (const binding of listBindings.values()) {
+      const items = readPath(state, binding.path);
+      binding.element.replaceChildren();
+      if (!Array.isArray(items) || items.length === 0) {
+        const empty = document.createElement('p');
+        empty.className = 'dp-text dp-list-empty';
+        empty.textContent = binding.empty;
+        binding.element.appendChild(empty);
+        continue;
+      }
+      for (const item of items) {
+        const row = document.createElement('div');
+        row.className = 'dp-list-item';
+        const scope = { [binding.itemName]: item };
+        for (const child of binding.children) {
+          row.appendChild(renderNode(child, scope));
+        }
+        binding.element.appendChild(row);
+      }
     }
   }
 
@@ -151,6 +212,351 @@ export function createRuntime(options = {}) {
   };
 }
 
+export function createProcessEngine(options = {}) {
+  const definitions = normalizeProcessDefinitions(options.definitions ?? options.manifest?.processes ?? {});
+  const runtime = options.runtime ?? null;
+  const adapter = options.adapter ?? runtime?.adapter ?? null;
+  const store = options.store ?? createLocalProcessStore(options.storagePrefix ?? '@openm3.process');
+  const log = options.log ?? ((level, message, data = null) => {
+    if (adapter?.log) {
+      adapter.log(level, message, data);
+    }
+  });
+
+  function has(processId) {
+    return Boolean(definitions[processId]);
+  }
+
+  async function start(processId, input = {}, options = {}) {
+    const definition = requireProcess(processId);
+    const id = String(options.instanceId ?? deriveProcessId(definition, input));
+    const key = `${processId}?${id}`;
+    const existing = options.fresh ? null : store.load(key);
+    const instance = existing ?? {
+      id,
+      key,
+      process: processId,
+      status: 'created',
+      data: structuredCloneSafe(definition.data ?? {}),
+      input: structuredCloneSafe(input),
+      return: structuredCloneSafe(definition.return ?? {}),
+      steps: {}
+    };
+    if (options.resumeAt) {
+      return runLoop(instance, options.resumeAt, input, { triggerKey: options.triggerKey ?? null });
+    }
+    return runLoop(instance, existing?.path ?? '', input, { triggerKey: null });
+  }
+
+  async function resume(waitKey, input = {}) {
+    const wait = store.loadWait(waitKey);
+    if (!wait) {
+      throw new Error(`Unknown process wait key: ${waitKey}`);
+    }
+    return start(wait.process, input, {
+      instanceId: wait.instanceId,
+      resumeAt: wait.step,
+      triggerKey: waitKey
+    });
+  }
+
+  function waits() {
+    return store.listWaits();
+  }
+
+  function remove(processId, instanceId) {
+    store.remove(`${processId}?${instanceId}`);
+  }
+
+  async function runLoop(instance, startPath = '', input = {}, context = {}) {
+    const processDefinition = requireProcess(instance.process);
+    let currentPath = startPath ?? '';
+    let action = 'run';
+    const initialPath = currentPath;
+    instance.status = 'running';
+
+    while (action) {
+      const stepDefinition = getStepDefinition(processDefinition, currentPath);
+      if (!stepDefinition) {
+        throw new Error(`Unable to resolve process step: ${instance.process}:${currentPath}`);
+      }
+      const step = ensureStep(instance, currentPath);
+      step.input = structuredCloneSafe(input ?? {});
+
+      if (action === 'run') {
+        if (!testStep(stepDefinition, instance, step)) {
+          action = 'finish-no-run';
+          continue;
+        }
+
+        instance.path = currentPath;
+        store.save(instance);
+
+        if (stepDefinition.wait && (!context.triggerKey || initialPath !== currentPath)) {
+          const waitKey = store.saveWait(instance, currentPath, stepDefinition.wait);
+          instance.status = 'waiting';
+          instance.wait = { key: waitKey, step: currentPath, definition: stepDefinition.wait };
+          store.save(instance);
+          log('info', 'Process waiting', { process: instance.process, key: instance.key, step: currentPath, waitKey });
+          return structuredCloneSafe(instance);
+        }
+
+        if (stepDefinition.run) {
+          await executeRun(stepDefinition.run, instance, step, currentPath);
+          if (context.triggerKey && initialPath === currentPath) {
+            store.removeWait(context.triggerKey);
+          }
+        }
+
+        if (stepDefinition.goto) {
+          currentPath = siblingPath(currentPath, stepDefinition.goto);
+          action = 'run';
+          continue;
+        }
+
+        const firstChild = firstStepName(stepDefinition.steps);
+        if (firstChild) {
+          currentPath = currentPath ? `${currentPath}.${firstChild}` : firstChild;
+          action = 'run';
+        } else {
+          action = 'finish';
+        }
+        continue;
+      }
+
+      if (action === 'finish' || action === 'finish-no-run') {
+        if (action === 'finish' && stepDefinition.finish) {
+          await executeRun(stepDefinition.finish, instance, step, currentPath);
+        }
+        const next = nextSiblingPath(processDefinition, currentPath);
+        if (next) {
+          currentPath = next;
+          action = 'run';
+          continue;
+        }
+        const parent = parentPath(currentPath);
+        if (parent !== null) {
+          currentPath = parent;
+          action = 'finish';
+          continue;
+        }
+        instance.status = 'finished';
+        instance.path = currentPath;
+        store.save(instance);
+        log('info', 'Process finished', { process: instance.process, key: instance.key });
+        return structuredCloneSafe(instance);
+      }
+    }
+    return structuredCloneSafe(instance);
+  }
+
+  async function executeRun(runDefinition, instance, step, path) {
+    if (typeof runDefinition === 'string') {
+      runDefinition = { action: runDefinition };
+    }
+    if (!runDefinition || typeof runDefinition !== 'object') {
+      return null;
+    }
+    if (runDefinition.action) {
+      if (!runtime?.dispatch) {
+        throw new Error(`Process step ${path} requires runtime.dispatch for action ${runDefinition.action}.`);
+      }
+      const payload = deepMerge(structuredCloneSafe(runDefinition.payload ?? {}), {
+        process: { id: instance.process, instanceId: instance.id, key: instance.key, step: path },
+        input: structuredCloneSafe(step.input ?? {})
+      });
+      return runtime.dispatch(runDefinition.action, payload);
+    }
+    if (runDefinition.statePatch && runtime?.setState) {
+      runtime.setState(runDefinition.statePatch);
+    }
+    return null;
+  }
+
+  function requireProcess(processId) {
+    const definition = definitions[processId];
+    if (!definition) {
+      throw new Error(`Unknown process: ${processId}`);
+    }
+    return definition;
+  }
+
+  return { has, start, resume, waits, remove };
+}
+
+export function createLocalProcessStore(prefix = '@openm3.process') {
+  const memory = new Map();
+  const storage = globalThis.localStorage ?? null;
+
+  function get(key) {
+    if (storage) {
+      const raw = storage.getItem(key);
+      return raw ? JSON.parse(raw) : null;
+    }
+    return memory.has(key) ? structuredCloneSafe(memory.get(key)) : null;
+  }
+
+  function set(key, value) {
+    if (storage) {
+      storage.setItem(key, JSON.stringify(value));
+      return;
+    }
+    memory.set(key, structuredCloneSafe(value));
+  }
+
+  function del(key) {
+    if (storage) {
+      storage.removeItem(key);
+      return;
+    }
+    memory.delete(key);
+  }
+
+  return {
+    save(instance) {
+      set(`${prefix}:${instance.key}`, instance);
+    },
+    load(key) {
+      return get(`${prefix}:${key}`);
+    },
+    remove(key) {
+      del(`${prefix}:${key}`);
+    },
+    saveWait(instance, step, waitDefinition) {
+      const waitKey = `${prefix}.wait:${instance.key}/${step}`;
+      set(waitKey, { process: instance.process, instanceId: instance.id, key: instance.key, step, wait: waitDefinition });
+      return waitKey;
+    },
+    loadWait(waitKey) {
+      return get(waitKey);
+    },
+    removeWait(waitKey) {
+      del(waitKey);
+    },
+    listWaits() {
+      const waits = [];
+      if (!storage) {
+        for (const [key, value] of memory.entries()) {
+          if (key.startsWith(`${prefix}.wait:`)) {
+            waits.push({ key, value: structuredCloneSafe(value) });
+          }
+        }
+        return waits;
+      }
+      for (let index = 0; index < storage.length; index++) {
+        const key = storage.key(index);
+        if (key && key.startsWith(`${prefix}.wait:`)) {
+          waits.push({ key, value: get(key) });
+        }
+      }
+      return waits;
+    }
+  };
+}
+
+function normalizeProcessDefinitions(processes) {
+  const normalized = {};
+  for (const [key, definition] of Object.entries(processes ?? {})) {
+    const processId = definition.process ?? key;
+    normalized[processId] = definition;
+  }
+  return normalized;
+}
+
+function deriveProcessId(definition, input) {
+  const identity = definition.identity ?? {};
+  if (identity.from) {
+    const value = readPath({ input }, identity.from);
+    if (value !== null && value !== undefined && value !== '') {
+      return value;
+    }
+  }
+  if (identity.strategy === 'singleton') {
+    return 'singleton';
+  }
+  return JSON.stringify(input ?? {});
+}
+
+function getStepDefinition(processDefinition, path) {
+  if (!path) {
+    return processDefinition;
+  }
+  const parts = String(path).split('.').filter(Boolean);
+  let current = processDefinition;
+  for (const part of parts) {
+    current = current?.steps?.[part];
+  }
+  return current ?? null;
+}
+
+function ensureStep(instance, path) {
+  if (!path) {
+    return instance;
+  }
+  const parts = String(path).split('.').filter(Boolean);
+  let current = instance;
+  for (const part of parts) {
+    current.steps = current.steps ?? {};
+    current.steps[part] = current.steps[part] ?? { tag: part, data: {}, input: {}, return: {}, steps: {} };
+    current = current.steps[part];
+  }
+  return current;
+}
+
+function testStep(stepDefinition, instance, step) {
+  const test = stepDefinition.test ?? stepDefinition.when;
+  if (!test) {
+    return true;
+  }
+  if (test.path) {
+    const value = readPath({ instance, step, input: step.input, data: step.data }, test.path);
+    if (Object.hasOwn(test, 'equals')) {
+      return value === test.equals;
+    }
+    if (Object.hasOwn(test, 'notEquals')) {
+      return value !== test.notEquals;
+    }
+    return Boolean(value);
+  }
+  return true;
+}
+
+function firstStepName(steps) {
+  if (!steps || typeof steps !== 'object') {
+    return null;
+  }
+  return Object.keys(steps)[0] ?? null;
+}
+
+function nextSiblingPath(processDefinition, path) {
+  const parent = parentPath(path);
+  const tag = path ? String(path).split('.').filter(Boolean).at(-1) : null;
+  if (!tag) {
+    return null;
+  }
+  const parentDefinition = getStepDefinition(processDefinition, parent ?? '');
+  const names = Object.keys(parentDefinition?.steps ?? {});
+  const index = names.indexOf(tag);
+  if (index < 0 || index + 1 >= names.length) {
+    return null;
+  }
+  return parent ? `${parent}.${names[index + 1]}` : names[index + 1];
+}
+
+function siblingPath(path, sibling) {
+  const parent = parentPath(path);
+  return parent ? `${parent}.${sibling}` : sibling;
+}
+
+function parentPath(path) {
+  if (!path) {
+    return null;
+  }
+  const parts = String(path).split('.').filter(Boolean);
+  parts.pop();
+  return parts.length ? parts.join('.') : '';
+}
+
 function createNoopAdapter() {
   return {
     kind: 'noop',
@@ -158,6 +564,18 @@ function createNoopAdapter() {
     invoke: async (actionName, payload) => ({ ok: true, action: actionName, payload }),
     log: () => {}
   };
+}
+
+function normalizeInitialState(initialState) {
+  return deepMerge({ viewModel: {}, lastAction: null }, initialState ?? {});
+}
+
+function readScopedPath(state, path, scope) {
+  const first = String(path ?? '').split('.')[0];
+  if (scope && Object.hasOwn(scope, first)) {
+    return readPath(scope, path);
+  }
+  return readPath(state, path);
 }
 
 function readPath(source, path) {

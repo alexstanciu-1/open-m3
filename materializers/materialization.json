@@ -1,0 +1,15 @@
+{
+  "name": "base",
+  "version": 1,
+  "targets": [
+    "pwa",
+    "webview-win",
+    "webview-mac",
+    "webview-linux",
+    "webview-ios",
+    "webview-android"
+  ],
+  "defaultTarget": "pwa",
+  "runtime": "descriptivejs-v1",
+  "description": "Base Open M3 materialization graph for PWA and Simple C++ webview targets."
+}

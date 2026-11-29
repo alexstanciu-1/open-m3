@@ -1,0 +1,14 @@
+{
+  "name": "ui.base.runtime-descriptivejs",
+  "layer": "ui",
+  "order": 10,
+  "targets": ["*"],
+  "files": "files",
+  "pathMappings": {
+    "./": "app/runtime/descriptivejs/"
+  },
+  "requires": ["app.base"],
+  "provides": [
+    "descriptivejs.runtime"
+  ]
+}

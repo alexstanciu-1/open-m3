@@ -1,0 +1,5 @@
+{
+  "run": {
+    "action": "hello.loadGreeting"
+  }
+}

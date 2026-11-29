@@ -7,6 +7,7 @@ const STATIC_ASSETS = [
   './ui/main/ui.ir.json',
   './ui/main/ui.ir.js',
   './runtime/descriptivejs/runtime.js',
+  './runtime/descriptivejs/openm3-descriptivejs.js',
   './runtime/adapters/pwa.js'
 ];
 

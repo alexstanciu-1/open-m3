@@ -5,11 +5,14 @@
     "target": "pwa",
     "template": "web_app_basic",
     "templateVersion": 1,
-    "runtime": "descriptivejs-v1-shell",
+    "runtime": "descriptivejs-v1",
     "sourceFiles": [
         "app.dp.json",
         "app.capabilities.json",
-        "src/ui/main/ui.json"
+        "src/ui/main/ui.json",
+        "src/model/greeting.json",
+        "src/processes/hello/greeting_load.json",
+        "src/processes/hello/steps/load_greeting.json"
     ],
     "layers": [
         {
@@ -30,17 +33,42 @@
     ],
     "overwrittenFiles": [],
     "generatedFiles": [
+        "app/.htaccess",
+        "app/api/index.php",
         "app/app.capabilities.json",
         "app/app.description.json",
         "app/index.html",
         "app/manifest.webmanifest",
         "app/runtime/adapters/pwa.js",
+        "app/runtime/descriptivejs/openm3-descriptivejs.js",
         "app/runtime/descriptivejs/runtime.js",
         "app/service-worker.js",
         "app/ui/main/component.js",
         "app/ui/main/styles.css",
         "app/ui/main/ui.ir.js",
         "app/ui/main/ui.ir.json",
-        "app/ui/main/ui.manifest.json"
+        "app/ui/main/ui.manifest.json",
+        "app/ui/main/url.def.js",
+        "backend/processes/process_runtime.php",
+        "app/runtime/descriptivejs/core/api-data.js",
+        "app/runtime/descriptivejs/core/data-proxy.js",
+        "app/runtime/descriptivejs/core/dnode.js",
+        "app/runtime/descriptivejs/core/functions.js",
+        "app/runtime/descriptivejs/core/main.js",
+        "app/runtime/descriptivejs/core/model.js",
+        "app/runtime/descriptivejs/core/process.js",
+        "app/runtime/descriptivejs/core/regex.js",
+        "app/runtime/descriptivejs/core/url-controller.js",
+        "backend/omi-frame/code_inst/model/Greeting.class.php",
+        "backend/omi-frame/code_inst/model/App.class.php",
+        "backend/omi-frame/openm3_omi_adapter.php",
+        "backend/omi-frame/schema-sync.php",
+        "backend/omi-frame/boot/openm3-omi-app.php",
+        "backend/omi-frame/boot/sync-step.php",
+        "backend/omi-frame/boot/provision.php",
+        "backend/omi-frame/models.manifest.json",
+        "app/processes/process.manifest.json",
+        "app/processes/process.manifest.js",
+        "backend/processes/process.manifest.json"
     ]
 }

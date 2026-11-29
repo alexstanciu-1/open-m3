@@ -1,7 +1,7 @@
 {
     "ok": true,
     "target": "webview-android",
-    "generatedFiles": 30,
+    "generatedFiles": 41,
     "overwrittenFiles": [
         "app/index.html"
     ]

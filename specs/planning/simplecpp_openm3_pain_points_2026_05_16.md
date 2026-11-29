@@ -193,7 +193,7 @@ Source:
 7. During the recent `relation.reverse` work, compact null-check style in strict code showed runtime fragility. Rewriting a few `x === null || x->field === ...` checks into nested checks stabilized the focused repro.
 
 Reference:
-- [base/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/model_assembler.phs:675)
+- [base/orm/assemble/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/assemble/model_assembler.phs:675)
 
 Note:
 - treat this as an observed strict/runtime sensitivity worth watching, not yet a fully proven upstream bug
@@ -201,7 +201,7 @@ Note:
 8. `unset()` on indexed `vector<>` elements is still not supported in current strict lowering/runtime patterns.
 
 Observed during:
-- legacy descendant-expansion helper work in [base/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/model_assembler.phs:1748)
+- legacy descendant-expansion helper work in [base/orm/assemble/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/assemble/model_assembler.phs:1748)
 
 Failure shape:
 - `unset() on vector_t indexed elements is not supported yet`
@@ -212,7 +212,7 @@ Practical effect:
 9. Conditional expressions that mix `string` and `null` still trigger generator/type-resolution failures in strict code.
 
 Observed during:
-- legacy scalar SQL-type propagation in [base/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/model_assembler.phs:1350)
+- legacy scalar SQL-type propagation in [base/orm/assemble/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/assemble/model_assembler.phs:1350)
 
 Failure shape:
 - `invalid use of incomplete type 'condition_ternary_result<string_t, null_t>'`

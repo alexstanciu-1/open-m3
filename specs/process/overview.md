@@ -27,6 +27,28 @@ The process layer sits above:
 
 This means the process layer defines the evolution of work, while the lower layers provide the meaning, data, permissions, exposure, and presentation needed by that work.
 
+## Process-Oriented Design Lens
+
+For business applications, Open M3 should encourage a process-oriented mental model during design.
+A useful starting question is:
+
+```text
+What work is the user or system trying to complete?
+```
+
+Examples include `create order`, `approve invoice`, `register user`, or `import supplier catalog`.
+Starting from the process often reveals the required models, UI surfaces, backend actions, waits, triggers, capabilities, and persistence boundaries.
+
+This is guidance, not an enforcement rule.
+A process should not be treated as the mandatory owner or generator of all other descriptions.
+Model, UI, API, storage, capability, and process descriptions remain peer artifacts that may be authored independently, generated, reused, or combined.
+
+The intended balance is:
+
+```text
+process as design lens, not process as mandatory root artifact
+```
+
 ## Design Direction For `v0.1`
 
 For `v0.1`, processes should be:
@@ -98,6 +120,7 @@ From `descriptivejs`:
 - waits and triggers
 - resumability
 - process as explicit structure
+- included process fragments or step definitions as a scaling mechanism
 
 From `omi-frame`:
 
@@ -114,9 +137,11 @@ In Open M3, most process semantics should be owned by:
 Only the minimum dynamic behavior should be owned by the runtime.
 
 One practical lesson from the legacy process code is that process definitions may be assembled from multiple descriptive units.
-For `v0.1`, that should be treated as an architectural possibility:
+This was already present in DescriptiveJS through `src`-referenced step/process fragments, and it matters for scaling large processes without forcing one large file.
+For `v0.1`, that should be treated as an architectural capability:
 
 - a process may be defined in one place
 - or may reference sub-definitions that are loaded or lowered separately
+- included fragments should preserve stable step identity, wait identity, and materialization boundaries
 
 The spec should preserve that capability at the conceptual level without committing early to a concrete import format.

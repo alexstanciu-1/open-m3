@@ -78,6 +78,20 @@ Rules:
 - selector block is required for the v1 root form
 
 
+### Declarative Selector Form
+
+At the Open M3 declarative/API level, selectors should default to string form:
+
+```json
+{
+  "selector": "Id,Number,Customer.{Id,Name},Lines.{Id,Description,Total}"
+}
+```
+
+This is the preferred hand-authored representation because it is compact, readable, easy to indent in source files, easy to log, and close to the legacy selector language that already proved useful.
+
+Runtime and materialization code may parse selector strings into structured selector trees before planning or adapter dispatch. Object/tree selector forms may still be accepted for generated or advanced cases, but they are secondary to string selectors in user-authored descriptions.
+
 ### Selector Block
 
 A selector block is:

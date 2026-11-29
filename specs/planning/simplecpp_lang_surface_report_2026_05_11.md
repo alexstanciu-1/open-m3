@@ -138,7 +138,7 @@ Even when the source is simple, generated behavior can still depend on subtle si
 
 Representative example:
 
-- [base/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/model_assembler.phs:1690)
+- [base/orm/assemble/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/assemble/model_assembler.phs:1690)
 
 Why this feels hard:
 

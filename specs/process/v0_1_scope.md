@@ -14,6 +14,7 @@ The first goal is to make the process layer work in a minimal and honest way wit
 - explicit steps
 - hierarchical step structure
 - explicit waits
+- explicit schedules
 - explicit triggers
 - resumable process instances
 - path-based resume
@@ -22,6 +23,8 @@ The first goal is to make the process layer work in a minimal and honest way wit
 - optional finish/finalization behavior
 - conceptual support for composed or included step definitions
 - small runtime support
+- JavaScript process runtime for PWA and webview targets
+- regular PHP process runtime for backend execution
 - generator-owned lowering
 
 ## Intentionally Excluded From `v0.1`
@@ -30,8 +33,10 @@ The first goal is to make the process layer work in a minimal and honest way wit
 - using MVVM concepts outside their natural UI role
 - generalized reactive semantics across all layers
 - full workflow product features
+- embedded cron/job scheduler ownership inside the process runtime
 - advanced orchestration patterns
 - full realization of every legacy execution policy flag
+- Simple C++ process runtime implementation before the JS/PHP contracts stabilize
 
 ## Integration Expectation
 
@@ -54,9 +59,11 @@ The process layer should use the other layers, but should not yet try to subsume
 2. a process can start and run a step
 3. a process can enter a wait state
 4. a trigger can resume the waiting process
-5. a process can resume from an explicit structural path
-6. process-level state remains understandable across resume
-7. the runtime remains small and understandable
+5. a process can enter a scheduled state
+6. a scheduler/host/CLI can inspect due schedules and resume by schedule key
+7. a process can resume from an explicit structural path
+8. process-level state remains understandable across resume
+9. the runtime remains small and understandable
 
 ## Guiding Rule
 

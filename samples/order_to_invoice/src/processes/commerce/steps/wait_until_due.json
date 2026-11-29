@@ -1,0 +1,9 @@
+{
+  "schedule": {
+    "trigger": "invoice.followup.due",
+    "delaySeconds": 3600,
+    "input": {
+      "checkedBy": "string"
+    }
+  }
+}

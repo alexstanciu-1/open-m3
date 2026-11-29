@@ -1,0 +1,18 @@
+{
+  "process": "hello.greeting.load",
+  "version": 1,
+  "description": "Startup process that loads the Hello World greeting through the runtime adapter.",
+  "identity": {
+    "strategy": "singleton"
+  },
+  "input": {
+    "source": "string"
+  },
+  "data": {},
+  "return": {},
+  "steps": {
+    "loadGreeting": {
+      "src": "./steps/load_greeting"
+    }
+  }
+}

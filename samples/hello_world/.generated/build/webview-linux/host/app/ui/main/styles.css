@@ -105,3 +105,34 @@ body {
   border-left: 4px solid #2f7d32;
   padding-left: 10px;
 }
+
+
+.dp-list {
+  display: grid;
+  gap: 8px;
+}
+
+.dp-list-item {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.6fr) repeat(3, minmax(72px, 0.55fr));
+  gap: 10px;
+  align-items: baseline;
+  padding: 10px 0;
+  border-top: 1px solid #e4ece9;
+}
+
+.dp-list-item .dp-text {
+  font-size: 14px;
+}
+
+.dp-list-empty {
+  color: #6a7f7b;
+  font-weight: 500;
+}
+
+@media (max-width: 640px) {
+  .dp-list-item {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}

@@ -73,7 +73,7 @@ Current ORM emission policy for this legacy-comparison lane:
 
 These legacy-H2B compatibility defaults are now also codified in:
 
-- [h2b_compatibility_policy.phs](/home/alexv/__AI/open_m3/open_m3_01/base/db/h2b_compatibility_policy.phs:1)
+- [h2b_compatibility_policy.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/db/h2b_compatibility_policy.phs:1)
 
 So the saved exclusions and comparison assumptions no longer live only in planning notes.
 
@@ -193,7 +193,7 @@ That upstream issue is tracked here:
 
 - [simplecpp issue #141](https://github.com/alexstanciu-1/simplecpp/issues/141)
 
-OpenM3 currently carries a small temporary local workaround in [base/db/structure_builder.phs](/home/alexv/__AI/open_m3/open_m3_01/base/db/structure_builder.phs:1) so schema verification can continue while that upstream fix lands.
+OpenM3 currently carries a small temporary local workaround in [base/orm/db/structure_builder.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/db/structure_builder.phs:1) so schema verification can continue while that upstream fix lands.
 
 ## Artifacts
 

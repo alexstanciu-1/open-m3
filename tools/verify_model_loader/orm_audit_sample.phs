@@ -125,12 +125,13 @@ class orm_audit_sample
 			echo "node_path\tmat_index\tmode\ttable_name\tlink_table\towner_column\tid_column\tvalue_column\ttype_column\ttypes_csv\n";
 			self::print_orm_mat_tsv($root);
 			echo "--mat-debug--\n";
-			self::print_mat_debug($root, [
+			$debug_paths vector<string> = [
 				"Omi/App.Addresses",
 				"Omi/App.Users",
 				"Omi/App.Properties",
 				"Omi/App.Offers",
-			]);
+			];
+			self::print_mat_debug($root, $debug_paths);
 		}
 	}
 
@@ -238,9 +239,9 @@ class orm_audit_sample
 		return str_replace("\n", " ", $value);
 	}
 
-	private static function print_mat_debug(\om3\base\orm\orm_root $root, array $paths): void
+	private static function print_mat_debug(\om3\base\orm\orm_root $root, vector<string> $paths): void
 	{
-		$target_paths = [];
+		$target_paths hash<bool> = [];
 		for ($i = 0; $i < count($paths); $i++) {
 			$target_paths[(string) $paths[$i]] = true;
 		}

@@ -8,6 +8,20 @@ jobs:
   materialize-hello-world:
     runs-on: ubuntu-latest
 
+    services:
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: openm3
+          MARIADB_DATABASE: openm3_hello_world
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -17,8 +31,72 @@ jobs:
         with:
           php-version: '8.3'
 
+      - name: Install MariaDB client
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y mariadb-client
+
+      - name: Provision Hello World database
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 30); do
+            if MYSQL_PWD=openm3 mysqladmin ping -h127.0.0.1 -P3306 -uroot --silent; then
+              break
+            fi
+            sleep 1
+          done
+          MYSQL_PWD=openm3 mysql -h127.0.0.1 -P3306 -uroot -e "CREATE DATABASE IF NOT EXISTS openm3_hello_world CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+
+      - name: Checkout Omi Frame adapter runtime
+        uses: actions/checkout@v4
+        with:
+          repository: alexstanciu-1/omi-frame
+          path: .generated/cache/omi-frame
+
       - name: Materialize all targets
         run: php materializers/materialize.php --app samples/hello_world --all
+
+      - name: Sync schema through Omi ORM
+        env:
+          OPENM3_OMI_FRAME_ROOT: ${{ github.workspace }}/.generated/cache/omi-frame
+          OPENM3_DB_HOST: 127.0.0.1
+          OPENM3_DB_PORT: 3306
+          OPENM3_DB_USER: root
+          OPENM3_DB_PASSWORD: openm3
+          OPENM3_DB_NAME: openm3_hello_world
+        run: php samples/hello_world/.generated/build/pwa/backend/omi-frame/schema-sync.php
+
+      - name: Seed Hello World through Omi ORM
+        env:
+          OPENM3_OMI_FRAME_ROOT: ${{ github.workspace }}/.generated/cache/omi-frame
+          OPENM3_DB_HOST: 127.0.0.1
+          OPENM3_DB_PORT: 3306
+          OPENM3_DB_USER: root
+          OPENM3_DB_PASSWORD: openm3
+          OPENM3_DB_NAME: openm3_hello_world
+        run: |
+          php <<'PHP'
+          <?php
+          require 'samples/hello_world/.generated/build/pwa/backend/omi-frame/openm3_omi_adapter.php';
+          openm3_omi_boot(false);
+          $class = 'Omi\OpenM3\HelloWorld\Greeting';
+          $greeting = class_exists($class) ? new $class() : (object)['_ty' => $class];
+          foreach ([
+              'Message' => 'Hello from MariaDB via generated PHP backend.',
+              'Source' => 'ci-mariadb',
+              'CreatedAt' => date('Y-m-d H:i:s'),
+          ] as $property => $value) {
+              $setter = 'set' . $property;
+              if (is_object($greeting) && method_exists($greeting, $setter)) {
+                  $greeting->{$setter}($value);
+              } else {
+                  $greeting->{$property} = $value;
+              }
+          }
+          openm3_omi_merge('Greetings', $greeting, 'Message,Source,CreatedAt');
+          PHP
+
 
       - name: Validate generated shape
         run: |
@@ -28,6 +106,8 @@ jobs:
             test -f "samples/hello_world/.generated/build/$target/app/index.html"
             test -f "samples/hello_world/.generated/build/$target/app/ui/main/ui.ir.json"
             test -f "samples/hello_world/.generated/build/$target/app/ui/main/ui.manifest.json"
+            test -f "samples/hello_world/.generated/build/$target/backend/omi-frame/models.manifest.json"
+            test -f "samples/hello_world/.generated/build/$target/backend/omi-frame/code_inst/model/Greeting.class.php"
             test -f "samples/hello_world/.generated/build/$target/materialization.manifest.json"
             if [ "$target" != "pwa" ]; then
               test -f "samples/hello_world/.generated/build/$target/host/main.phs"
@@ -51,6 +131,12 @@ jobs:
           find samples/hello_world/.generated -type f \( -name '*.json' -o -name '*.webmanifest' \) -print0 \
             | xargs -0 -n1 php -r 'json_decode(file_get_contents($argv[1]), true); if (json_last_error() !== JSON_ERROR_NONE) { fwrite(STDERR, $argv[1] . ": " . json_last_error_msg() . PHP_EOL); exit(1); }'
 
+      - name: Validate generated backend PHP
+        run: |
+          set -euo pipefail
+          find samples/hello_world/.generated/build -path '*/backend/omi-frame/*' -type f -name '*.php' -print0 \
+            | xargs -0 -n1 php -l
+
       - name: Compare regenerated fixtures
         run: |
           set -euo pipefail
@@ -72,7 +158,8 @@ jobs:
       - name: Capture PWA screenshot
         run: |
           set -euo pipefail
-          python3 -m http.server 4173 --bind 127.0.0.1 --directory samples/hello_world/.generated/build/pwa/app > /tmp/hello-world-http.log 2>&1 &
+          OPENM3_DB_HOST=127.0.0.1 OPENM3_DB_PORT=3306 OPENM3_DB_USER=root OPENM3_DB_PASSWORD=openm3 OPENM3_DB_NAME=openm3_hello_world \
+            php -S 127.0.0.1:4173 -t samples/hello_world/.generated/build/pwa/app > /tmp/hello-world-http.log 2>&1 &
           echo $! > /tmp/hello-world-http.pid
           node <<'JS'
           const { chromium, devices } = require('playwright');
@@ -88,8 +175,17 @@ jobs:
               const page = await context.newPage();
               await page.goto('http://127.0.0.1:4173/', { waitUntil: 'networkidle' });
               await page.getByText('Hello World!').waitFor();
-              await page.locator('[data-dp-id="hello_result"]').filter({ hasText: 'pong from the pwa adapter' }).waitFor();
+              await page.getByText('hydrated through a tiny MVVM runtime shell').waitFor();
+              await page.locator('[data-dp-id="hello_db_message"]').filter({ hasText: 'Hello from MariaDB via generated PHP backend.' }).waitFor();
+              await page.locator('[data-dp-id="hello_db_source"]').filter({ hasText: 'ci-mariadb' }).waitFor();
+              await page.locator('[data-dp-id="hello_result"]').filter({ hasText: 'Hello from MariaDB via generated PHP backend.' }).waitFor();
               await page.waitForFunction(() => document.documentElement.dataset.dpSmoke === 'ok');
+              await page.waitForFunction(() => {
+                const state = globalThis.descriptiveHelloWorld?.getState?.();
+                return state?.viewModel?.title === 'Hello World!'
+                  && state?.viewModel?.greetingMessage === 'Hello from MariaDB via generated PHP backend.'
+                  && state?.lastAction?.data?.greeting?.source === 'ci-mariadb';
+              });
               await page.screenshot({ path: screenshot.path, fullPage: true });
               await context.close();
             }

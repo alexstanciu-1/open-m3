@@ -1,0 +1,153 @@
+{
+  "ui": "main",
+  "version": 1,
+  "viewModel": {
+    "title": "Order To Invoice",
+    "status": "Flow has not started.",
+    "processStatus": "No process instance.",
+    "order": {
+      "number": "ORD-1001",
+      "customerName": "Acme Travel",
+      "status": "draft",
+      "totalText": "$270.00",
+      "items": [
+        {
+          "description": "Booking service",
+          "qtyText": "Qty 2",
+          "unitPriceText": "$100.00",
+          "lineTotalText": "$200.00"
+        },
+        {
+          "description": "Support package",
+          "qtyText": "Qty 1",
+          "unitPriceText": "$70.00",
+          "lineTotalText": "$70.00"
+        }
+      ]
+    },
+    "invoice": {
+      "number": "Not issued",
+      "status": "not-issued",
+      "totalText": "$0.00"
+    }
+  },
+  "root": {
+    "type": "view",
+    "id": "order_invoice_root",
+    "layout": "stack",
+    "children": [
+      {
+        "type": "text",
+        "id": "title",
+        "variant": "title",
+        "bind": "viewModel.title",
+        "placeholder": "Order To Invoice"
+      },
+      {
+        "type": "text",
+        "id": "status",
+        "bind": "viewModel.status",
+        "placeholder": "Status"
+      },
+      {
+        "type": "text",
+        "id": "process_status",
+        "bind": "viewModel.processStatus",
+        "placeholder": "Process status"
+      },
+      {
+        "type": "text",
+        "id": "order_number",
+        "bind": "viewModel.order.number",
+        "placeholder": "Order number"
+      },
+      {
+        "type": "text",
+        "id": "order_customer",
+        "bind": "viewModel.order.customerName",
+        "placeholder": "Customer"
+      },
+      {
+        "type": "text",
+        "id": "order_status",
+        "bind": "viewModel.order.status",
+        "placeholder": "Order status"
+      },
+      {
+        "type": "list",
+        "id": "order_items",
+        "bind": "viewModel.order.items",
+        "itemName": "item",
+        "empty": "No order lines.",
+        "children": [
+          {
+            "type": "text",
+            "id": "item_description",
+            "bind": "item.description",
+            "placeholder": "Item"
+          },
+          {
+            "type": "text",
+            "id": "item_qty",
+            "bind": "item.qtyText",
+            "placeholder": "Qty"
+          },
+          {
+            "type": "text",
+            "id": "item_unit",
+            "bind": "item.unitPriceText",
+            "placeholder": "Unit"
+          },
+          {
+            "type": "text",
+            "id": "item_total",
+            "bind": "item.lineTotalText",
+            "placeholder": "Total"
+          }
+        ]
+      },
+      {
+        "type": "text",
+        "id": "order_total",
+        "bind": "viewModel.order.totalText",
+        "placeholder": "Order total"
+      },
+      {
+        "type": "text",
+        "id": "invoice_number",
+        "bind": "viewModel.invoice.number",
+        "placeholder": "Invoice number"
+      },
+      {
+        "type": "text",
+        "id": "invoice_status",
+        "bind": "viewModel.invoice.status",
+        "placeholder": "Invoice status"
+      },
+      {
+        "type": "text",
+        "id": "invoice_total",
+        "bind": "viewModel.invoice.totalText",
+        "placeholder": "Invoice total"
+      },
+      {
+        "type": "button",
+        "id": "start_order_flow",
+        "label": "Place Order",
+        "action": "flow.startOrder"
+      },
+      {
+        "type": "button",
+        "id": "confirm_order_flow",
+        "label": "Confirm Order",
+        "action": "flow.confirmOrder"
+      },
+      {
+        "type": "text",
+        "id": "last_action",
+        "bind": "lastAction.message",
+        "placeholder": "Action result will appear here."
+      }
+    ]
+  }
+}

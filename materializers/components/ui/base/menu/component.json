@@ -1,0 +1,22 @@
+{
+  "name": "ui.base.menu",
+  "layer": "ui",
+  "order": 22,
+  "targets": ["pwa", "webview-any"],
+  "files": "files",
+  "pathMappings": {
+    "./": "app/ui/main/"
+  },
+  "uiRenderers": {
+    "appMenu": {
+      "renderer": "appShell.menu",
+      "source": "appShell.menu",
+      "shape": "render.appMenu.json"
+    }
+  },
+  "requires": ["ui.base.app"],
+  "provides": [
+    "ui.menu.styles",
+    "ui.menu.runtime"
+  ]
+}

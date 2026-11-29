@@ -157,7 +157,11 @@ The rest of the folder should remain common where possible:
 
 ## DescriptiveJS Role
 
-`descriptivejs` should be treated as the common web runtime and renderer.
+For v1, DescriptiveJS is the MVVM runtime and the URL/UI-state runtime. Open M3 materializes into it. Replacement is allowed later, but not part of current scope.
+
+This means Open M3 should not spend v1 effort recreating DescriptiveJS MVVM or URL-controller features. The materializer should emit DescriptiveJS-compatible UI/runtime artifacts and keep platform-specific behavior behind adapters.
+
+DescriptiveJS should be treated as the common web runtime, renderer, and state-addressing runtime for PWA and webview targets. See `openm3_ui_state_url_runtime_2026_06_30.md` for the URL/state decision.
 
 It should not own platform details directly.
 
@@ -505,18 +509,18 @@ Useful existing ideas:
 
 Main caution:
 
-The existing runtime is powerful but broad. For the new descriptive app, we should not vendor it wholesale as the v1 foundation unless we first trim and stabilize its boot contract. The better first move is a small runtime shell that reuses the successful ideas and can absorb old DescriptiveJS pieces deliberately.
+The existing runtime is powerful but broad, so Open M3 should use it deliberately and improve the parts that become production contracts. Earlier planning considered starting with a clean v1 runtime shell; that direction has been superseded by the current decision to use DescriptiveJS itself as the v1 runtime foundation.
 
 ## Runtime Strategy
 
-Use the name and direction of DescriptiveJS, but start with a clean v1 runtime shell.
+Use DescriptiveJS as the v1 runtime, including its MVVM engine and URL/UI-state controller.
 
 This means:
 
-- Keep the concepts: descriptive templates, runtime graph, state/binds, actions, adapters, dynamic resources.
-- Avoid inheriting all current global state, test code, dev-only boot behavior, and broad directive surface at once.
-- Build the first runtime around materialized artifacts, not arbitrary page scanning.
-- Keep the old DescriptiveJS code as prior art and a source of proven mechanisms.
+- Keep the concepts: descriptive templates, runtime graph, state/binds, actions, adapters, dynamic resources, and URL-driven UI state.
+- Materialize Open M3 UI models into DescriptiveJS-compatible artifacts.
+- Improve DescriptiveJS deliberately when runtime gaps appear, instead of rebuilding the same capabilities in parallel.
+- Keep platform-specific behavior behind adapters.
 
 The runtime should be able to run in three modes:
 
@@ -531,9 +535,9 @@ simplecpp-webview
   same web runtime, Simple C++ bridge adapter, app folder loaded by webview_load_app(...)
 ```
 
-## Hello World Runtime Contract
+## Earlier Hello World Runtime Contract Note
 
-The first Hello World UI does not need the full old DescriptiveJS directive engine. It needs only:
+This section records the earlier minimal runtime-shell idea used for the first Hello World discussion. The current v1 decision is to use DescriptiveJS itself as the runtime, but the minimal API shape remains useful as an adapter-facing checklist. The first Hello World UI needed only:
 
 1. boot
 2. load generated UI manifest or IR
@@ -601,7 +605,7 @@ Later, the same `adapter.invoke(...)` call can cross the browser-to-remote-engin
 
 ## Rendering Strategy
 
-For v1 Hello World, rendering can be direct and tiny:
+The earlier Hello World renderer could be direct and tiny:
 
 ```text
 view   -> div
@@ -631,15 +635,15 @@ runtime/host:        binds state/actions through native MVVM
 
 ## Recommendation
 
-For the first implementation slice:
+For the current implementation slice:
 
-1. Create a new small `descriptivejs` runtime under this repo.
-2. Make it ESM-first and generated-artifact-first.
-3. Implement only `view`, `text`, `button`, `action dispatch`, and diagnostics.
-4. Keep a compatibility note mapping old DescriptiveJS concepts to new runtime concepts.
-5. Pull old DescriptiveJS mechanisms in only when a feature needs them.
+1. Use DescriptiveJS as the v1 MVVM and URL/UI-state runtime.
+2. Materialize Open M3 UI and state definitions into DescriptiveJS-compatible artifacts.
+3. Keep Open M3 source vocabulary target-neutral; DescriptiveJS fields are materialized output.
+4. Improve DescriptiveJS where needed, starting with runtime gaps found by the invoice sample and PWA testing.
+5. Keep adapter/platform behavior outside the shared runtime.
 
-This lets Hello World stay simple while keeping the direction compatible with a richer DescriptiveJS future.
+This lets Open M3 move forward with a capable existing runtime while preserving the option to replace or refactor it later.
 
 
 

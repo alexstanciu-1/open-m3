@@ -151,9 +151,9 @@ The materialization planner currently uses these inputs:
 
 This happens mainly in:
 
-- [base/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/model_assembler.phs:744)
-- [base/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/model_assembler.phs:843)
-- [base/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/model_assembler.phs:1254)
+- [base/orm/assemble/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/assemble/model_assembler.phs:744)
+- [base/orm/assemble/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/assemble/model_assembler.phs:843)
+- [base/orm/assemble/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/assemble/model_assembler.phs:1254)
 
 ## Materialization Modes
 
@@ -292,7 +292,7 @@ In practical terms, the planner currently decides using this order of ideas:
 
 This is all encoded in the legacy-import/materialization path in:
 
-- [base/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/model_assembler.phs:1254)
+- [base/orm/assemble/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/assemble/model_assembler.phs:1254)
 
 ## Polymorphic Type Columns
 
@@ -382,7 +382,7 @@ Important verified rules:
 
 These rules are implemented mainly in:
 
-- [base/db/structure_builder.phs](/home/alexv/__AI/open_m3/open_m3_01/base/db/structure_builder.phs:1)
+- [base/orm/db/structure_builder.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/db/structure_builder.phs:1)
 
 ## Legacy-Specific Rules We Keep
 
@@ -420,7 +420,7 @@ not:
 
 That work happens from:
 
-- [base/db/structure_builder.phs](/home/alexv/__AI/open_m3/open_m3_01/base/db/structure_builder.phs:1)
+- [base/orm/db/structure_builder.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/db/structure_builder.phs:1)
 
 ## Verified Current Result
 

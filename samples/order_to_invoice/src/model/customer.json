@@ -1,0 +1,20 @@
+{
+  "model": "Customer",
+  "namespace": "Omi\\OpenM3\\OrderToInvoice",
+  "storage": {
+    "table": "Customers"
+  },
+  "captionProperties": [
+    "Id",
+    "Name"
+  ],
+  "properties": {
+    "Name": {
+      "type": "string",
+      "required": true
+    },
+    "Email": {
+      "type": "string"
+    }
+  }
+}

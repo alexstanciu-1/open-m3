@@ -21,13 +21,13 @@ Rules used:
   - removed cast on typed `foreach` key in `attach_storage(...)`
   - removed re-indexing of typed `foreach` value in `attach_storage(...)`
 
-- `base/model_assembler.phs`
+- `base/orm/assemble/model_assembler.phs`
   - removed re-indexing of typed `foreach` values in traversal/debug assembly paths
   - removed cast on typed `foreach` key in `clone_property(...)`
   - removed re-indexing of typed `foreach` values in `merge_property(...)`
   - removed re-indexing of typed override properties in `refine_sub_path(...)`
 
-- `base/db/structure_builder.phs`
+- `base/orm/db/structure_builder.phs`
   - removed re-indexing of typed `foreach` values in `build_from_orm_root(...)`
   - removed cast/re-indexing of typed child property iteration in `inline_sub_columns(...)`
   - removed re-indexing of typed table/column/index iteration in `print_database(...)`

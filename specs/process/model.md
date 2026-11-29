@@ -98,6 +98,21 @@ A trigger is an external or internal signal that resumes a waiting process step.
 
 For `v0.1`, a trigger should be treated as explicit input to a known waiting point.
 
+## Schedule
+
+A schedule is an explicit time-based suspension point.
+
+A schedule is similar to a wait, but the resume condition is time-oriented rather than user/event-oriented.
+A scheduled step should describe:
+
+- the step path being suspended
+- the intended resume trigger or scheduler channel
+- either an absolute `runAt` time or a relative delay such as `delaySeconds` or `delayMs`
+- optional input expected when the scheduled step is resumed
+
+For `v0.1`, scheduling should not imply a full cron/job engine inside the process runtime.
+The runtime should register scheduled entries and expose them for an external scheduler, CLI, backend endpoint, or host adapter to inspect and resume.
+
 ## Process Instance
 
 A process definition is static.
@@ -161,11 +176,14 @@ For `v0.1`, those declarations may remain descriptive and lightweight, but they 
 ## Composition
 
 The authored sample confirms that a step may delegate or include behavior from an external descriptive unit.
+DescriptiveJS already supported this through `src` references on steps, where an external process fragment could be imported and merged into the step definition.
 
-For `v0.1`, process composition should therefore be part of the conceptual model:
+For `v0.1`, process composition should therefore be part of the conceptual model and should be treated as a scaling tool:
 
 - a step may be defined locally
 - or a step may be completed by an external referenced definition
+- large processes may be split into included fragments by domain, phase, role, or generated component boundary
+- included fragments should still expose stable step paths, wait points, input contracts, and output contracts after materialization
 
 This capability should be preserved independently from the concrete include mechanism.
 

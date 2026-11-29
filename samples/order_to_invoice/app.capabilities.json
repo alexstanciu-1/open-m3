@@ -1,0 +1,40 @@
+{
+  "target": "pwa",
+  "engine": {
+    "mode": "local",
+    "required": false
+  },
+  "backend": {
+    "mode": "optional-remote",
+    "adapter": "php"
+  },
+  "orm": {
+    "adapter": "omi-frame",
+    "requiredForCrud": true
+  },
+  "processes": {
+    "runtime": [
+      "javascript",
+      "php"
+    ],
+    "state": "local-for-pwa-sample"
+  },
+  "diagnostics": [
+    "console",
+    "runtime-panel",
+    "materialization-manifest"
+  ],
+  "scheduling": {
+    "required": true,
+    "runtime": [
+      "javascript",
+      "php"
+    ],
+    "modes": [
+      "scheduled-suspension",
+      "due-scan",
+      "explicit-resume"
+    ],
+    "externalScheduler": "not-in-v1-sample"
+  }
+}

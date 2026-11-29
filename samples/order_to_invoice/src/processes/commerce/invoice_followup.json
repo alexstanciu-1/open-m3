@@ -1,0 +1,23 @@
+{
+  "process": "commerce.invoice_followup",
+  "version": 1,
+  "description": "Schedule a follow-up check after an invoice is issued.",
+  "identity": {
+    "from": "input.invoiceNumber"
+  },
+  "input": {
+    "invoiceNumber": "string"
+  },
+  "data": {
+    "followupStatus": "scheduled"
+  },
+  "return": {},
+  "steps": {
+    "waitUntilDue": {
+      "src": "./steps/wait_until_due"
+    },
+    "runFollowup": {
+      "src": "./steps/run_followup"
+    }
+  }
+}

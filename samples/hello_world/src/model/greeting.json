@@ -1,0 +1,24 @@
+{
+  "model": "Greeting",
+  "namespace": "Omi\\OpenM3\\HelloWorld",
+  "storage": {
+    "table": "Greetings"
+  },
+  "captionProperties": [
+    "Id",
+    "Message"
+  ],
+  "properties": {
+    "Message": {
+      "type": "string",
+      "required": true
+    },
+    "Source": {
+      "type": "string"
+    },
+    "CreatedAt": {
+      "type": "datetime",
+      "nullable": true
+    }
+  }
+}

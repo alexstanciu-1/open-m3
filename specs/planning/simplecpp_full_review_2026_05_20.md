@@ -67,7 +67,7 @@ Importance: high
 Evidence:
 
 - [tools/null_guard_compact_repro/main.phs](/home/alexv/__AI/open_m3/open_m3_01/tools/null_guard_compact_repro/main.phs:13)
-- [base/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/model_assembler.phs:186)
+- [base/orm/assemble/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/assemble/model_assembler.phs:186)
 
 What the code shows:
 
@@ -174,7 +174,7 @@ Importance: medium
 Evidence:
 
 - [base/json_loader.phs](/home/alexv/__AI/open_m3/open_m3_01/base/json_loader.phs:94)
-- [base/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/model_assembler.phs:1751)
+- [base/orm/assemble/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/assemble/model_assembler.phs:1751)
 
 What the code shows:
 
@@ -263,7 +263,7 @@ Importance: high
 Evidence:
 
 - [base/json_loader.phs](/home/alexv/__AI/open_m3/open_m3_01/base/json_loader.phs:23)
-- [base/db/mysql_schema_reader.phs](/home/alexv/__AI/open_m3/open_m3_01/base/db/mysql_schema_reader.phs:66)
+- [base/orm/db/mysql_schema_reader.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/db/mysql_schema_reader.phs:66)
 
 What the code shows:
 
@@ -294,7 +294,7 @@ Importance: medium-high
 Evidence:
 
 - [tools/schema_live_update_probe/main.phs](/home/alexv/__AI/open_m3/open_m3_01/tools/schema_live_update_probe/main.phs:69)
-- [base/db/mysql_schema_reader.phs](/home/alexv/__AI/open_m3/open_m3_01/base/db/mysql_schema_reader.phs:177)
+- [base/orm/db/mysql_schema_reader.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/db/mysql_schema_reader.phs:177)
 
 What the code shows:
 
@@ -347,7 +347,7 @@ Importance: high
 Evidence:
 
 - [base/json_loader.phs](/home/alexv/__AI/open_m3/open_m3_01/base/json_loader.phs:6)
-- [base/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/model_assembler.phs:1751)
+- [base/orm/assemble/model_assembler.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/assemble/model_assembler.phs:1751)
 
 What the code shows:
 
@@ -371,7 +371,7 @@ Importance: medium-high
 
 Evidence:
 
-- [base/db/mysql_schema_reader.phs](/home/alexv/__AI/open_m3/open_m3_01/base/db/mysql_schema_reader.phs:36)
+- [base/orm/db/mysql_schema_reader.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/db/mysql_schema_reader.phs:36)
 - [tools/schema_live_update_probe/main.phs](/home/alexv/__AI/open_m3/open_m3_01/tools/schema_live_update_probe/main.phs:87)
 
 What the code shows:
@@ -478,7 +478,7 @@ Preserve:
 
 Evidence:
 
-- [base/db/schema_differ.phs](/home/alexv/__AI/open_m3/open_m3_01/base/db/schema_differ.phs:6)
+- [base/orm/db/schema_differ.phs](/home/alexv/__AI/open_m3/open_m3_01/base/orm/db/schema_differ.phs:6)
 - [tools/schema_live_update_probe/main.phs](/home/alexv/__AI/open_m3/open_m3_01/tools/schema_live_update_probe/main.phs:28)
 
 Why it works:

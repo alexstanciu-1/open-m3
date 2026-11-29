@@ -1,0 +1,29 @@
+{
+  "process": "commerce.order_to_invoice",
+  "version": 1,
+  "description": "Place an order, wait for confirmation, then issue the invoice.",
+  "identity": {
+    "from": "input.orderId"
+  },
+  "input": {
+    "orderId": "string"
+  },
+  "data": {
+    "orderStatus": "draft",
+    "invoiceStatus": "not-issued"
+  },
+  "return": {
+    "invoiceNumber": "string"
+  },
+  "steps": {
+    "placeOrder": {
+      "src": "./steps/place_order"
+    },
+    "confirmOrder": {
+      "src": "./steps/confirm_order"
+    },
+    "issueInvoice": {
+      "src": "./steps/issue_invoice"
+    }
+  }
+}

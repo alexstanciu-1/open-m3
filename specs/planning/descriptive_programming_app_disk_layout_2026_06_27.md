@@ -74,7 +74,7 @@ descriptive-programming-app/
     routes/
     assets/
     materializers/
-      templates/
+      components/
 
   runtime/
     descriptivejs/
@@ -84,8 +84,12 @@ descriptive-programming-app/
 
   materializers/
     materialize.php
-    templates/
-      web_app_basic/
+    materialization.json
+    components/
+      app/
+      ui/
+      backend/
+      host/
 
   engines/
     remote/
@@ -312,51 +316,68 @@ The materializer should be able to emit:
 
 ## Materializers Folder
 
-`materializers/` contains materialization logic and reusable templates.
+`materializers/` contains materialization logic and reusable component templates.
 
-The preferred shape is template-centric, not target-folder-centric:
+The preferred shape is component-centric, not target-folder-centric:
 
 ```text
 materializers/
   materialize.php
-  templates/
-    web_app_basic/
-      template.json
-      files/
-        app/
-          index.html.tpl
-          ui/main/component.js.tpl
-          runtime/descriptivejs/runtime.js.tpl
-      overlays/
+  materialization.json
+  components/
+      app/
+        base/
+          component.json
+          files/index.html.tpl
         pwa/
-          app/manifest.webmanifest.tpl
-          app/service-worker.js.tpl
-        pwa+webview-*/
-          app/ui/main/ui.ir.json.tpl
-          app/ui/main/ui.manifest.json.tpl
-        webview-*/
-          app/webview-bridge.js.tpl
-          host/prism.json.tpl
-        webview-win+webview-linux/
-          host/main.phs.tpl
-        webview-mac/
-          host/main.phs.tpl
-        webview-ios+webview-android/
-          host/main.phs.tpl
+          component.json
+          files/manifest.webmanifest.tpl
+        webview/
+          component.json
+          files/webview-bridge.js.tpl
+      ui/
+        base/
+          app/
+            component.json
+            files/component.js.tpl
+          menu/
+            component.json
+            files/menu.css.tpl
+            files/menu.js.tpl
+          runtime-descriptivejs/
+            component.json
+            files/runtime.js.tpl
+      backend/
+        processes/
+          component.json
+          files/process_runtime.php.tpl
+      host/
+        webview/
+          simplecpp/
+            common/
+              component.json
+              files/prism.json.tpl
+            win-linux/
+              component.json
+              files/main.phs.tpl
 ```
 
-Apps and samples may override only the templates they need from source:
+Apps and samples may override only the component outputs they need from source:
 
 ```text
-samples/hello_world/
+samples/invoice_project/
   src/
     materializers/
-      templates/
-        web_app_basic/
-          overlays/
-            pwa/
-              app/ui/main/styles.css.tpl
+      components/
+        ui/base/app-invoice/
+          component.json
+          files/styles.css.tpl
+        app/pwa-invoice/
+          component.json
+          files/index.php.tpl
 ```
+
+Each component uses `pathMappings` in `component.json` to map its local `files/` folder to generated output folders. For example `ui/base/menu` maps `./` to `app/ui/main/`, while `host/webview/android` maps `./` to `host/android/`.
 
 The first canonical UI materialization targets are:
 
@@ -369,7 +390,7 @@ webview-ios
 webview-android
 ```
 
-See `specs/planning/descriptive_materializer_template_strategy_2026_06_27.md` for selector syntax and overlay resolution.
+See `specs/planning/descriptive_materializer_template_strategy_2026_06_27.md` for selector syntax and component resolution.
 
 ## Materialization CI Smoke
 
@@ -693,7 +714,8 @@ descriptive-programming-app/
   runtime/adapters/pwa-adapter.js
   runtime/adapters/simplecpp-webview-adapter.js
   materializers/materialize.php
-  materializers/templates/web_app_basic/*
+  materializers/materialization.json
+  materializers/components/*
 ```
 
 The first materialization target should be:

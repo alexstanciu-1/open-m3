@@ -9,7 +9,10 @@
     "sourceFiles": [
         "app.dp.json",
         "app.capabilities.json",
-        "src/ui/main/ui.json"
+        "src/ui/main/ui.json",
+        "src/model/greeting.json",
+        "src/processes/hello/greeting_load.json",
+        "src/processes/hello/steps/load_greeting.json"
     ],
     "layers": [
         {
@@ -59,6 +62,10 @@
         "app/app.description.json",
         "app/index.html",
         "app/index.html",
+        "app/processes/process.manifest.js",
+        "app/processes/process.manifest.js",
+        "app/processes/process.manifest.json",
+        "app/processes/process.manifest.json",
         "app/runtime/adapters/simplecpp-webview.js",
         "app/runtime/adapters/simplecpp-webview.js",
         "app/runtime/descriptivejs/runtime.js",
@@ -77,6 +84,13 @@
         "app/ui/main/ui.manifest.json",
         "app/webview-bridge.js",
         "app/webview-bridge.js",
+        "backend/omi-frame/code_inst/model/App.class.php",
+        "backend/omi-frame/code_inst/model/Greeting.class.php",
+        "backend/omi-frame/models.manifest.json",
+        "backend/omi-frame/openm3_omi_adapter.php",
+        "backend/omi-frame/schema-sync.php",
+        "backend/processes/process.manifest.json",
+        "backend/processes/process_runtime.php",
         "host/android/AndroidManifest.xml",
         "host/android/descriptive_webview_host.cpp",
         "host/android/res/values/styles.xml",

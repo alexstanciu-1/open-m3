@@ -1,0 +1,18 @@
+{
+  "kind": "openm3-ui-patch",
+  "version": 1,
+  "target": "*",
+  "patches": [
+    {
+      "op": "append",
+      "target": {
+        "id": "dashboard_summary_list"
+      },
+      "node": {
+        "type": "text",
+        "id": "dashboard_patch_status",
+        "text": "Patched UI model: app/menu shell active."
+      }
+    }
+  ]
+}
