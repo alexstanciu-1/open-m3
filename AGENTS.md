@@ -4,7 +4,7 @@ This repository uses local specs as the primary project context.
 
 ## Read First
 
-- `specs/`
+- `v0.1/specs/` contains the reference specs for the archived implementation.
 
 Read the task-relevant specs before making non-trivial changes.
 

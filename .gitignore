@@ -10,6 +10,8 @@ Thumbs.db
 **/.ninja*
 **/.asan*/
 .dev-deploy/
-/base/nbproject/
-/materializers/nbproject/private/
-/samples/invoice_project/nbproject/private/
+/v0.1/base/nbproject/
+/v0.1/materializers/nbproject/private/
+/v0.1/samples/invoice_project/nbproject/private/
+/v0.1/node_modules/
+/v0.1/**/.generated/
