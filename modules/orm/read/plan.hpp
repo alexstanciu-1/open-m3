@@ -24,9 +24,12 @@ struct Column {
     bool from_junction = false;
 };
 
+enum class InputKind { scalar, list, page };
+
 struct Parameter {
     int64_t caller_index;           // -1 for a numeric literal
     std::string literal;            // owned so the parsed tree can be discarded
+    InputKind kind = InputKind::scalar;
 };
 
 // Parent IDs originate from the preceding result. Only a strictly consecutive
@@ -59,6 +62,8 @@ struct Step {
     std::vector<Column> columns;
     std::optional<Parameter> predicate_input;
     std::string sql;
+    std::vector<Parameter> inputs;
+    std::string listing;
     const storage::Occurrence* occurrence{};
     size_t owner_placeholder = std::string::npos;
 
@@ -114,10 +119,10 @@ inline const storage::Column* scalar_column(const storage::Occurrence& row, std:
     return nullptr;
 }
 
-inline const storage::Occurrence& collection_child(const storage::Occurrence& parent, const schema_property* member) {
+inline const storage::Occurrence& related(const storage::Occurrence& parent, const schema_property* member) {
     const auto& row = occurrence(&parent, member);
-    if (member->field->element_type.empty() || row.owner.empty())
-        throw std::invalid_argument("expected a mapped collection at " + std::string(member->field->name));
+    if (row.owner.empty())
+        throw std::invalid_argument("missing relationship owner key at " + std::string(member->field->name));
     return row;
 }
 
@@ -136,6 +141,12 @@ template<class Op> const char* comparison(Op op) {
         case Op::less_equal: return "<=";
         case Op::greater: return ">";
         case Op::greater_equal: return ">=";
+        case Op::is_null: return "IS NULL";
+        case Op::is_not_null: return "IS NOT NULL";
+        case Op::like_value: return "LIKE";
+        case Op::not_like: return "NOT LIKE";
+        case Op::in_list: return "IN";
+        case Op::not_in: return "NOT IN";
     }
     throw std::invalid_argument("invalid comparison operator");
 }
@@ -168,14 +179,25 @@ class Builder {
         const auto name = text(p.path.at(depth));
         const auto* member = lookup(*row.edge->target, name);
         const auto alias = "r" + std::to_string(depth);
+        using Op = decltype(p.op);
+        bool null_test = p.op == Op::is_null || p.op == Op::is_not_null;
         if (depth + 1 == p.path.size()) {
+            if (null_test && member && member->target && member->field->element_type.empty()) {
+                const auto& child = related(row, member);
+                std::string exists = p.op == Op::is_null ? "NOT EXISTS" : "EXISTS";
+                return exists + " (SELECT 1 FROM " + quoted(child.table) + " n WHERE n." +
+                       quoted(child.owner) + " = " + alias + "." + quoted(row.identity) + ")";
+            }
             const auto* field = scalar_column(row, name);
             if (!field)
                 throw std::invalid_argument("expected scalar predicate at " + std::string(name));
-            return alias + "." + quoted(field->name) + " " + comparison(p.op) + " ?";
+            std::string suffix = " ?";
+            if (null_test) suffix.clear();
+            if (p.op == Op::in_list || p.op == Op::not_in) suffix = " (?)";
+            return alias + "." + quoted(field->name) + " " + comparison(p.op) + suffix;
         }
         if (!member) throw std::invalid_argument("unknown predicate path " + std::string(name));
-        const auto& child_row = collection_child(row, member);
+        const auto& child_row = related(row, member);
         const auto next = "r" + std::to_string(depth + 1);
         const auto link = "j" + std::to_string(depth + 1);
         return "EXISTS (SELECT 1 FROM " + source_table(child_row, next, link) +
@@ -194,7 +216,7 @@ class Builder {
             if (!member && !field) throw std::invalid_argument("unknown field " + std::string(name));
             if (member && member->target) {
                 if (!child->children.size()) throw std::invalid_argument("select relationship fields explicitly");
-                const auto& child_row = collection_child(row, member);
+                const auto& child_row = related(row, member);
                 size_t next = 0;
                 for (; next < plan.steps.size(); ++next)
                     if (plan.steps[next].parent == index && plan.steps[next].collection == member) break;
@@ -211,7 +233,7 @@ class Builder {
                     }
                     nested.identity_slot = column(nested, child_row.identity);
                     plan.steps.push_back(std::move(nested));
-                } else if (plan.steps[next].predicate_input || child->predicate) {
+                } else if (plan.steps[next].on_success == Membership::filtered || child->predicate) {
                     throw std::invalid_argument("ambiguous repeated collection with WHERE");
                 }
                 select(next, *child.operator->());
@@ -224,13 +246,42 @@ class Builder {
                 if (field->name == row.identity) step.projects_identity = true;
             }
         }
-        if (node.predicate) {
-            const auto& p = *node.predicate.operator->();
-            auto& step = plan.steps[index];
-            step.sql = condition(row, p);
+        auto& step = plan.steps[index];
+        for (int64_t i = 0; i < node.conditions.size(); ++i) {
+            const auto part = node.conditions.at(i);
+            using Op = decltype(part->op);
+            if (i) step.sql += part->joins_or ? " OR " : " AND ";
+            step.sql.append(part->opens, '(');
+            step.sql += condition(row, *part.operator->());
+            step.sql.append(part->closes, ')');
             step.on_success = Membership::filtered;
-            step.predicate_input = Parameter{p.bind_index, p.bind_index < 0 ? std::string(text(p.operand)) : ""};
+            if (part->op != Op::is_null && part->op != Op::is_not_null) {
+                Parameter input{part->bind_index, part->bind_index < 0 ? std::string(text(part->operand)) : ""};
+                if (part->op == Op::in_list || part->op == Op::not_in) input.kind = InputKind::list;
+                step.inputs.push_back(input);
+                if (i == 0) step.predicate_input = input;
+            }
         }
+        if (step.parent && node.conditions.size() > 1) step.sql = "(" + step.sql + ")";
+        bool sorted_identity = false;
+        for (int64_t i = 0; i < node.ordering.size(); ++i) {
+            auto order = node.ordering.at(i);
+            const auto* field = scalar_column(row, text(order->name));
+            if (!field) throw std::invalid_argument("ORDER BY requires a mapped scalar");
+            step.listing += i ? ", " : " ORDER BY ";
+            step.listing += "r0." + quoted(field->name) + (order->descending ? " DESC" : " ASC");
+            sorted_identity |= field->name == row.identity;
+        }
+        if (node.ordering.size() && !sorted_identity) step.listing += ", r0." + quoted(row.identity);
+        if (step.listing.empty()) step.listing = " ORDER BY r0." + quoted(row.identity);
+        auto page = [&](const auto& value, const char* keyword) {
+            if (value) {
+                step.listing += keyword;
+                step.inputs.push_back({value->bind_index, value->bind_index < 0 ? std::string(text(value->value)) : "", InputKind::page});
+            }
+        };
+        page(node.limit, " LIMIT ?");
+        page(node.offset, " OFFSET ?");
     }
 
 public:
@@ -262,7 +313,8 @@ public:
                 step.sql += "?)";
             }
             if (!predicate.empty()) step.sql += (step.parent ? " AND " : " WHERE ") + predicate;
-            step.sql += " ORDER BY r0." + quoted(step.occurrence->identity);
+            step.sql += step.listing;
+            step.listing.clear();
         }
         return std::move(plan);
     }

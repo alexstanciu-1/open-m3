@@ -1,6 +1,7 @@
 // Invoice benchmark driver. Uses the real parser, planner, generated owners and decoders.
 #include "application.hpp"
 #include "junction_decoder.hpp"
+#include "mariadb_statement.hpp"
 #include <cassert>
 #include <mariadb/mysql.h>
 #include <chrono>
@@ -34,97 +35,8 @@ decltype(auto) timed(Times& times, Stage stage, Fn&& fn) {
     }
 }
 
-// The prepared protocol converts numeric columns into the corresponding
-// native model types. Customer-facing strings and dates stay length-delimited.
-struct NativeRow : read::TextRow {
-    const std::vector<int64_t>& integers;
-    const std::vector<double>& decimals;
-    const std::vector<my_bool>& nulls;
-
-    int64_t key(size_t i) const {
-        if (nulls[i]) throw std::runtime_error("null identity");
-        return integers[i];
-    }
-    template<class T> T value(size_t i) const {
-        if constexpr (std::is_same_v<T, scpp::nullable_float64>)
-            return nulls[i] ? T{} : T(decimals[i]);
-        else if constexpr (std::is_same_v<T, double>) {
-            if (nulls[i]) throw std::runtime_error("SQL NULL for required decimal");
-            return decimals[i];
-        } else if constexpr (std::is_same_v<T, scpp::nullable_int64>)
-            return nulls[i] ? T{} : T(integers[i]);
-        else if constexpr (std::is_same_v<T, scpp::int64>) return key(i);
-        else return read::detail::scalar<T>((*this)[i]);
-    }
-};
-
-struct Statement {
-    using Row = NativeRow;
-    std::unique_ptr<MYSQL_STMT, decltype(&mysql_stmt_close)> handle;
-    // The fixture uses bounded VARCHARs. Fail on truncation instead of timing a partial result.
-    std::vector<std::array<char, 256>> buffers;
-    std::vector<unsigned long> lengths;
-    std::vector<int64_t> integers;
-    std::vector<double> decimals;
-    std::vector<my_bool> nulls;
-    std::vector<const char*> pointers;
-    std::vector<MYSQL_BIND> outputs, inputs;
-
-    Statement(MYSQL* db, const std::string& sql, const read::Step& step)
-        : handle(mysql_stmt_init(db), mysql_stmt_close), buffers(step.columns.size()),
-          lengths(buffers.size()), integers(buffers.size()), decimals(buffers.size()),
-          nulls(buffers.size()), pointers(buffers.size()), outputs(buffers.size()) {
-        auto width = buffers.size();
-        if (!handle) throw std::bad_alloc();
-        check(mysql_stmt_prepare(handle.get(), sql.data(), sql.size()));
-        if (mysql_stmt_field_count(handle.get()) != width) throw std::runtime_error("result width mismatch");
-        inputs.resize(mysql_stmt_param_count(handle.get()));
-        for (size_t i = 0; i < width; ++i) {
-            outputs[i].buffer_type = MYSQL_TYPE_STRING;
-            outputs[i].buffer = buffers[i].data();
-            outputs[i].buffer_length = buffers[i].size();
-            auto sql_type = step.columns[i].storage->sql_type;
-            if (sql_type == "INT") {
-                outputs[i].buffer_type = MYSQL_TYPE_LONGLONG;
-                outputs[i].buffer = &integers[i];
-                outputs[i].buffer_length = sizeof(integers[i]);
-            } else if (sql_type.starts_with("DECIMAL(")) {
-                outputs[i].buffer_type = MYSQL_TYPE_DOUBLE;
-                outputs[i].buffer = &decimals[i];
-                outputs[i].buffer_length = sizeof(decimals[i]);
-            }
-            outputs[i].length = &lengths[i];
-            outputs[i].is_null = &nulls[i];
-        }
-        check(mysql_stmt_bind_result(handle.get(), outputs.data()));
-    }
-    void check(int status) const {
-        if (status) throw std::runtime_error(mysql_stmt_error(handle.get()));
-    }
-    void bind_ids(std::span<const int64_t> ids) {
-        if (ids.size() != inputs.size()) throw std::runtime_error("parameter count mismatch");
-        for (size_t i = 0; i < ids.size(); ++i) {
-            inputs[i].buffer_type = MYSQL_TYPE_LONGLONG;
-            inputs[i].buffer = const_cast<int64_t*>(&ids[i]); // Connector/C input buffers are read-only.
-        }
-        check(mysql_stmt_bind_param(handle.get(), inputs.data()));
-    }
-    void execute() {
-        check(mysql_stmt_execute(handle.get()));
-        check(mysql_stmt_store_result(handle.get()));
-    }
-    bool next() {
-        int status = mysql_stmt_fetch(handle.get());
-        if (status == MYSQL_NO_DATA) return false;
-        check(status);
-        for (size_t i = 0; i < pointers.size(); ++i)
-            pointers[i] = nulls[i] ? nullptr : buffers[i].data();
-        return true;
-    }
-    NativeRow row() const { return {{pointers, lengths}, integers, decimals, nulls}; }
-    size_t rows() const { return mysql_stmt_num_rows(handle.get()); }
-    void clear() { check(mysql_stmt_free_result(handle.get())); }
-};
+using read::NativeRow;
+using read::Statement;
 
 struct Direct {
     using Row = read::TextRow;

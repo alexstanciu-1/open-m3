@@ -104,14 +104,16 @@ template<class Owner, class Row = TextRow> class RowDecoder {
     }
 
 public:
-    explicit RowDecoder(const Step& step) : width(step.columns.size()) {
+    explicit RowDecoder(const Step& step, bool hydrate_identity = false) : width(step.columns.size()) {
         if (step.collection->target != &schema::model_of<Model>)
             throw std::invalid_argument("row decoder model mismatch");
         static const auto setters = []<size_t... I>(std::index_sequence<I...>) {
             return std::array<Setter, sizeof...(I)>{setter<I>()...};
         }(std::make_index_sequence<reflection<Model>::properties.size()>{});
         for (size_t i = 0; i < width; ++i) {
-            if (const auto* field = step.columns[i].destination) {
+            auto* field = step.columns[i].destination;
+            if (hydrate_identity && i == step.identity_slot) field = step.columns[i].storage->field;
+            if (field) {
                 auto set = setters.at(field->slot);
                 if (!set) throw std::invalid_argument("unsupported scalar decoder");
                 bindings.push_back({i, set});

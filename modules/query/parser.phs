@@ -16,9 +16,18 @@ enum QueryOperator : int {
     case less_equal = 3;
     case greater = 4;
     case greater_equal = 5;
+    case is_null = 6;
+    case is_not_null = 7;
+    case like_value = 8;
+    case in_list = 9;
+    case not_like = 10;
+    case not_in = 11;
 }
 
 class QueryComparison {
+    public int $opens;
+    public int $closes;
+    public bool $joins_or;
     public int $start; // WHERE keyword
     public vector<QuerySpan> $path;
     public QueryOperator $op = QueryOperator::equal;
@@ -36,11 +45,33 @@ class QueryComparison {
     }
 }
 
+class QueryOrder {
+    public QuerySpan $name;
+    public bool $descending;
+    public function __construct(QuerySpan $name, bool $descending) {
+        $this->name = $name;
+        $this->descending = $descending;
+    }
+}
+
+class QueryPageValue {
+    public QuerySpan $value;
+    public int $bind_index;
+    public function __construct(QuerySpan $value, int $bind_index) {
+        $this->value = $value;
+        $this->bind_index = $bind_index;
+    }
+}
+
 class QuerySelection {
     public QuerySpan $name;
     public int $end; // includes any nested block
     public vector<QuerySelection> $children;
     public ?QueryComparison $predicate;
+    public vector<QueryComparison> $conditions;
+    public vector<QueryOrder> $ordering;
+    public ?QueryPageValue $limit;
+    public ?QueryPageValue $offset;
 
     public function __construct(QuerySpan $name) {
         $this->name = $name;
@@ -72,6 +103,9 @@ enum QueryToken : int {
     case close_block = 7;
     case bind = 8;
     case eof = 9;
+    case left_paren = 10;
+    case right_paren = 11;
+    case string_value = 12;
 }
 
 function query_letter(int $c): bool {
@@ -138,6 +172,21 @@ class QueryParser {
             $next = $this->byte($this->end);
             if (($c !== ord("=") && $next === ord("=")) || ($c === ord("<") && $next === ord(">"))) { $this->end++; }
             $this->token = QueryToken::comparison;
+        } else if ($c === 39) {
+            while (true) {
+                $next = $this->byte($this->end);
+                if ($next < 0) { $this->fail("unterminated string"); }
+                $this->end++;
+                if ($next === 39) {
+                    if ($this->byte($this->end) !== 39) { break; }
+                    $this->end++;
+                }
+            }
+            $this->token = QueryToken::string_value;
+        } else if ($c === 40) {
+            $this->token = QueryToken::left_paren;
+        } else if ($c === 41) {
+            $this->token = QueryToken::right_paren;
         } else if ($c === ord(".")) {
             $this->token = QueryToken::dot;
         } else if ($c === ord(",")) {
@@ -176,29 +225,135 @@ class QueryParser {
         return QueryOperator::unequal;
     }
 
-    private function comparison(): QueryComparison {
-        $start = $this->start;
+    private function word(string $word): bool {
+        if ($this->token !== QueryToken::name || $this->end - $this->start !== strlen($word)) { return false; }
+        for ($i = 0; $i < strlen($word); $i++) {
+            if (($this->byte($this->start + $i) | 32) !== (int)$word[$i]) { return false; }
+        }
+        return true;
+    }
+
+    private function comparison(int $start): QueryComparison {
         $path vector<QuerySpan> = [];
-        $this->advance();
         $path[] = $this->take_name();
         while ($this->token === QueryToken::dot) {
             $this->advance();
             $path[] = $this->take_name();
         }
-        if ($this->token !== QueryToken::comparison) { $this->fail("expected a comparison operator"); }
-        $op = $this->comparison_operator();
         $operator_span = $this->span();
-        $this->advance();
+        $op = QueryOperator::equal;
+        if ($this->token === QueryToken::comparison) {
+            $op = $this->comparison_operator();
+            $this->advance();
+        } else if ($this->word("is")) {
+            $this->advance();
+            $op = QueryOperator::is_null;
+            if ($this->word("not")) { $op = QueryOperator::is_not_null; $this->advance(); }
+            if (!$this->word("null")) { $this->fail("expected NULL"); }
+            $operand = $this->span();
+            $this->advance();
+            return new QueryComparison($start, $path, $op, $operator_span, $operand, -1);
+        } else {
+            $negated = $this->word("not");
+            if ($negated) { $this->advance(); }
+            if ($this->word("like")) {
+                $op = QueryOperator::like_value;
+                if ($negated) { $op = QueryOperator::not_like; }
+                $this->advance();
+            } else if ($this->word("in")) {
+                $op = QueryOperator::in_list;
+                if ($negated) { $op = QueryOperator::not_in; }
+                $this->advance();
+                if ($this->token !== QueryToken::left_paren) { $this->fail("expected IN (?)"); }
+                $this->advance();
+                if ($this->token !== QueryToken::bind) { $this->fail("expected a list bind"); }
+            } else { $this->fail("expected a comparison operator"); }
+        }
         $bind_index = -1;
         if ($this->token === QueryToken::bind) {
             $bind_index = $this->bind_count;
             $this->bind_count++;
-        } else if ($this->token !== QueryToken::number) {
+        } else if ($this->token !== QueryToken::number && $this->token !== QueryToken::string_value) {
             $this->fail("expected a number or positional bind");
         }
         $operand = $this->span();
         $this->advance();
+        if ($op === QueryOperator::in_list || $op === QueryOperator::not_in) {
+            if ($this->token !== QueryToken::right_paren) { $this->fail("expected closing ')'"); }
+            $this->advance();
+        }
         return new QueryComparison($start, $path, $op, $operator_span, $operand, $bind_index);
+    }
+
+    private function where_clause(QuerySelection $node): void {
+        $depth = 0;
+        $joins_or = false;
+        while (true) {
+            $start = $this->start;
+            $this->advance();
+            $opens = 0;
+            while ($this->token === QueryToken::left_paren) {
+                $this->advance();
+                $opens++;
+                $depth++;
+                if ($depth > 256) { $this->fail("predicate nesting exceeds 256"); }
+            }
+            $part = $this->comparison($start);
+            $part->opens = $opens;
+            $part->joins_or = $joins_or;
+            while ($this->token === QueryToken::right_paren && $depth > 0) {
+                $part->closes++;
+                $depth--;
+                $this->advance();
+            }
+            if (count($node->conditions) === 0) { $node->predicate = $part; }
+            $node->conditions[] = $part;
+            $joins_or = $this->word("or");
+            if (!$joins_or && !$this->word("and")) { break; }
+        }
+        if ($depth !== 0) { $this->fail("unclosed predicate group"); }
+    }
+
+    private function page_value(): QueryPageValue {
+        $index = -1;
+        if ($this->token === QueryToken::bind) { $index = $this->bind_count; $this->bind_count++; }
+        else {
+            if ($this->token !== QueryToken::number) { $this->fail("expected an unsigned page size or bind"); }
+            for ($i = $this->start; $i < $this->end; $i++) {
+                if (!query_digit($this->byte($i))) { $this->fail("expected an unsigned integer"); }
+            }
+        }
+        $value = new QueryPageValue($this->span(), $index);
+        $this->advance();
+        return $value;
+    }
+
+    private function listing(QuerySelection $node): void {
+        if ($this->word("order")) {
+            $this->advance();
+            if (!$this->word("by")) { $this->fail("expected BY"); }
+            $this->advance();
+            while (true) {
+                $name = $this->take_name();
+                $descending = $this->word("desc");
+                if ($descending || $this->word("asc")) { $this->advance(); }
+                $node->ordering[] = new QueryOrder($name, $descending);
+                if ($this->token !== QueryToken::comma) { break; }
+                $this->advance();
+            }
+        }
+        if ($this->word("limit")) {
+            $this->advance();
+            $first = $this->page_value();
+            if ($this->token === QueryToken::comma) {
+                $this->advance();
+                $node->offset = $first;
+                $node->limit = $this->page_value();
+            } else {
+                $node->limit = $first;
+                if ($this->word("offset")) { $this->advance(); $node->offset = $this->page_value(); }
+            }
+        }
     }
 
     private function selection(int $depth, bool $root): QuerySelection {
@@ -222,7 +377,8 @@ class QueryParser {
             $this->advance();
             $node->children[] = $this->selection($depth + 1, false);
         }
-        if ($this->token === QueryToken::where_clause) { $node->predicate = $this->comparison(); }
+        if ($this->token === QueryToken::where_clause) { $this->where_clause($node); }
+        if ($root) { $this->listing($node); }
         if ($this->token !== QueryToken::close_block) { $this->fail("expected ',' or closing '}'"); }
         $node->end = $this->end;
         $this->advance();

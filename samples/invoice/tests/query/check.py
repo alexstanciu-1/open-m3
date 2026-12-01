@@ -59,10 +59,14 @@ def check(program):
     for source, offset in [("", 0), ("A.x", 2), ("A.{}", 3), ("A.{x,}", 5),
                            ("A.{x", 4), ("A.{x.}", 5), ("A.{x}tail", 5),
                            ("A.{x WHERE a==?}", 13), ("A.{x WHERE a=}", 13),
-                           ("A.{x WHERE a!=? AND b=?}", 16), ("A.{x WHERE a=1.}", 14),
+                           ("A.{x WHERE a!=? AND }", 20), ("A.{x WHERE a=1.}", 14),
                            ("A.{x,@}", 5), ("A.{x,é}", 5), ("A.{x WHERE a.!}", 13)]:
         result = subprocess.run([program, source], capture_output=True, text=True)
         assert result.returncode == 1 and result.stdout.startswith(f"query byte {offset}: "), (source, result)
+    for invalid in ("A.{x WHERE (x=?}", "A.{x WHERE x IN ?}", "A.{x WHERE x=? OR}",
+                    "A.{x LIMIT -1}", "A.{x LIMIT 1.5}", "A.{x ORDER BY}", "A.{x WHERE x='unclosed}"):
+        assert subprocess.run([program, invalid], capture_output=True).returncode == 1, invalid
+    assert tree("A.{x WHERE (x IS NOT NULL AND y LIKE 'it''s%') OR z NOT IN (?) ORDER BY x DESC LIMIT ?,?}")[0] == "binds 3"
     deep = "A.{" + "x." * 256 + "x}"
     assert subprocess.run([program, deep], capture_output=True).returncode == 1
     print("Passed scope, byte-span, bind, comparison, and syntax-error checks.")

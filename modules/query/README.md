@@ -1,23 +1,27 @@
 # OpenM3 query parser
 
 Call `(new QueryParser())->parse($source)` to read a query shape. Each selection
-stores the span of its name, its end offset, its children and an optional
-comparison. Dotted selectors expand into child selections. The result owns the
-source, and spans use zero-based, half-open byte offsets into it. Exceptions
-report the byte at which parsing failed.
+stores its field and clause spans as half-open byte offsets into the owned query
+source. Dotted selectors expand into child selections. Diagnostics report the
+byte at which parsing failed.
 
 ```text
-query      = name "." block
-block      = "{" selection ("," selection)* [WHERE comparison] "}"
-selection  = name ["." (selection | block)]
-comparison = name ("." name)* ("=" | "!=" | "<>" | "<" | ">" | "<=" | ">=") ("?" | number)
+root       = name ".{" selections [WHERE expression] [ORDER BY order-list] [LIMIT page [OFFSET page]] "}"
+selection  = name ["." (selection | "{" selections [WHERE expression] "}")]
+selections = selection ("," selection)*
+order-list = name [ASC | DESC] ("," name [ASC | DESC])*
+page       = unsigned-integer | "?"
 ```
 
-Names use ASCII letters and underscores, with digits allowed after the first
-character. WHERE is case-insensitive. Numbers can have a leading minus and a
-decimal fraction. Positional binds are numbered from zero in source order
-across all blocks. The parser accepts up to 256 selection levels including
-the root. Model-path resolution and SQL execution belong to later stages.
+WHERE supports parenthesized AND/OR expressions with SQL precedence, scalar
+comparisons, IS [NOT] NULL, [NOT] LIKE, and [NOT] IN (?) with a list argument.
+Comparison operands can be binds, numbers or single-quoted strings. Double a
+single quote inside a string. Keywords are case-insensitive. Identifiers are
+ASCII, and bind indices follow source order across all scopes. Root pagination
+also accepts LIMIT offset,count. Root ordering uses mapped scalar fields and
+adds the primary key as a deterministic tie-breaker. Child WHERE clauses filter
+a relationship for each selected owner. Relationship paths in a parent condition
+use correlated EXISTS. A singular relationship itself supports IS [NOT] NULL.
 
 From the repository root, build and run the scope and diagnostic tests using a
 prepared Simple C++ v0.2 Clang checkout. Add `--bench` to compare native tree
@@ -72,8 +76,38 @@ a collection for each owner ID, including empty selections, and a complete or
 filtered membership status. Publish those collections after successful fetch.
 The planner orders the child result by target identity, so the decoder retains
 one customer handle while attaching all links to that customer in this result.
-Identity sharing is scoped to one load. Shared-key singular reads remain pending.
-Database scheduling and publication of the assembled graph belong to the executor.
+Identity sharing in this low-level decoder is scoped to one load. Shared-key
+singular reads use the child identity as the owner key.
+
+## Execute an invoice page
+
+Include `samples/invoice/app/invoice_reader.hpp` after the compiled model and
+parser definitions, with `modules/orm/read` on the include path. Keep the
+MariaDB connection alive for the lifetime of the reader.
+
+```cpp
+using namespace openm3::read;
+openm3::invoice::InvoiceReader reader(db,
+    "Invoices.{Number,Items.Description,Recipients.Name,DeliveryNote.Text "
+    "WHERE CustomerName=? ORDER BY IssueDate DESC LIMIT ? OFFSET ?}");
+std::array<Argument, 3> params{Scalar(std::string("Acme")), Scalar(20), Scalar(0)};
+auto page = reader.run(params);
+```
+
+Construct the reader once and reuse it with new values. The executor fetches the
+root page first, then only its selected relationships in batches of up to 500
+owners. It retains one MariaDB statement shape per step and shares customer
+objects across owner batches in the same graph. A multi-step read on an idle
+autocommit connection uses a read-only repeatable-read snapshot. On a
+caller-managed connection the caller controls isolation and transaction lifetime.
+
+The result owns its graph and projection. An object's identity is hydrated even
+if Id was omitted. `delivery_note_state(i)` distinguishes unloaded, present,
+absent, and no match under a filtered selection. `selected(field)` reports
+collection completeness or omission. These states belong to the read result;
+partial saves still use the writer's explicit edits. Pass a `std::vector<Scalar>`
+as the argument for IN (?). An empty list matches no rows (NOT IN matches all).
+Values, including strings and pagination arguments, travel as prepared binds.
 
 ```sh
 python3 -B samples/invoice/tests/query/read_plan.py "$MODEL_READER" "$SCPP_ROOT" --db --bench

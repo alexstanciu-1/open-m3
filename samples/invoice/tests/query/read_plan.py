@@ -84,12 +84,18 @@ with tempfile.TemporaryDirectory(prefix="om3-read-plan-") as directory:
                 INSERT INTO Invoices VALUES (3,'C',NULL);
                 INSERT INTO Customers VALUES (7,'Shared');
                 INSERT INTO InvoiceRecipients VALUES (1,7),(2,7);""", text=True, check=True)
+            subprocess.run([*cli, "sample"], input="""CREATE TABLE InvoiceDeliveryNotes (Id INT PRIMARY KEY, Text TEXT);
+                INSERT INTO InvoiceDeliveryNotes VALUES (1, REPEAT('N',600));""", text=True, check=True)
+            executor = work / "invoice-reader"
+            compile_native(here / "invoice_reader.cpp", executor, ["-lmariadb"])
+            subprocess.run([executor, socket], check=True)
             subprocess.run([binary, socket, "3", "--recipients"], check=True)
             subprocess.run([*cli, "sample"], input="""TRUNCATE InvoiceRecipients;
                 INSERT INTO Invoices SELECT seq,NULL,NULL FROM seq_4_to_1000;
                 INSERT IGNORE INTO Customers SELECT seq, CONCAT('C',seq) FROM seq_1_to_100;
                 INSERT INTO InvoiceRecipients SELECT i.Id, 1 + MOD(i.Id + s.seq,100)
                     FROM Invoices i CROSS JOIN seq_1_to_4 s WHERE MOD(i.Id,5) <> 0;""", text=True, check=True)
+            subprocess.run([executor, socket, "--large"], check=True)
             subprocess.run([binary, socket, "1000", "--recipients"], check=True)
             print("MariaDB executed root, batched child and parent EXISTS statements.")
 
