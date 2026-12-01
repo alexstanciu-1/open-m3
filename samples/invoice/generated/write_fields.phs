@@ -61,6 +61,22 @@ class InvoiceItemWriteFields {
         $batch->values[] = resolved_text_binding($fields->Quantity, $this->Quantity);
         $batch->values[] = resolved_text_binding($fields->UnitPrice, $this->UnitPrice);
     }
+    public static function bind_authored(AuthoredInvoiceItem $source, InvoiceItemResolvedScalars $fields, InvoiceInsertBatch $batch): void {
+        if ($source->InvoiceId !== 0) { throw new Exception('Expected an unassigned owner at App.Invoices.Items.InvoiceId'); }
+        $batch->values[] = $source->Description;
+        $value_Quantity = $source->Quantity;
+        if ($value_Quantity === null) {
+            $batch->values[] = resolved_text_binding($fields->Quantity, null);
+        } else {
+            $batch->values[] = (string)$value_Quantity;
+        }
+        $value_UnitPrice = $source->UnitPrice;
+        if ($value_UnitPrice === null) {
+            $batch->values[] = resolved_text_binding($fields->UnitPrice, null);
+        } else {
+            $batch->values[] = (string)$value_UnitPrice;
+        }
+    }
     public function copy_fields(AuthoredInvoiceItem $source): void {
         if ($source->InvoiceId !== 0) { throw new Exception('Expected an unassigned owner at App.Invoices.Items.InvoiceId'); }
         $this->Description = $source->Description;

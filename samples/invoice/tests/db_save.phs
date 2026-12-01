@@ -320,6 +320,7 @@ function authored_invoice_save(mysqli $db): void {
     $line = new AuthoredInvoiceItem();
     $line->Description = "Authored item";
     $line->Quantity = 2.125;
+    $line->UnitPrice = 19.9876;
     $invoice->Items[] = $line;
     $note = new AuthoredDeliveryNote();
     $note->Text = "Authored note";
@@ -352,6 +353,16 @@ function verify_occurrence_binders(): void {
     $model = new InvoiceWriteModel($mapping);
     $alternate = new InvoiceItemResolvedScalars($mapping->occurrences["App.OtherInvoices.Items"]);
     $batch = new InvoiceInsertBatch($model->item->table, InvoiceItemWriteFields::columns($model->item->owner_column));
+    $authored = new AuthoredInvoiceItem();
+    $authored->Description = "Optional quantity";
+    InvoiceItemWriteFields::bind_authored($authored, $alternate, $batch);
+    $missing = false;
+    try { InvoiceItemWriteFields::bind_authored($authored, $model->item_scalars, $batch); }
+    catch (Exception $e) {
+        if ($e->get_message() !== "Missing App.Invoices.Items.Quantity") { throw $e; }
+        $missing = true;
+    }
+    if (!$missing) { throw new Exception("Authored item ignored the required quantity"); }
     $item = new InvoiceItemData("Optional quantity");
     $item->bind_fields($alternate, $batch);
     try { $item->bind_fields($model->item_scalars, $batch); }
@@ -455,6 +466,25 @@ try {
     }
     if (count($args) === 3 && ($args[2] === "--independent-inner-failure" || $args[2] === "--propagate-inner-failure" || $args[2] === "--retry-inner-failure")) {
         independent_inner_failure($db, $socket, $args[2]);
+        return 0;
+    }
+    if (count($args) === 3 && $args[2] === "--missing-authored-quantity") {
+        $graph = new AuthoredApp();
+        $invoice = new AuthoredInvoice();
+        $invoice->Number = "Late validation";
+        $invoice->CustomerName = "Authored graph";
+        for ($i = 0; $i <= 500; $i++) {
+            $line = new AuthoredInvoiceItem();
+            $line->Description = "Late validation";
+            if ($i < 500) { $line->Quantity = 1.0; }
+            $invoice->Items[] = $line;
+        }
+        $graph->Invoices[] = $invoice;
+        try { Orm::db_save($db, $graph); }
+        catch (Exception $e) {
+            if ($invoice->Id !== null || transaction_active($db) !== 0) { throw new Exception("Incomplete rollback"); }
+            throw $e;
+        }
         return 0;
     }
     if (count($args) === 3 && $args[2] === "--missing-quantity") {

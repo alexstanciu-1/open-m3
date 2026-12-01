@@ -345,11 +345,12 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         assert query(links_sql) == links_before and query(customers_sql) == customers_before
         print("Verified same-object retry on the same connections commits two invoices and all 503 item owners.")
 
-        missing = subprocess.run([work / "native/program", socket, "--missing-quantity"],
-                                 cwd=work, capture_output=True, text=True)
-        assert missing.returncode == 1 and missing.stdout.strip() == "Missing App.Invoices.Items.Quantity", missing
-        assert invoice_rows() == after
-        assert query(links_sql) == links_before and query(customers_sql) == customers_before
+        for mode in ("--missing-quantity", "--missing-authored-quantity"):
+            missing = subprocess.run([work / "native/program", socket, mode],
+                                     cwd=work, capture_output=True, text=True)
+            assert missing.returncode == 1 and missing.stdout.strip() == "Missing App.Invoices.Items.Quantity", missing
+            assert invoice_rows() == after
+            assert query(links_sql) == links_before and query(customers_sql) == customers_before
         print("Verified missing App.Invoices.Items.Quantity rolls back the parent and first 500 items.")
 
         def authored_save():
@@ -360,7 +361,7 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
 
         authored = authored_save()
         assert query("SELECT Id FROM Invoices WHERE CustomerName='Authored graph'") == [authored]
-        assert query(f"SELECT Quantity,UnitPrice FROM InvoiceItems WHERE InvoiceId={authored}") == ["2.1250\tNULL"]
+        assert query(f"SELECT Quantity,UnitPrice FROM InvoiceItems WHERE InvoiceId={authored}") == ["2.1250\t19.9876"]
         assert query(f"SELECT CustomerId FROM InvoiceRecipients WHERE InvoiceId={authored}") == ["1"]
         assert query(f"SELECT Text FROM InvoiceDeliveryNotes WHERE Id={authored}") == ["Authored note"]
         subprocess.run([work / "native/program", socket, "--delete-authored", authored], cwd=work, check=True)

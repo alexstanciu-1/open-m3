@@ -77,7 +77,6 @@ function insert_invoice_graph(SaveStatements $statements, vector<InvoiceData> $i
     }
     $parents->flush($statements);
     $items = new InvoiceInsertBatch($model->item->table, $model->item_columns);
-    $scratch = new InvoiceItemData("");
     $slot = 0;
     foreach ($invoices as $invoice) {
         $slot += 1;
@@ -91,9 +90,8 @@ function insert_invoice_graph(SaveStatements $statements, vector<InvoiceData> $i
         if ($source !== null) {
             foreach ($source->Items as $line) {
                 if ($line->Id !== null) { throw new Exception("Expected a new item at App.Invoices.Items"); }
-                $scratch->copy_fields($line);
                 $items->values[] = $id;
-                $scratch->bind_fields($model->item_scalars, $items);
+                InvoiceItemWriteFields::bind_authored($line, $model->item_scalars, $items);
                 $items->finish_row($statements);
             }
         }

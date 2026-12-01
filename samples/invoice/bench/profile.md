@@ -210,3 +210,62 @@ Across the ten paired graph trials the median ORM share of save latency fell
 from 24.39% to 20.28%. For 32 single-invoice first saves it fell from 21.29%
 to 20.83%. Each percentage is the median of (save time minus mysqli time)
 divided by save time within each trial.
+
+### Where the current graph save spends its time (0e83bae)
+
+Dev002 ran five alternating pairs of the same 20,000 authored invoices (120,000
+rows, one durable commit, 4,726,844 bytes received per save). Each process and
+private schema started fresh. The harness verified every invoice's item count
+and quantity sum, recipient, delivery note and invoice number. The lightly
+instrumented control had median save latency of 433.24 ms, median non-mysqli
+time of 82.78 ms and median non-mysqli share of 18.76% (computed per trial).
+
+The following is the median-latency **detailed** trial. Its 507.67 ms includes
+401.64 ms inside mysqli and 106.03 ms outside. ORM stage timings exclude mysqli
+and nested stages. The fine-grained probes also cost time, especially around
+per-row calls. Use the control for latency and the detailed trial for attribution.
+
+| Exclusive ORM work | ms |
+|---|---:|
+| Scalar binders (item 24.71, invoice 11.73, note 3.67) | 40.11 |
+| Parent and item loops outside measured callees | 19.52 |
+| Adapt authored invoices, recipient IDs and notes | 10.91 |
+| Note and recipient loops outside measured callees | 8.54 |
+| Copy authored item fields to scratch, including numeric conversion | 8.52 |
+| Match and validate allocated IDs outside mysqli | 6.07 |
+| Claim objects and publish/release pending IDs | 4.36 |
+| Batch execution helpers, SQL templates, statement cache and link flush helper | 3.24 |
+| Cached model access including first construction | 0.13 |
+| Other save work and timing residual | 4.64 |
+
+Of the 401.64 ms inside mysqli, 240 execute_values calls took 379.02 ms.
+A link-time probe around mysql_stmt_execute accounted for 335.82 ms of that
+total. The other 43.20 ms includes client parameter conversion, native binding,
+allocation and result bookkeeping. Query calls totaled 12.02 ms (42 calls),
+result-row reads 5.21 ms (20,001 calls), statement preparation 4.87 ms
+(four calls), and commit 0.46 ms. Connector/C execute elapsed time includes
+the server and socket round trip. Server CPU and disk time were not isolated.
+
+### Direct binding of authored invoice items
+
+On dev002 (MariaDB 11.8.9), compare 0e83bae with the generated direct item
+binder, using Simple C++ 802514ac0 and Clang -O1 for both. The authored graph,
+statement cache, batch sizes, socket and durable transaction settings were the
+same. Each large save inserted 20,000 invoices, 60,000 items, 20,000 links and
+20,000 notes. Every trial verified the committed graph and sent 4,726,844 bytes.
+
+| Independent median per metric | Scratch item | Direct item binding |
+|---|---:|---:|
+| Full save, 32 alternating pairs | 413.90 ms | 406.47 ms |
+| All mysqli calls | 335.86 ms | 337.06 ms |
+| ORM time, subtracting mysqli per trial | 78.76 ms | 69.12 ms |
+| ORM share, calculated per trial | 18.95% | 16.73% |
+| Prepare and append 60,000 authored item rows, five separately timed pairs | 36.56 ms | 27.49 ms |
+| Single-invoice first save, 32 pairs | 0.745 ms | 0.739 ms |
+
+The item probe includes scalar conversion, validation, appending the owner ID
+and scalar fields, and the old scratch copy when present. Row completion and
+SQL execution are outside this probe. Across the two blocks of 16 large pairs,
+the direct path had lower ORM time in 29 pairs and lower full-save latency in
+22 pairs. Median paired latency improvement was 6.36 ms. Single-invoice paired
+latency differed by about one microsecond at the median.
