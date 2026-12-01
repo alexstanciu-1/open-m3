@@ -7,7 +7,7 @@ records its parameter names, the half-open byte range of its braced body, and th
 offset at which the reader resumed. Offsets refer to the original file.
 
 Prepare the runtime as described below, then build with Linux Clang/libc++, PHP 8.5 development headers and Embed SAPI, and a
-prepared Simple C++ v0.2 checkout containing the fragment API from `3ee87737f`.
+prepared Simple C++ v0.2 checkout with the reflection command and embedded fragment API (verified at `09ecf4836`).
 The build uses that checkout's default Clang runtime, generated headers and native facts.
 
 ```sh
@@ -37,7 +37,7 @@ Generate the classes, compile with the invoice test entry, and run the native pr
 ```sh
 models=samples/invoice/src/model
 python3 reader/generate.py /tmp/openm3-model-build/model-reader "$SCPP_ROOT" /tmp/invoice-build \
-    "$models"/*.model --metadata-dir samples/invoice/model --entry reader/tests/invoice_rule.js
+    "$models"/*.model --metadata-dir samples/invoice/model --entry reader/tests/invoice_rule.phs
 /tmp/invoice-build/program
 ```
 
@@ -49,7 +49,20 @@ and ORM consume `ModelDefinition` from the Model module. Legacy JSON spelling
 A path refinement such as `App.Invoices.Items.Quantity.required` applies at that use.
 The generated `InvoiceItem.Quantity` field uses its declaration's optionality.
 
-Omit `--entry` to generate the classes, metadata and source maps without compiling.
+PHP-flavor Simple C++ (`.phs`) is the default. Each model is a reflected `data class`.
+In PHP output, typed attributes expose the table and ID sequence, property type and
+declaration flags, relation storage, and the method implementing `readonly_if`.
+For a JS-authored rule, the PHP method calls a typed function in a generated
+`.rules.js` companion. The compiler builds both units together and the body retains
+its original byte map.
+
+With `--flavor js`, the class and rule bodies share one JS-flavor unit per model.
+Both modes produce `reflection.hpp` and an explicit `openm3.module.json` source
+inventory. The JS flavor exposes structural reflection; typed storage attributes
+use the compiler's PHP attribute syntax. A native example reading typed attributes
+from the default header is in [tests/reflection.cpp](tests/reflection.cpp).
+
+Omit `--entry` to prepare reflection and generate classes, metadata and maps without linking an application.
 Without `--metadata-dir`, runtime JSON is written under `OUTPUT/model/`.
 Each map identifies the original model and gives half-open UTF-8 byte ranges.
 Generated signatures map to their authored declarations. Copied rule bodies map

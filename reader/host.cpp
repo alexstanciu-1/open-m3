@@ -12,7 +12,7 @@
 namespace App {
 scpp::string read_model_source_(scpp::string, std::function<scpp::int64(scpp::int64, scpp::string&)>,
                          scpp::int64&, scpp::string&, scpp::bool_t, scpp::string&);
-scpp::string generate_model_(scpp::string, scpp::string, scpp::string, scpp::string);
+scpp::string generate_model_(scpp::string, scpp::string, scpp::string, scpp::string, scpp::bool_t);
 }
 
 struct PhpValue {
@@ -32,7 +32,7 @@ static void call(zval *function, PhpValue &result, uint32_t count, zval *args)
     }
 }
 
-static void read_file(const char *boot, const char *path, bool generate)
+static void read_file(const char *boot, const char *path, bool generate, bool php)
 {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error(std::string("Unable to open ") + path);
@@ -69,7 +69,7 @@ static void read_file(const char *boot, const char *path, bool generate)
     }
     if (generate) {
         try {
-            model = App::generate_model_(model, source, metadata, scpp::string(path));
+            model = App::generate_model_(model, source, metadata, scpp::string(path), php);
         } catch (const scpp::exception &exception) {
             const auto message = exception.get_message();
             throw std::runtime_error(std::string(path) + ": " + std::string(message.data(), message.size()));
@@ -86,9 +86,10 @@ static int run(int argc, char **argv)
     zend_destroy_file_handle(&adapter);
     if (!loaded) return 1;
     try {
-        const bool generate = std::string(argv[2]) == "--generate";
+        const bool php = std::string(argv[2]) != "--generate-js";
+        const bool generate = !php || std::string(argv[2]) == "--generate";
         if (generate && argc < 4) return 2;
-        for (int i = generate ? 3 : 2; i < argc; ++i) read_file(argv[1], argv[i], generate);
+        for (int i = generate ? 3 : 2; i < argc; ++i) read_file(argv[1], argv[i], generate, php);
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
@@ -99,7 +100,7 @@ static int run(int argc, char **argv)
 int main(int argc, char **argv)
 {
     if (argc < 3) {
-        std::cerr << "Usage: model-reader /path/to/compiler/boot.php [--generate] FILE.model [FILE.model ...]\n";
+        std::cerr << "Usage: model-reader /path/to/compiler/boot.php [--generate|--generate-js] FILE.model [FILE.model ...]\n";
         return 2;
     }
     if (php_embed_init(argc, argv) != SUCCESS) return 1;

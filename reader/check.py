@@ -39,35 +39,43 @@ with tempfile.TemporaryDirectory() as tmp:
 print("Invoice, two rules in another file, original byte spans, and error diagnostics passed.")
 
 with tempfile.TemporaryDirectory() as tmp:
-    build = Path(tmp) / "build"
     tool = Path(__file__).with_name("generate.py")
-    entry = Path(__file__).parent / "tests/invoice_rule.js"
+    tests = Path(__file__).parent / "tests"
     compiler = Path(boot).resolve().parents[1]
     related = sorted(p for p in invoice.parent.glob("*.model") if p != invoice)
 
-    def generate(model):
+    def generate(model, options):
         return subprocess.run([sys.executable, tool, binary, compiler, build, model,
-                               *related, "--entry", entry],
+                               *related, *options, "--entry", entry],
                               capture_output=True, text=True)
 
-    result = generate(invoice)
-    assert result.returncode == 0, result.stderr
-    subprocess.run([build / "program"], check=True)
-    for source in [invoice, *related]:
-        runtime_model = invoice.parents[2] / "model" / source.with_suffix(".json").name
-        assert (build / "model" / runtime_model.name).read_bytes() == runtime_model.read_bytes(), runtime_model
-    assert "Quantity: nullable<float>" in (build / "InvoiceItem.js").read_text()
-    target = build / "Invoice.js"
-    mapping = json.loads(target.with_suffix(".js.map.json").read_bytes())
-    assert (build / mapping["source"]).resolve() == invoice.resolve()
-    body, = [part for part in mapping["mappings"] if part["mode"] == "copy"]
-    assert target.read_bytes()[slice(*body["generated"])] == invoice.read_bytes()[slice(*body["original"])]
-    broken = Path(tmp) / "invoice.model"
-    broken.write_bytes(invoice.read_bytes().replace(b"invoice.IssueDate", b"invoice.IssuDate"))
-    result = generate(broken)
-    text = broken.read_bytes()
-    prefix = text[:text.index(b"invoice.IssuDate")]
-    newline = b"\n"
-    position = f"{prefix.count(newline) + 1}:{len(prefix) - prefix.rfind(newline)}"
-    assert result.returncode and f"{broken}:{position}:" in result.stderr and "IssuDate" in result.stderr, result.stderr
-print("Generated Invoice compiled; predicate behavior and mapped type diagnostic passed.")
+    for flavor, options in [("php", []), ("js", ["--flavor", "js"])]:
+        build = Path(tmp) / flavor
+        entry = tests / ("invoice_rule.phs" if flavor == "php" else "invoice_rule.js")
+        result = generate(invoice, options)
+        assert result.returncode == 0, result.stderr
+        subprocess.run([build / "program"], check=True)
+        for source in [invoice, *related]:
+            runtime_model = invoice.parents[2] / "model" / source.with_suffix(".json").name
+            assert (build / "model" / runtime_model.name).read_bytes() == runtime_model.read_bytes(), runtime_model
+        if flavor == "php":
+            subprocess.run(["clang++", "-std=c++23", "-I", build, tests / "reflection.cpp",
+                            "-o", build / "reflection-check"], check=True)
+            subprocess.run([build / "reflection-check"], check=True)
+            assert "data class Invoice" in (build / "Invoice.phs").read_text()
+        else:
+            assert "property_Quantity" in (build / "reflection.hpp").read_text()
+        target = build / ("Invoice.rules.js" if flavor == "php" else "Invoice.js")
+        mapping = json.loads(target.with_suffix(".js.map.json").read_bytes())
+        assert (build / mapping["source"]).resolve() == invoice.resolve()
+        body, = [part for part in mapping["mappings"] if part["mode"] == "copy"]
+        assert target.read_bytes()[slice(*body["generated"])] == invoice.read_bytes()[slice(*body["original"])]
+        broken = Path(tmp) / "invoice.model"
+        broken.write_bytes(invoice.read_bytes().replace(b"invoice.IssueDate", b"invoice.IssuDate"))
+        result = generate(broken, options)
+        text = broken.read_bytes()
+        prefix = text[:text.index(b"invoice.IssuDate")]
+        newline = b"\n"
+        position = f"{prefix.count(newline) + 1}:{len(prefix) - prefix.rfind(newline)}"
+        assert result.returncode and f"{broken}:{position}:" in result.stderr and "IssuDate" in result.stderr, result.stderr
+print("Both model flavors compiled; reflection, predicate behavior and mapped diagnostics passed.")

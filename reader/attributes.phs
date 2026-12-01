@@ -1,0 +1,24 @@
+namespace OpenM3\Reflection {
+    #[reflection.attribute(name: "orm.table", target: "model")]
+    data struct Table {
+        public string $name;
+        public string $id_sequence;
+    }
+    #[reflection.attribute(name: "openm3.field", target: "property")]
+    data struct Field {
+        public string $model_type;
+        public bool $required;
+        public bool $weak_ref;
+        public bool $sub;
+        public bool $indexed;
+        public bool $not_null;
+    }
+    #[reflection.attribute(name: "openm3.readonly_if", target: "property")]
+    data struct ReadonlyIf { public string $method; }
+    #[reflection.attribute(name: "orm.has_many", target: "property")]
+    data struct HasMany { public string $owner_column; }
+    #[reflection.attribute(name: "orm.many_to_many", target: "property")]
+    data struct ManyToMany { public string $junction; }
+    #[reflection.attribute(name: "orm.one_to_one", target: "property")]
+    data struct OneToOne { public string $shared_key; }
+}

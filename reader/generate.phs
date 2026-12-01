@@ -44,20 +44,55 @@ function class_field_type(ModelProperty $property): string {
     return $type;
 }
 
-function emit_readonly_rule(ClassEmitter $out, string $className, string $property, json_node $rule, ModelPredicate $predicate, string $source): void {
+// PHP single-quoted literals keep authored storage names literal, including dollar signs.
+function attribute_string(string $value): string {
+    return "'" . str_replace("'", "\\'", str_replace("\\", "\\\\", $value)) . "'";
+}
+
+function attribute_bool(bool $value): string {
+    if ($value) return "true";
+    return "false";
+}
+
+function field_attributes(ModelProperty $property, string $key): string {
+    $out = "  #[openm3.field(model_type: " . attribute_string($property->type) .
+        ", required: " . attribute_bool($property->required) .
+        ", weak_ref: " . attribute_bool($property->weak_ref) .
+        ", sub: " . attribute_bool($property->sub) .
+        ", indexed: " . attribute_bool($property->indexed) .
+        ", not_null: " . attribute_bool($property->storage_notnull) . ")]\n";
+    if ($property->readonly_if !== null) $out .= "  #[openm3.readonly_if(method: " . attribute_string($key . "_readonly_if") . ")]\n";
+    if ($property->owner_column !== "") $out .= "  #[orm.has_many(owner_column: " . attribute_string($property->owner_column) . ")]\n";
+    if ($property->junction !== "") $out .= "  #[orm.many_to_many(junction: " . attribute_string($property->junction) . ")]\n";
+    if ($property->shared_key !== "") $out .= "  #[orm.one_to_one(shared_key: " . attribute_string($property->shared_key) . ")]\n";
+    return $out;
+}
+
+function emit_readonly_rule(ClassEmitter $out, ClassEmitter $rules, bool $php, string $className, string $property, json_node $rule, ModelPredicate $predicate, string $source): void {
     $start = origin_offset($rule, "start");
     if (!string_byte_slice_equals($source, $start, 2, "fn")) throw new Exception("readonly_if requires a function");
     $begin = $predicate->body_start;
     $end = $predicate->body_end;
     $param = $predicate->parameter;
     $symbol = $className . "." . $property . ".readonly_if";
-    $out->write("  public static " . $property . "_readonly_if(" . $param . ": " . $className . "): bool ",
-        $symbol, origin_offset($rule, "key"), $begin, false);
-    $out->write(string_byte_slice($source, $begin, $end - $begin), $symbol, $begin, $end, true);
-    $out->code .= "\n";
+    $method = $property . "_readonly_if";
+    $target = $out;
+    $signature = "  public static " . $method . "(" . $param . ": " . $className . "): bool ";
+    if ($php) {
+        $helper = "om3_rule_" . (string)strlen($className) . "_" . $className . "_" . $method;
+        $arg = $param;
+        if (!model_identifier($arg) || $arg === "this") $arg = "model";
+        $out->write("  public static function " . $method . "(" . $className . " $" . $arg .
+            "): bool { return " . $helper . "($" . $arg . "); }\n", $symbol, origin_offset($rule, "key"), $begin, false);
+        $target = $rules;
+        $signature = "function " . $helper . "(" . $param . ": " . $className . "): bool ";
+    }
+    $target->write($signature, $symbol, origin_offset($rule, "key"), $begin, false);
+    $target->write(string_byte_slice($source, $begin, $end - $begin), $symbol, $begin, $end, true);
+    $target->code .= "\n";
 }
 
-function generate_model(string $model, string $source, string $metadata, string $path): string {
+function generate_model(string $model, string $source, string $metadata, string $path, bool $php): string {
     $error ?json_parse_error = null;
     $doc json_document = json_document_parse($model, $error);
     $root json_node = json_document_root($doc);
@@ -67,22 +102,34 @@ function generate_model(string $model, string $source, string $metadata, string 
     $name = $definition->name;
     if (!model_identifier($name)) throw new Exception("Expected a model class name");
     $out = new ClassEmitter();
+    $rules = new ClassEmitter();
     $ns = $definition->model_namespace;
     $parts = explode("\\", $ns);
     foreach ($parts as $part) {
         if (!model_identifier($part)) throw new Exception("Expected a model namespace");
     }
     $nsMember json_node = json_node_member($root, "namespace");
-    $out->write("namespace " . implode(".", $parts) . " {\n", $ns,
+    $jsNamespace = "namespace " . implode(".", $parts) . " {\n";
+    $namespace = $jsNamespace;
+    if ($php) $namespace = "namespace " . $ns . " {\n";
+    $out->write($namespace, $ns,
         origin_offset($nsMember, "start"), origin_offset($nsMember, "end"), false);
     $nameMember json_node = json_node_member($root, "name");
-    $out->write("class " . $name . " {\n", $name,
+    if ($php && $definition->table !== "") {
+        $storage json_node = json_node_member($root, "storage");
+        $out->write("#[orm.table(name: " . attribute_string($definition->table) . ", id_sequence: " .
+            attribute_string($definition->id_sequence) . ")]\n", $name, origin_offset($storage, "key"), origin_offset($storage, "end"), false);
+    }
+    $out->write("data class " . $name . " {\n", $name,
         origin_offset($nameMember, "start"), origin_offset($nameMember, "end"), false);
     $properties = member_value($root, "properties");
     foreach ($definition->properties as $key => $property) {
         if (!model_identifier($key)) throw new Exception("Expected a model property name");
         $member json_node = json_node_member($properties, $key);
-        $out->write("  " . $key . ": " . class_field_type($property) . ";\n", $name . "." . $key,
+        $type = class_field_type($property);
+        $declaration = "  " . $key . ": " . $type . ";\n";
+        if ($php) $declaration = field_attributes($property, $key) . "  public " . $type . " $" . $key . ";\n";
+        $out->write($declaration, $name . "." . $key,
             origin_offset($member, "key"), origin_offset($member, "end"), false);
     }
     foreach ($definition->properties as $key => $property) {
@@ -90,11 +137,14 @@ function generate_model(string $model, string $source, string $metadata, string 
         if ($predicate !== null) {
             $field = member_value($properties, $key);
             $rule json_node = json_node_member($field, "readonly_if");
-            emit_readonly_rule($out, $name, $key, $rule, $predicate, $source);
+            if ($php && $rules->code === "") $rules->code = $jsNamespace;
+            emit_readonly_rule($out, $rules, $php, $name, $key, $rule, $predicate, $source);
         }
     }
     $out->code .= "}\n}\n";
+    if ($rules->code !== "") $rules->code .= "}\n";
+    $ruleCode string = json_encode($rules->code);
     $jsonName string = json_encode($name);
     $jsonCode string = json_encode($out->code);
-    return '{"name":' . $jsonName . ',"code":' . $jsonCode . ',"metadata":' . $metadata . ',"mappings":[' . implode(",", $out->mappings) . ']}';
+    return '{"name":' . $jsonName . ',"code":' . $jsonCode . ',"rule_code":' . $ruleCode . ',"rule_mappings":[' . implode(",", $rules->mappings) . '],"metadata":' . $metadata . ',"mappings":[' . implode(",", $out->mappings) . ']}';
 }

@@ -115,8 +115,8 @@ function model_from_document(json_document $doc, string $path, string $expected_
             throw new Exception("Invalid relation storage at $location");
         }
         $field->weak_ref = optional_flag($property, "struct.weakref", $location);
-        $sub = optional_flag($property, "struct.sub", $location);
-        if (($sub && $field->weak_ref) || json_node_has($property, "struct.ref")) {
+        $field->sub = optional_flag($property, "struct.sub", $location);
+        if (($field->sub && $field->weak_ref) || json_node_has($property, "struct.ref")) {
             throw new Exception("Unsupported structural metadata at $location");
         }
         read_required_refinements($property, $key, $model_name, $overrides);
