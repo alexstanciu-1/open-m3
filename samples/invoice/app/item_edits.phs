@@ -58,7 +58,7 @@ function delete_item_batch(mysqli $db, vector<string> $pairs): void {
     if ($db->errno !== 0) { throw new Exception($db->error); }
 }
 
-class ItemColumnUpdate {
+class ScalarColumnUpdate {
     public vector<string> $cases;
     public vector<string> $pairs;
     public dynamic $values;
@@ -69,12 +69,13 @@ class ItemColumnUpdate {
         $this->values = [];
     }
 
-    public function flush(mysqli $db, string $field): void {
+    public function flush(mysqli $db, StorageOccurrence $occurrence, string $field): void {
         $column = mysql_identifier($field);
-        $model = InvoiceWriteModel::get();
-        $sql = "UPDATE " . mysql_identifier($model->item->table) . " SET $column = CASE Id " . implode(" ", $this->cases)
-            . " END WHERE (" . mysql_identifier($model->item->owner_column) . ",Id) IN (" . implode(",", $this->pairs) . ")";
-        execute_bound_write($db, $sql, str_repeat("s", count($this->pairs)), $this->values, "Update InvoiceItems");
+        $keys = mysql_identifier($occurrence->identity);
+        if ($occurrence->owner_column !== "") { $keys = "(" . mysql_identifier($occurrence->owner_column) . "," . $keys . ")"; }
+        $sql = "UPDATE " . mysql_identifier($occurrence->table) . " SET $column = CASE " . mysql_identifier($occurrence->identity) . " " . implode(" ", $this->cases)
+            . " END WHERE $keys IN (" . implode(",", $this->pairs) . ")";
+        execute_bound_write($db, $sql, str_repeat("s", count($this->pairs)), $this->values, "Update " . $occurrence->path);
         $this->cases = [];
         $this->pairs = [];
         $this->values = [];
@@ -90,7 +91,7 @@ function edit_item_batch(SaveStatements $statements, vector<InvoiceItemEdit> $ed
     $seen hash<bool,int> = [];
     $deletes vector<string> = [];
     $checks vector<string> = [];
-    $updates hash<ItemColumnUpdate,string> = [];
+    $updates hash<ScalarColumnUpdate,string> = [];
     $inserts = new InvoiceInsertBatch($model->item->table, $model->item_columns);
     foreach ($edits as $edit) {
         foreach ($edit->remove as $id) {
@@ -107,12 +108,12 @@ function edit_item_batch(SaveStatements $statements, vector<InvoiceItemEdit> $ed
                     || $model->item->fields[$field]->declaration->is_list || $model->item->fields[$field]->declaration->shared_key !== "") {
                     throw new Exception("Invalid field at App.Invoices.Items.$field");
                 }
-                if (!hash_contains($updates, $field)) { $updates[$field] = new ItemColumnUpdate(); }
+                if (!hash_contains($updates, $field)) { $updates[$field] = new ScalarColumnUpdate(); }
                 $group = $updates[$field];
                 $group->cases[] = "WHEN " . (string)$patch->id . " THEN ?";
                 $group->pairs[] = $pair;
                 $group->values[] = resolved_text_binding($model->item->fields[$field], $value);
-                if (count($group->pairs) === 500) { $group->flush($db, $field); }
+                if (count($group->pairs) === 500) { $group->flush($db, $model->item, $field); }
             }
         }
         foreach ($edit->add as $item) {
@@ -124,7 +125,7 @@ function edit_item_batch(SaveStatements $statements, vector<InvoiceItemEdit> $ed
     if (count($deletes) > 0) { delete_item_batch($db, $deletes); }
     if (count($checks) > 0) { lock_owned_items($db, $checks); }
     foreach ($updates as $field => $group) {
-        if (count($group->pairs) > 0) { $group->flush($db, $field); }
+        if (count($group->pairs) > 0) { $group->flush($db, $model->item, $field); }
     }
     $inserts->flush($statements);
 }

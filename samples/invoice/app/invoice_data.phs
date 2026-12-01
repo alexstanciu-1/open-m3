@@ -106,7 +106,7 @@ function invoice_integer_text(?int $value): ?string {
 }
 
 function invoice_create_input(AuthoredInvoice $record): InvoiceData {
-    if ($record->Id !== null) { throw new Exception("Use an explicit edit for an existing App.Invoices record"); }
+    if ($record->Id !== null) { throw new Exception("Expected an unsaved App.Invoices record"); }
     $invoice = new InvoiceData($record->Number, $record->CustomerName);
     $invoice->source = $record;
     $invoice->copy_fields($record);

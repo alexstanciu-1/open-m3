@@ -3,13 +3,29 @@ namespace Omi\OpenM3\InvoiceProject {
 #[orm.table(name: 'InvoiceItems', id_sequence: '')]
 data class InvoiceItem {
   public ?int $Id;
+  private bool $orm_insert_pending = false;
+  public function orm_claim_insert(): bool {
+    if ($this->orm_insert_pending || $this->Id !== null) { return false; }
+    $this->orm_insert_pending = true;
+    return true;
+  }
+  public function orm_finish_insert(?int $id): void {
+    $this->Id = $id;
+    $this->orm_insert_pending = false;
+  }
+  private hash<bool,string> $orm_supplied;
+  public function orm_has(string $field): bool { return hash_contains($this->orm_supplied, $field); }
   #[openm3.field(model_type: 'integer', required: true, weak_ref: false, sub: false, indexed: false, not_null: true)]
   public int $InvoiceId;
+  public function set_InvoiceId(int $value): void { $this->InvoiceId = $value; $this->orm_supplied['InvoiceId'] = true; }
   #[openm3.field(model_type: 'string', required: true, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public string $Description;
+  public function set_Description(string $value): void { $this->Description = $value; $this->orm_supplied['Description'] = true; }
   #[openm3.field(model_type: 'float', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public nullable<float> $Quantity;
+  public function set_Quantity(nullable<float> $value): void { $this->Quantity = $value; $this->orm_supplied['Quantity'] = true; }
   #[openm3.field(model_type: 'float', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public nullable<float> $UnitPrice;
+  public function set_UnitPrice(nullable<float> $value): void { $this->UnitPrice = $value; $this->orm_supplied['UnitPrice'] = true; }
 }
 }

@@ -13,26 +13,36 @@ data class Invoice {
     $this->Id = $id;
     $this->orm_insert_pending = false;
   }
+  private hash<bool,string> $orm_supplied;
+  public function orm_has(string $field): bool { return hash_contains($this->orm_supplied, $field); }
   #[openm3.field(model_type: 'string', required: true, weak_ref: false, sub: false, indexed: true, not_null: false)]
   #[openm3.readonly_if(method: 'Number_readonly_if')]
   public string $Number;
+  public function set_Number(string $value): void { $this->Number = $value; $this->orm_supplied['Number'] = true; }
   #[openm3.field(model_type: 'string', required: true, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public string $CustomerName;
+  public function set_CustomerName(string $value): void { $this->CustomerName = $value; $this->orm_supplied['CustomerName'] = true; }
   #[openm3.field(model_type: 'date', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public nullable<string> $IssueDate;
+  public function set_IssueDate(nullable<string> $value): void { $this->IssueDate = $value; $this->orm_supplied['IssueDate'] = true; }
   #[openm3.field(model_type: 'date', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public nullable<string> $DueDate;
+  public function set_DueDate(nullable<string> $value): void { $this->DueDate = $value; $this->orm_supplied['DueDate'] = true; }
   #[openm3.field(model_type: 'float', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public nullable<float> $TaxRate;
+  public function set_TaxRate(nullable<float> $value): void { $this->TaxRate = $value; $this->orm_supplied['TaxRate'] = true; }
   #[openm3.field(model_type: 'InvoiceItem', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
   #[orm.has_many(owner_column: 'InvoiceId')]
   public vector<InvoiceItem> $Items;
+  public function set_Items(vector<InvoiceItem> $value): void { $this->Items = $value; $this->orm_supplied['Items'] = true; }
   #[openm3.field(model_type: 'Customer', required: false, weak_ref: true, sub: false, indexed: false, not_null: false)]
   #[orm.many_to_many(junction: 'InvoiceRecipients')]
   public vector<Customer> $Recipients;
+  public function set_Recipients(vector<Customer> $value): void { $this->Recipients = $value; $this->orm_supplied['Recipients'] = true; }
   #[openm3.field(model_type: 'DeliveryNote', required: false, weak_ref: false, sub: true, indexed: false, not_null: false)]
   #[orm.one_to_one(shared_key: 'Id')]
   public nullable<DeliveryNote> $DeliveryNote;
+  public function set_DeliveryNote(nullable<DeliveryNote> $value): void { $this->DeliveryNote = $value; $this->orm_supplied['DeliveryNote'] = true; }
   public static function Number_readonly_if(Invoice $invoice): bool { return om3_rule_7_Invoice_Number_readonly_if($invoice); }
 }
 }

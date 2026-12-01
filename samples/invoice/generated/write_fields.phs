@@ -38,6 +38,15 @@ class InvoiceWriteFields {
         $this->DueDate = $source->DueDate;
         $this->TaxRate = invoice_decimal_text($source->TaxRate);
     }
+    public static function supplied(AuthoredInvoice $source): hash<ItemFieldValue,string> {
+        $fields hash<ItemFieldValue,string> = [];
+        if ($source->orm_has('Number')) { $fields['Number'] = new ItemFieldValue($source->Number); }
+        if ($source->orm_has('CustomerName')) { $fields['CustomerName'] = new ItemFieldValue($source->CustomerName); }
+        if ($source->orm_has('IssueDate')) { $fields['IssueDate'] = new ItemFieldValue($source->IssueDate); }
+        if ($source->orm_has('DueDate')) { $fields['DueDate'] = new ItemFieldValue($source->DueDate); }
+        if ($source->orm_has('TaxRate')) { $fields['TaxRate'] = new ItemFieldValue(invoice_decimal_text($source->TaxRate)); }
+        return $fields;
+    }
 }
 class InvoiceItemResolvedScalars {
     public ResolvedProperty $Description;
@@ -61,6 +70,9 @@ class InvoiceItemWriteFields {
         $batch->values[] = resolved_text_binding($fields->Quantity, $this->Quantity);
         $batch->values[] = resolved_text_binding($fields->UnitPrice, $this->UnitPrice);
     }
+    public static function check_owner(AuthoredInvoiceItem $source, int $owner): void {
+        if ($source->InvoiceId !== 0 && $source->InvoiceId !== $owner) { throw new Exception('Incorrect owner at App.Invoices.Items.InvoiceId'); }
+    }
     public static function bind_authored(AuthoredInvoiceItem $source, InvoiceItemResolvedScalars $fields, InvoiceInsertBatch $batch): void {
         if ($source->InvoiceId !== 0) { throw new Exception('Expected an unassigned owner at App.Invoices.Items.InvoiceId'); }
         $batch->values[] = $source->Description;
@@ -83,6 +95,13 @@ class InvoiceItemWriteFields {
         $this->Quantity = invoice_decimal_text($source->Quantity);
         $this->UnitPrice = invoice_decimal_text($source->UnitPrice);
     }
+    public static function supplied(AuthoredInvoiceItem $source): hash<ItemFieldValue,string> {
+        $fields hash<ItemFieldValue,string> = [];
+        if ($source->orm_has('Description')) { $fields['Description'] = new ItemFieldValue($source->Description); }
+        if ($source->orm_has('Quantity')) { $fields['Quantity'] = new ItemFieldValue(invoice_decimal_text($source->Quantity)); }
+        if ($source->orm_has('UnitPrice')) { $fields['UnitPrice'] = new ItemFieldValue(invoice_decimal_text($source->UnitPrice)); }
+        return $fields;
+    }
 }
 class DeliveryNoteResolvedScalars {
     public ResolvedProperty $Text;
@@ -100,5 +119,10 @@ class DeliveryNoteWriteFields {
     }
     public function copy_fields(AuthoredDeliveryNote $source): void {
         $this->Text = $source->Text;
+    }
+    public static function supplied(AuthoredDeliveryNote $source): hash<ItemFieldValue,string> {
+        $fields hash<ItemFieldValue,string> = [];
+        if ($source->orm_has('Text')) { $fields['Text'] = new ItemFieldValue($source->Text); }
+        return $fields;
     }
 }

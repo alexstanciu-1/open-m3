@@ -155,7 +155,7 @@ function generate_model(string $model, string $source, string $metadata, string 
         if ($php) $identity = "  public ?int \$Id;\n";
         $out->write($identity, $name . ".Id", origin_offset($nameMember, "start"), origin_offset($nameMember, "end"), false);
     }
-    if ($php && $definition->table !== "" && $definition->id_sequence !== "" && !hash_contains($definition->properties, "Id")) {
+    if ($php && $definition->table !== "" && !hash_contains($definition->properties, "Id")) {
         $out->code .= '  private bool $orm_insert_pending = false;
   public function orm_claim_insert(): bool {
     if ($this->orm_insert_pending || $this->Id !== null) { return false; }
@@ -168,6 +168,11 @@ function generate_model(string $model, string $source, string $metadata, string 
   }
 ';
     }
+    if ($php && $definition->table !== "") {
+        $out->code .= '  private hash<bool,string> $orm_supplied;
+  public function orm_has(string $field): bool { return hash_contains($this->orm_supplied, $field); }
+';
+    }
     $properties = member_value($root, "properties");
     foreach ($definition->properties as $key => $property) {
         if (!model_identifier($key)) throw new Exception("Expected a model property name");
@@ -175,6 +180,10 @@ function generate_model(string $model, string $source, string $metadata, string 
         $type = class_field_type($property);
         $declaration = "  " . $key . ": " . $type . ";\n";
         if ($php) $declaration = field_attributes($property, $key) . "  public " . $type . " $" . $key . ";\n";
+        if ($php && $definition->table !== "") {
+            $declaration .= "  public function set_" . $key . "(" . $type . " \$value): void { \$this->" . $key
+                . " = \$value; \$this->orm_supplied[" . attribute_string($key) . "] = true; }\n";
+        }
         $out->write($declaration, $name . "." . $key,
             origin_offset($member, "key"), origin_offset($member, "end"), false);
     }

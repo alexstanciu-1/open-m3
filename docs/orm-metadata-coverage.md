@@ -10,6 +10,24 @@ The read header and the graph writer now use the same Simple C++ mapping constru
 
 The two-route regression checks that both occurrences use the same physical Quantity column and native field. Only the Items route has the required override. The mapping includes junction and shared-key endpoints for writes. Native reads now traverse junction collections. The invoice executor also loads shared-key notes and records omission separately from a selected note with no match. Enumeration of polymorphic targets remains open. The coverage tables below record the audit that motivated this change. [Generation regression](../reader/check.py) · [Writer rule tests](../samples/invoice/tests/check_schema.py)
 
+### Authored invoice saves
+
+`Orm::db_save($db, $app)` merges the supplied invoices in one transaction.
+Leave an invoice or item ID unset to create it. Supply its existing ID to merge
+it. For scalar edits use the model's generated setters, for example
+`$invoice->set_Number("Revised")`, `$invoice->set_IssueDate(null)` or
+`$line->set_Quantity(4.5)`. A setter records that the caller supplied that
+field, including an explicit null. Direct public scalar assignments remain
+valid for creation and do not select a field for update. Field selection stays
+with the object across saves. Use a fresh ID-bearing record for a fresh patch.
+
+Append existing or new items to the invoice's Items. Members absent from that
+list survive. Updates validate ownership and the effective rules on the Items
+occurrence. Saving a stale invoice or item ID aborts the transaction. New
+authored invoice and item IDs appear on their objects after the outer commit.
+Reference customers by existing ID. Explicit removals continue to use the
+ownership-aware edit/delete operations.
+
 ## What fed CacheSqlData and what consumed it
 
 1. **Model discovery.** `QCodeStorage` builds model types and properties from class declarations and documentation. These carry model/storage settings, accepted types, collection options and strictness. `QModelType` and `QModelProperty` resolve physical names using explicit settings and conventions. For example, a scalar can use `storage.column`, while a reference column uses the FK prefix. [Model discovery](../v0.1/deps/omi-frame/src/model/type/QCodeStorage.php) · [Type naming](../v0.1/deps/omi-frame/src/model/type/QModelType.php) · [Property naming](../v0.1/deps/omi-frame/src/model/type/QModelProperty.php)

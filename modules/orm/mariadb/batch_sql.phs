@@ -58,6 +58,10 @@ class SaveStatements {
     }
 
     public function execute(string $sql, string $types, dynamic $bindings, string $operation): void {
+        $this->execute_statement($sql, $types, $bindings, $operation);
+    }
+
+    public function execute_statement(string $sql, string $types, dynamic $bindings, string $operation): mysqli_stmt {
         if (!hash_contains($this->prepared, $sql)) {
             $db = $this->db();
             $result = $db->prepare($sql);
@@ -68,5 +72,6 @@ class SaveStatements {
         $get = $this->prepared[$sql]->handle;
         $stmt = $get();
         if (!db_execute($stmt, $types, $bindings)) { throw new Exception("$operation: " . $stmt->error); }
+        return $stmt;
     }
 }

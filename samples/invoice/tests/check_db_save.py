@@ -364,9 +364,48 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         assert query(f"SELECT Quantity,UnitPrice FROM InvoiceItems WHERE InvoiceId={authored}") == ["2.1250\t19.9876"]
         assert query(f"SELECT CustomerId FROM InvoiceRecipients WHERE InvoiceId={authored}") == ["1"]
         assert query(f"SELECT Text FROM InvoiceDeliveryNotes WHERE Id={authored}") == ["Authored note"]
+        line, = query(f"SELECT Id FROM InvoiceItems WHERE InvoiceId={authored}")
+        query(f"UPDATE Invoices SET IssueDate='2026-01-02', DueDate='2026-02-02', TaxRate=7.125 WHERE Id={authored}")
+        query(f"INSERT INTO InvoiceItems (InvoiceId,Description,Quantity) VALUES ({authored},'Unseen',9)")
+        foreign, = query(f"SELECT MIN(Id) FROM InvoiceItems WHERE InvoiceId<>{authored}")
+        query("ALTER TABLE InvoiceDeliveryNotes ADD CONSTRAINT reject_merge_note CHECK (Text <> 'rejected merge note')")
+        before_merge = invoice_rows()
+        for parent, child, mode, message in (
+                ("2147483647", line, "normal", "Unknown invoice"),
+                (authored, "2147483647", "normal", "Missing item"),
+                (authored, foreign, "normal", "incorrect owner"),
+                (authored, line, "required", "Missing App.Invoices.Items.Quantity"),
+                (authored, line, "late", "Unknown Customer"),
+                (authored, line, "last-write", "reject_merge_note")):
+            failed = subprocess.run([work / "native/program", socket, "--merge", parent, child, mode],
+                                    cwd=work, capture_output=True, text=True)
+            assert failed.returncode and message in failed.stdout, failed
+            assert invoice_rows() == before_merge
+        added = subprocess.check_output([work / "native/program", socket, "--merge", authored, line, "normal"],
+                                        cwd=work, text=True).strip()
+        assert query(f"SELECT Number,CustomerName,IssueDate,DueDate,TaxRate FROM Invoices WHERE Id={authored}") == [
+            "Merged\tAuthored graph\tNULL\t2026-02-02\t7.1250"]
+        assert query(f"SELECT Description,Quantity,UnitPrice FROM InvoiceItems WHERE InvoiceId={authored} ORDER BY Id") == [
+            "Authored item\t4.5000\t19.9876", "Unseen\t9.0000\tNULL", "Merge addition\t3.0000\tNULL"]
+        assert query(f"SELECT Id FROM InvoiceItems WHERE InvoiceId={authored} AND Description='Merge addition'") == [added]
+        assert query(f"SELECT CustomerId FROM InvoiceRecipients WHERE InvoiceId={authored}") == ["1"]
+        assert query(f"SELECT Text FROM InvoiceDeliveryNotes WHERE Id={authored}") == ["Authored note"]
+        print("Verified authored merge, omission, explicit NULL, owned identity, replay and atomic failures.")
         subprocess.run([work / "native/program", socket, "--delete-authored", authored], cwd=work, check=True)
         assert invoice_rows() == after and query(links_sql) == links_before and query(customers_sql) == customers_before
         print("Verified generated graph identity, duplicate rejection, retry, all relations and selective deletion.")
+
+        subprocess.run([work / "native/program", socket, "--identity-retry"], cwd=work, check=True)
+        for group in range(2):
+            parent, = query(f"SELECT Id FROM Invoices WHERE Number='Identity batch {group}'")
+            lines = query(f"SELECT Id,Description FROM InvoiceItems WHERE InvoiceId={parent} ORDER BY Id")
+            assert len(lines) == 251
+            for index, row in enumerate(lines):
+                key, value = row.split("\t")
+                assert value == f"{index}/{key}"
+            subprocess.run([work / "native/program", socket, "--delete-authored", parent], cwd=work, check=True)
+        assert invoice_rows() == after
+        print("Verified 502 authored item identities across batches, rollback, same-object retry and replay.")
 
         # Runtime JSON is not consulted. The required flag only changes after regenerating the writer.
         variant = work / "variant"

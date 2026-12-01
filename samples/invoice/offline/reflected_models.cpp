@@ -68,6 +68,17 @@ static bool numeric_type(std::string_view type) {
     return type == "float" || type == "integer" || type == "int";
 }
 
+static std::string source_text(const selected::property& p) {
+    auto type = attr<attrs::Field>(p.attributes)->model_type;
+    std::string value = "$source->" + std::string(p.name);
+    if (numeric_type(type)) {
+        if (!p.nullable) return "(string)" + value;
+        return std::string(type == "float" ? "invoice_decimal_text(" : "invoice_integer_text(") + value + ")";
+    }
+    if (type == "string" || type == "date") return value;
+    throw std::runtime_error("Unsupported write projection for " + std::string(p.model) + "." + std::string(p.name));
+}
+
 // Only scalar values are copied. The writer supplies identities and traverses
 // the three relation shapes separately so each level can share a SQL batch.
 template<class T>
@@ -100,6 +111,9 @@ static void write_projection(std::string_view name, std::string_view owner = {})
     }
     std::string owner_guard;
     if (!owner.empty()) {
+        std::cout << "    }\n    public static function check_owner(Authored" << name << " $source, int $owner): void {\n"
+                  << "        if ($source->" << owner << " !== 0 && $source->" << owner << " !== $owner) { throw new Exception("
+                  << literal("Incorrect owner at App.Invoices.Items." + std::string(owner)) << "); }\n";
         owner_guard = "        if ($source->" + std::string(owner) + " !== 0) { throw new Exception("
             + literal("Expected an unassigned owner at App.Invoices.Items." + std::string(owner)) + "); }\n";
         std::cout << "    }\n    public static function bind_authored(Authored" << name << " $source, "
@@ -121,17 +135,15 @@ static void write_projection(std::string_view name, std::string_view owner = {})
     }
     std::cout << "    }\n    public function copy_fields(Authored" << name << " $source): void {\n" << owner_guard;
     for (auto p : scalars) {
-        auto type = attr<attrs::Field>(p->attributes)->model_type;
-        std::cout << "        $this->" << p->name << " = ";
-        if (numeric_type(type)) {
-            if (p->nullable) {
-                std::cout << (type == "float" ? "invoice_decimal_text" : "invoice_integer_text")
-                          << "($source->" << p->name << ")";
-            } else std::cout << "(string)$source->" << p->name;
-        } else if (type == "string" || type == "date") std::cout << "$source->" << p->name;
-        else throw std::runtime_error("Unsupported write projection for " + std::string(p->model) + "." + std::string(p->name));
-        std::cout << ";\n";
+        std::cout << "        $this->" << p->name << " = " << source_text(*p) << ";\n";
     }
+    std::cout << "    }\n    public static function supplied(Authored" << name
+              << " $source): hash<ItemFieldValue,string> {\n        $fields hash<ItemFieldValue,string> = [];\n";
+    for (auto p : scalars) {
+        std::cout << "        if ($source->orm_has(" << literal(p->name) << ")) { $fields[" << literal(p->name)
+                  << "] = new ItemFieldValue(" << source_text(*p) << "); }\n";
+    }
+    std::cout << "        return $fields;\n";
     std::cout << "    }\n}\n";
 }
 

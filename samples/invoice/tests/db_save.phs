@@ -343,6 +343,82 @@ function authored_invoice_save(mysqli $db): void {
     echo (string)$id, "\n";
 }
 
+function authored_item_retry(mysqli $db): void {
+    $app = new AuthoredApp();
+    for ($i = 0; $i < 2; $i += 1) {
+        $invoice = new AuthoredInvoice();
+        $invoice->Number = "Identity batch " . (string)$i;
+        $invoice->CustomerName = "Identity test";
+        for ($j = 0; $j < 251; $j += 1) {
+            $line = new AuthoredInvoiceItem();
+            $line->Description = (string)$j;
+            $line->Quantity = 1.0;
+            $invoice->Items[] = $line;
+        }
+        $app->Invoices[] = $invoice;
+    }
+    $failed = false;
+    try {
+        q_transaction($db, function(OrmTransaction $tx) use ($app): void {
+            $tx->db_save($app);
+            throw new Exception("rollback identity batch");
+        });
+    } catch (Exception $error) { $failed = $error->get_message() === "rollback identity batch"; }
+    if (!$failed) { throw new Exception("Expected rollback of authored identity batch"); }
+    foreach ($app->Invoices as $invoice) {
+        if ($invoice->Id !== null) { throw new Exception("Unexpected invoice identity after rollback"); }
+        foreach ($invoice->Items as $line) {
+            if ($line->Id !== null) { throw new Exception("Unexpected item identity after rollback"); }
+        }
+    }
+    Orm::db_save($db, $app);
+    foreach ($app->Invoices as $invoice) {
+        foreach ($invoice->Items as $line) {
+            $id int = $line->Id;
+            $line->set_Description($line->Description . "/" . (string)$id);
+        }
+    }
+    Orm::db_save($db, $app);
+}
+function authored_merge(mysqli $db, int $id, int $item_id, string $scenario): void {
+    $graph = new AuthoredApp();
+    $invoice = new AuthoredInvoice();
+    $invoice->Id = $id;
+    $invoice->set_Number("Merged");
+    $invoice->set_IssueDate(null);
+    $line = new AuthoredInvoiceItem();
+    $line->Id = $item_id;
+    $line->set_Quantity(4.5);
+    if ($scenario === "required") { $line->set_Quantity(null); }
+    $added = new AuthoredInvoiceItem();
+    $added->Description = "Merge addition";
+    $added->Quantity = 3.0;
+    $invoice->Items = [$line, $added];
+    $graph->Invoices[] = $invoice;
+    if ($scenario === "last-write") {
+        $note = new AuthoredDeliveryNote();
+        $note->set_Text("rejected merge note");
+        $invoice->set_DeliveryNote($note);
+    }
+    if ($scenario === "late") {
+        $recipient = new AuthoredCustomer();
+        $recipient->Id = 2147483647;
+        $invoice->Recipients[] = $recipient;
+    }
+    try {
+        q_transaction($db, function(OrmTransaction $tx) use ($graph, $added): void {
+            $tx->db_save($graph);
+            if ($added->Id !== null) { throw new Exception("Published an uncommitted item Id"); }
+        });
+    } catch (Exception $error) {
+        if ($added->Id !== null) { throw new Exception("Published a rolled back item Id"); }
+        throw $error;
+    }
+    $new_id int = $added->Id;
+    Orm::db_save($db, $graph);
+    echo (string)$new_id, "\n";
+}
+
 function verify_occurrence_binders(): void {
     $types = reflected_invoice_models("Omi\\OpenM3\\InvoiceProject");
     $app = $types["App"];
@@ -382,6 +458,11 @@ try {
     $schema = InvoiceWriteModel::get()->schema;
     if (count($args) === 3 && $args[2] === "--authored-graph") {
         authored_invoice_save($db);
+        return 0;
+    }
+    if (count($args) === 3 && $args[2] === "--identity-retry") { authored_item_retry($db); return 0; }
+    if (count($args) === 6 && $args[2] === "--merge") {
+        authored_merge($db, (int)$args[3], (int)$args[4], $args[5]);
         return 0;
     }
     if (count($args) === 4 && $args[2] === "--delete-authored") {
