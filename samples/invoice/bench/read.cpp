@@ -1,6 +1,7 @@
 // Invoice benchmark driver. Uses the real parser, planner, generated owners and decoders.
 #include "application.hpp"
-#include "row_decoder.hpp"
+#include "junction_decoder.hpp"
+#include <cassert>
 #include <mariadb/mysql.h>
 #include <chrono>
 #include <iostream>
@@ -301,13 +302,109 @@ template<class Driver> void profile_server(MYSQL* db, int n, int stride, Prepare
     std::cout << '\n';
 }
 
+// Fixed-shape benchmark and end-to-end regression. Register every root before
+// consuming the child result so an empty selected collection carries load state.
+template<class Driver>
+void recipient_graph(MYSQL* db, int count) {
+    using Row = typename Driver::Row;
+    using Collection = decltype(model::Invoice{}.Recipients);
+    auto tree = App::parse_query_(scpp::string("Invoices.{Id,Recipients.{Id,Name} WHERE Id<=?}"));
+    auto plan = read::prepare(*tree.operator->());
+    const auto& parent = plan.steps.at(0);
+    const auto& child = plan.steps.at(1);
+    read::RowDecoder<Invoice, Row> invoices(parent);
+    read::JunctionDecoder<Collection, Row> recipients(child);
+    Driver parents(db, parent.sql, parent);
+    std::optional<Driver> links;
+    const int64_t limit = count;
+    std::vector<double> elapsed, query_times;
+    for (int trial = -3; trial < 31; ++trial) {
+        double db_us = 0;
+        auto execute = [&](Driver& driver, std::span<const int64_t> inputs) {
+            driver.bind_ids(inputs);
+            const auto start = Clock::now();
+            driver.execute();
+            db_us += std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+        };
+        const auto start = Clock::now();
+        execute(parents, {&limit, 1});
+        model::App graph;
+        std::vector<int64_t> ids;
+        ids.reserve(parents.rows());
+        graph.Invoices.reserve(parents.rows());
+        while (parents.next()) {
+            auto invoice = invoices.decode(parents.row());
+            ids.push_back(invoice->Id.value());
+            graph.Invoices.append(std::move(invoice));
+        }
+        parents.clear();
+        read::OwnerBatch batch(ids);
+        if (!links) links.emplace(db, child.batch_sql(batch).value(), child);
+        execute(*links, batch.parameters());
+        auto collections = recipients.load(ids, *links);
+        links->clear();
+        for (size_t i = 0; i < ids.size(); ++i)
+            graph.Invoices.at(i)->Recipients = std::move(collections.by_owner.at(ids[i]));
+        auto total_us = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+        if (trial >= 0) {
+            elapsed.push_back(total_us);
+            query_times.push_back(db_us);
+        }
+        assert(ids.size() == static_cast<size_t>(count));
+        assert(collections.membership == read::Membership::complete && collections.by_owner.size() == ids.size());
+        if (count == 3) {
+            auto a = graph.Invoices.at(0), b = graph.Invoices.at(1);
+            assert(a->Recipients.size() == 1 && b->Recipients.size() == 1);
+            assert(graph.Invoices.at(2)->Recipients.size() == 0 && collections.by_owner.contains(3));
+            auto c = a->Recipients.at(0);
+            assert(c.operator->() == b->Recipients.at(0).operator->());
+            assert(c->Name == scpp::string("Shared") && c->Id.value() == 7);
+        } else {
+            for (size_t i = 0; i < ids.size(); ++i)
+                assert(graph.Invoices.at(i)->Recipients.size() == (ids[i] % 5 ? 4 : 0));
+        }
+    }
+    if (count == 3) {
+        auto filtered_tree = App::parse_query_(scpp::string("Invoices.{Recipients.{Name WHERE Id>?} WHERE Recipients.Id=?}"));
+        auto filtered = read::prepare(*filtered_tree.operator->());
+        Driver qualifying(db, filtered.steps[0].sql, filtered.steps[0]);
+        const int64_t customer = 7;
+        qualifying.bind_ids({&customer, 1});
+        qualifying.execute();
+        std::vector<int64_t> matching;
+        while (qualifying.next()) matching.push_back(identity(qualifying.row(), filtered.steps[0].identity_slot));
+        assert((matching == std::vector<int64_t>{1, 2}));
+        qualifying.clear();
+        const auto& subset = filtered.steps[1];
+        Driver cursor(db, subset.batch_sql(matching.size()).value(), subset);
+        const int64_t binds[]{matching[0], matching[1], customer};
+        cursor.bind_ids(binds);
+        cursor.execute();
+        read::JunctionDecoder<Collection, Row> subset_decoder(subset);
+        auto empty = subset_decoder.load(matching, cursor);
+        assert(empty.membership == read::Membership::filtered && empty.by_owner.size() == 2);
+        assert(empty.by_owner.at(1).size() == 0 && empty.by_owner.at(2).size() == 0);
+        cursor.clear();
+    }
+    std::sort(elapsed.begin(), elapsed.end());
+    std::sort(query_times.begin(), query_times.end());
+    std::cout << (std::is_same_v<Driver, Direct> ? "direct" : "prepared") << ", invoices=" << count
+              << ", full read p50 us=" << elapsed[15] << ", execute+buffer p50 us=" << query_times[15] << '\n';
+}
+
 int main(int argc, char** argv) {
-    if (argc != 3) return 2;
+    bool recipients = argc == 4 && std::string_view(argv[3]) == "--recipients";
+    if (!recipients && argc != 3) return 2;
     std::unique_ptr<MYSQL, decltype(&mysql_close)> db(mysql_init(nullptr), mysql_close);
-    if (!db || !mysql_real_connect(db.get(), nullptr, "root", "", "read_profile", 0, argv[1], 0))
+    if (!db || !mysql_real_connect(db.get(), nullptr, "root", "", recipients ? "sample" : "read_profile", 0, argv[1], 0))
         throw std::runtime_error(db ? mysql_error(db.get()) : "mysql_init");
     if (mysql_query(db.get(), "SET SESSION query_cache_type=OFF")) throw std::runtime_error(mysql_error(db.get()));
     int stride = std::stoi(argv[2]);
+    if (recipients) {
+        recipient_graph<Statement>(db.get(), stride);
+        recipient_graph<Direct>(db.get(), stride);
+        return 0;
+    }
     for (int n : {1, 100, 1000}) {
         Prepared<Statement> cached;
         Prepared<Direct> direct;

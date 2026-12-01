@@ -19,8 +19,9 @@ enum class Membership { complete, filtered };
 
 struct Column {
     std::string_view name;          // borrowed from static schema metadata
-    const storage::Column* storage;
-    const property* destination;    // null for bookkeeping-only columns and implicit Id
+    const storage::Column* storage; // junction owner keys use the referenced parent key type
+    const property* destination;    // null for bookkeeping-only columns and unprojected Id
+    bool from_junction = false;
 };
 
 struct Parameter {
@@ -113,11 +114,18 @@ inline const storage::Column* scalar_column(const storage::Occurrence& row, std:
     return nullptr;
 }
 
-inline const storage::Occurrence& owned_child(const storage::Occurrence& parent, const schema_property* member) {
+inline const storage::Occurrence& collection_child(const storage::Occurrence& parent, const schema_property* member) {
     const auto& row = occurrence(&parent, member);
-    if (member->field->element_type.empty() || !row.junction.empty() || row.owner.empty())
-        throw std::invalid_argument("expected an owned collection at " + std::string(member->field->name));
+    if (member->field->element_type.empty() || row.owner.empty())
+        throw std::invalid_argument("expected a mapped collection at " + std::string(member->field->name));
     return row;
+}
+
+inline std::string source_table(const storage::Occurrence& row, const std::string& alias, const std::string& link) {
+    auto target = quoted(row.table) + " " + alias;
+    if (row.junction.empty()) return target;
+    return quoted(row.junction) + " " + link + " JOIN " + target + " ON " +
+           link + "." + quoted(row.target_column) + " = " + alias + "." + quoted(row.identity);
 }
 
 template<class Op> const char* comparison(Op op) {
@@ -134,7 +142,7 @@ template<class Op> const char* comparison(Op op) {
 
 inline size_t column(Step& step, std::string_view name, const property* destination = nullptr) {
     for (size_t i = 0; i < step.columns.size(); ++i) {
-        if (step.columns[i].name != name) continue;
+        if (step.columns[i].from_junction || step.columns[i].name != name) continue;
         if (destination) step.columns[i].destination = destination;
         return i;
     }
@@ -167,10 +175,11 @@ class Builder {
             return alias + "." + quoted(field->name) + " " + comparison(p.op) + " ?";
         }
         if (!member) throw std::invalid_argument("unknown predicate path " + std::string(name));
-        const auto& child_row = owned_child(row, member);
+        const auto& child_row = collection_child(row, member);
         const auto next = "r" + std::to_string(depth + 1);
-        return "EXISTS (SELECT 1 FROM " + quoted(child_row.table) + " " + next +
-               " WHERE " + next + "." + quoted(child_row.owner) + " = " + alias + "." + quoted(row.identity) + " AND " +
+        const auto link = "j" + std::to_string(depth + 1);
+        return "EXISTS (SELECT 1 FROM " + source_table(child_row, next, link) +
+               " WHERE " + (child_row.junction.empty() ? next : link) + "." + quoted(child_row.owner) + " = " + alias + "." + quoted(row.identity) + " AND " +
                condition(child_row, p, depth + 1) + ")";
     }
 
@@ -185,14 +194,21 @@ class Builder {
             if (!member && !field) throw std::invalid_argument("unknown field " + std::string(name));
             if (member && member->target) {
                 if (!child->children.size()) throw std::invalid_argument("select relationship fields explicitly");
-                const auto& child_row = owned_child(row, member);
+                const auto& child_row = collection_child(row, member);
                 size_t next = 0;
                 for (; next < plan.steps.size(); ++next)
                     if (plan.steps[next].parent == index && plan.steps[next].collection == member) break;
                 if (next == plan.steps.size()) {
                     Step nested{member, index};
                     nested.occurrence = &child_row;
-                    nested.owner_slot = column(nested, child_row.owner);
+                    if (child_row.junction.empty()) {
+                        nested.owner_slot = column(nested, child_row.owner);
+                    } else {
+                        nested.owner_slot = 0;
+                        const auto& parent_step = plan.steps[index];
+                        const auto* key_type = parent_step.columns[parent_step.identity_slot].storage;
+                        nested.columns.push_back({child_row.owner, key_type, nullptr, true});
+                    }
                     nested.identity_slot = column(nested, child_row.identity);
                     plan.steps.push_back(std::move(nested));
                 } else if (plan.steps[next].predicate_input || child->predicate) {
@@ -236,11 +252,12 @@ public:
             step.sql = "SELECT ";
             for (size_t i = 0; i < step.columns.size(); ++i) {
                 if (i) step.sql += ", ";
-                step.sql += "r0." + quoted(step.columns[i].name);
+                step.sql += (step.columns[i].from_junction ? "j0." : "r0.") + quoted(step.columns[i].name);
             }
-            step.sql += " FROM " + quoted(step.occurrence->table) + " r0";
+            step.sql += " FROM " + source_table(*step.occurrence, "r0", "j0");
             if (step.parent) {
-                step.sql += " WHERE r0." + quoted(step.columns[*step.owner_slot].name) + " IN (";
+                step.sql += step.occurrence->junction.empty() ? " WHERE r0." : " WHERE j0.";
+                step.sql += quoted(step.columns[*step.owner_slot].name) + " IN (";
                 step.owner_placeholder = step.sql.size();
                 step.sql += "?)";
             }

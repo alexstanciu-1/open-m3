@@ -63,6 +63,14 @@ int main(int argc, char** argv) {
     assert(filtered.steps[1].on_success == read::Membership::filtered);
     assert(filtered.steps[1].batch_sql(2)->find("IN (?,?) AND r0.`Quantity` > ?") != std::string::npos);
 
+    auto recipients = prepare("Invoices.{Recipients.{Name WHERE Id>=?} WHERE Recipients.Id=?}");
+    const auto& links = recipients.steps.at(1);
+    assert(links.on_success == read::Membership::filtered && links.predicate_input->caller_index == 0);
+    assert(recipients.steps[0].predicate_input->caller_index == 1);
+    assert(links.columns[*links.owner_slot].from_junction && links.columns[*links.owner_slot].destination == nullptr);
+    assert(links.sql == "SELECT j0.`InvoiceId`, r0.`Id`, r0.`Name` FROM `InvoiceRecipients` j0 JOIN `Customers` r0 ON j0.`CustomerId` = r0.`Id` WHERE j0.`InvoiceId` IN (?) AND r0.`Id` >= ? ORDER BY r0.`Id`");
+    assert(recipients.steps[0].sql.find("EXISTS (SELECT 1 FROM `InvoiceRecipients` j1 JOIN `Customers` r1 ON j1.`CustomerId` = r1.`Id` WHERE j1.`InvoiceId` = r0.`Id` AND r1.`Id` = ?)") != std::string::npos);
+
     if (argc == 2 && std::string_view(argv[1]) == "--sql") {
         std::cout << invoices.sql << '\n' << *items.batch_sql(2) << '\n' << parent_filter.steps[0].sql << '\n';
         return 0;
@@ -114,7 +122,7 @@ int main(int argc, char** argv) {
         assert(!batch.uses_range() && items.batch_sql(batch) == items.batch_sql(3));
     }
     for (auto bad : {"Missing.{Id}", "Invoices.{Typo}", "Invoices.{Number.X}",
-                     "Invoices.{Recipients.Name}", "Invoices.{DeliveryNote.Text}", "Invoices.{Number WHERE Missing=?}"}) {
+                     "Invoices.{DeliveryNote.Text}", "Invoices.{Number WHERE Missing=?}"}) {
         try { prepare(bad); assert(false); } catch (const std::invalid_argument&) {}
     }
     try { invoice_decoder.decode({{}, {}}); assert(false); } catch (const std::invalid_argument&) {}

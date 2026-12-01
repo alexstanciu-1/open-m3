@@ -60,9 +60,19 @@ Decoding creates an owned native object. The step records selected fields,
 including selected nulls, and identity/owner slots for graph assembly.
 Keep that projection information with partial results passed to persistence.
 
-This slice prepares root collections and owned one-to-many branches.
-Conditions across owned collections compile to correlated `EXISTS`.
-Junction and shared-key branches currently report a preparation error.
+This slice prepares root collections, owned one-to-many branches, and collections
+stored through a junction. For `Invoices.{Recipients.{Id,Name}}`, the second
+statement selects the invoice key from InvoiceRecipients and the customer ID
+and Name from Customers. A WHERE inside Recipients filters its memberships.
+A root WHERE on Recipients compiles to a correlated EXISTS and qualifies invoices.
+
+Prepare a `JunctionDecoder<Collection, Row>` once for the child step. Pass the
+registered invoice IDs and the executed cursor to `load`. Its result contains
+a collection for each owner ID, including empty selections, and a complete or
+filtered membership status. Publish those collections after successful fetch.
+The planner orders the child result by target identity, so the decoder retains
+one customer handle while attaching all links to that customer in this result.
+Identity sharing is scoped to one load. Shared-key singular reads remain pending.
 Database scheduling and publication of the assembled graph belong to the executor.
 
 ```sh
@@ -72,6 +82,21 @@ python3 -B samples/invoice/tests/query/read_plan.py "$MODEL_READER" "$SCPP_ROOT"
 The optional database check executes the prepared SQL against a temporary
 MariaDB instance. The optional microbenchmark measures preparation from an
 already parsed tree and decoding a single invoice from borrowed buffers.
+
+### Recipient junction benchmark
+
+The database check also reads 1,000 invoices, 3,200 memberships and 100 distinct
+customers. Two hundred invoices have no recipients. The projection fetches invoice
+Id and recipient Id and Name. The local MariaDB socket run used three warmups
+and 31 measured reads per transport. Both SQL steps and their decoders were reused.
+
+| Transport | Read through graph attachment, p50 | Execute and buffer both results, p50 (DB + connector) |
+|---|---:|---:|
+| Prepared | 2.86 ms | 2.54 ms |
+| Direct | 3.00 ms | 2.66 ms |
+
+The full timer includes binding, fetch, decode and attachment. It ends before
+verification and graph destruction. These are independent medians from one run.
 
 ## Profile a complete invoice read
 
