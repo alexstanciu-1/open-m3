@@ -269,3 +269,31 @@ SQL execution are outside this probe. Across the two blocks of 16 large pairs,
 the direct path had lower ORM time in 29 pairs and lower full-save latency in
 22 pairs. Median paired latency improvement was 6.36 ms. Single-invoice paired
 latency differed by about one microsecond at the median.
+
+### Direct binding experiment for authored invoices and delivery notes
+
+Compared main at 74b0c69 with a candidate that bound parent and note scalars
+from the authored objects on insert. It retained the invoice adapter for ID
+tracking and left explicit data inputs on their existing path. On dev002,
+each large trial started a fresh MariaDB 11.8.9 instance and verified the
+committed rows after one transaction. The builds used the same compiler,
+batch sizes and timing probes. Execution order alternated within each workload.
+The single-invoice workload measured the first save in a fresh process.
+
+| Workload | Variant | Median save | Median ORM | Median mysqli | Median ORM share |
+|---|---|---:|---:|---:|---:|
+| Single invoice, 32 pairs | Main | 0.771 ms | 0.157 ms | 0.608 ms | 20.23% |
+| | Candidate | 0.751 ms | 0.156 ms | 0.590 ms | 20.97% |
+| 67,530 parents, 20 pairs | Main | 331.04 ms | 84.02 ms | 247.70 ms | 25.19% |
+| | Candidate | 329.67 ms | 79.28 ms | 248.64 ms | 24.31% |
+| 20,000 complete invoices, 20 pairs | Main | 404.80 ms | 68.52 ms | 335.47 ms | 16.82% |
+| | Candidate | 411.17 ms | 68.00 ms | 343.70 ms | 16.48% |
+
+ORM time is full save minus all timed mysqli calls in each trial. The columns
+report independent medians. Within pairs, the candidate saved 3.31 ms of ORM
+time and 4.12 ms of full-save latency for parents alone. On the complete
+120,000-row graph, it saved 1.30 ms of ORM time but took 1.92 ms longer
+end to end at the paired median. Only 8 of 20 complete saves finished sooner.
+Wire bytes matched for both variants in every large trial (3,575,312 for
+parents and 4,726,844 for the graph). Keep the existing writer because the
+candidate did not demonstrate a complete-graph latency improvement.
