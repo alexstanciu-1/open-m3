@@ -81,7 +81,8 @@ class ItemColumnUpdate {
     }
 }
 
-function edit_item_batch(mysqli $db, vector<InvoiceItemEdit> $edits): void {
+function edit_item_batch(SaveStatements $statements, vector<InvoiceItemEdit> $edits): void {
+    $db = $statements->db();
     $model = InvoiceWriteModel::get();
     $owners vector<string> = [];
     foreach ($edits as $edit) { $owners[] = (string)$edit->invoice_id; }
@@ -116,8 +117,8 @@ function edit_item_batch(mysqli $db, vector<InvoiceItemEdit> $edits): void {
         }
         foreach ($edit->add as $item) {
             $inserts->values[] = $edit->invoice_id;
-            $item->bind_fields($model->item->fields, $inserts);
-            $inserts->finish_row($db);
+            $item->bind_fields($model->item_scalars, $inserts);
+            $inserts->finish_row($statements);
         }
     }
     if (count($deletes) > 0) { delete_item_batch($db, $deletes); }
@@ -125,10 +126,10 @@ function edit_item_batch(mysqli $db, vector<InvoiceItemEdit> $edits): void {
     foreach ($updates as $field => $group) {
         if (count($group->pairs) > 0) { $group->flush($db, $field); }
     }
-    $inserts->flush($db);
+    $inserts->flush($statements);
 }
 
-function apply_item_edits(mysqli $db, vector<InvoiceItemEdit> $edits): void {
+function apply_item_edits(SaveStatements $statements, vector<InvoiceItemEdit> $edits): void {
     $seen hash<bool,int> = [];
     $batch vector<InvoiceItemEdit> = [];
     foreach ($edits as $edit) {
@@ -136,7 +137,7 @@ function apply_item_edits(mysqli $db, vector<InvoiceItemEdit> $edits): void {
         if ($id < 1 || $id > 2147483647 || hash_contains($seen, $id)) { throw new Exception("Invalid or repeated invoice in item edits"); }
         $seen[$id] = true;
         $batch[] = $edit;
-        if (count($batch) === 500) { edit_item_batch($db, $batch); $batch = []; }
+        if (count($batch) === 500) { edit_item_batch($statements, $batch); $batch = []; }
     }
-    if (count($batch) > 0) { edit_item_batch($db, $batch); }
+    if (count($batch) > 0) { edit_item_batch($statements, $batch); }
 }

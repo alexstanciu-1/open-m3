@@ -75,7 +75,13 @@ static void write_projection(std::string_view name, std::string_view owner = {})
             attr<attrs::OneToOne>(p->attributes)) continue;
         scalars.push_back(p);
     }
-    std::cout << "class " << name << "WriteFields {\n";
+    std::cout << "class " << name << "ResolvedScalars {\n";
+    for (auto p : scalars) std::cout << "    public ResolvedProperty $" << p->name << ";\n";
+    std::cout << "    public function __construct(StorageOccurrence $occurrence) {\n";
+    for (auto p : scalars) {
+        std::cout << "        $this->" << p->name << " = $occurrence->fields[" << literal(p->name) << "];\n";
+    }
+    std::cout << "    }\n}\nclass " << name << "WriteFields {\n";
     for (auto p : scalars) {
         std::cout << "    public " << (p->nullable ? "?" : "") << "string $" << p->name << ";\n";
     }
@@ -83,10 +89,10 @@ static void write_projection(std::string_view name, std::string_view owner = {})
               << "        return [mysql_identifier($key)";
     for (auto p : scalars) std::cout << ", mysql_identifier(" << literal(p->name) << ")";
     std::cout << "];\n    }\n"
-              << "    public function bind_fields(hash<ResolvedProperty,string> $fields, InvoiceInsertBatch $batch): void {\n";
+              << "    public function bind_fields(" << name << "ResolvedScalars $fields, InvoiceInsertBatch $batch): void {\n";
     for (auto p : scalars) {
-        std::cout << "        $batch->values[] = resolved_text_binding($fields[" << literal(p->name)
-                  << "], $this->" << p->name << ");\n";
+        std::cout << "        $batch->values[] = resolved_text_binding($fields->" << p->name
+                  << ", $this->" << p->name << ");\n";
     }
     std::cout << "    }\n    public function copy_fields(Authored" << name << " $source): void {\n";
     if (!owner.empty()) {

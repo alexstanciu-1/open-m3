@@ -1,6 +1,20 @@
 use Omi\OpenM3\InvoiceProject\Invoice as AuthoredInvoice;
 use Omi\OpenM3\InvoiceProject\InvoiceItem as AuthoredInvoiceItem;
 use Omi\OpenM3\InvoiceProject\DeliveryNote as AuthoredDeliveryNote;
+class InvoiceResolvedScalars {
+    public ResolvedProperty $Number;
+    public ResolvedProperty $CustomerName;
+    public ResolvedProperty $IssueDate;
+    public ResolvedProperty $DueDate;
+    public ResolvedProperty $TaxRate;
+    public function __construct(StorageOccurrence $occurrence) {
+        $this->Number = $occurrence->fields['Number'];
+        $this->CustomerName = $occurrence->fields['CustomerName'];
+        $this->IssueDate = $occurrence->fields['IssueDate'];
+        $this->DueDate = $occurrence->fields['DueDate'];
+        $this->TaxRate = $occurrence->fields['TaxRate'];
+    }
+}
 class InvoiceWriteFields {
     public string $Number;
     public string $CustomerName;
@@ -10,12 +24,12 @@ class InvoiceWriteFields {
     public static function columns(string $key): vector<string> {
         return [mysql_identifier($key), mysql_identifier('Number'), mysql_identifier('CustomerName'), mysql_identifier('IssueDate'), mysql_identifier('DueDate'), mysql_identifier('TaxRate')];
     }
-    public function bind_fields(hash<ResolvedProperty,string> $fields, InvoiceInsertBatch $batch): void {
-        $batch->values[] = resolved_text_binding($fields['Number'], $this->Number);
-        $batch->values[] = resolved_text_binding($fields['CustomerName'], $this->CustomerName);
-        $batch->values[] = resolved_text_binding($fields['IssueDate'], $this->IssueDate);
-        $batch->values[] = resolved_text_binding($fields['DueDate'], $this->DueDate);
-        $batch->values[] = resolved_text_binding($fields['TaxRate'], $this->TaxRate);
+    public function bind_fields(InvoiceResolvedScalars $fields, InvoiceInsertBatch $batch): void {
+        $batch->values[] = resolved_text_binding($fields->Number, $this->Number);
+        $batch->values[] = resolved_text_binding($fields->CustomerName, $this->CustomerName);
+        $batch->values[] = resolved_text_binding($fields->IssueDate, $this->IssueDate);
+        $batch->values[] = resolved_text_binding($fields->DueDate, $this->DueDate);
+        $batch->values[] = resolved_text_binding($fields->TaxRate, $this->TaxRate);
     }
     public function copy_fields(AuthoredInvoice $source): void {
         $this->Number = $source->Number;
@@ -25,6 +39,16 @@ class InvoiceWriteFields {
         $this->TaxRate = invoice_decimal_text($source->TaxRate);
     }
 }
+class InvoiceItemResolvedScalars {
+    public ResolvedProperty $Description;
+    public ResolvedProperty $Quantity;
+    public ResolvedProperty $UnitPrice;
+    public function __construct(StorageOccurrence $occurrence) {
+        $this->Description = $occurrence->fields['Description'];
+        $this->Quantity = $occurrence->fields['Quantity'];
+        $this->UnitPrice = $occurrence->fields['UnitPrice'];
+    }
+}
 class InvoiceItemWriteFields {
     public string $Description;
     public ?string $Quantity;
@@ -32,10 +56,10 @@ class InvoiceItemWriteFields {
     public static function columns(string $key): vector<string> {
         return [mysql_identifier($key), mysql_identifier('Description'), mysql_identifier('Quantity'), mysql_identifier('UnitPrice')];
     }
-    public function bind_fields(hash<ResolvedProperty,string> $fields, InvoiceInsertBatch $batch): void {
-        $batch->values[] = resolved_text_binding($fields['Description'], $this->Description);
-        $batch->values[] = resolved_text_binding($fields['Quantity'], $this->Quantity);
-        $batch->values[] = resolved_text_binding($fields['UnitPrice'], $this->UnitPrice);
+    public function bind_fields(InvoiceItemResolvedScalars $fields, InvoiceInsertBatch $batch): void {
+        $batch->values[] = resolved_text_binding($fields->Description, $this->Description);
+        $batch->values[] = resolved_text_binding($fields->Quantity, $this->Quantity);
+        $batch->values[] = resolved_text_binding($fields->UnitPrice, $this->UnitPrice);
     }
     public function copy_fields(AuthoredInvoiceItem $source): void {
         if ($source->InvoiceId !== 0) { throw new Exception('Expected an unassigned owner at App.Invoices.Items.InvoiceId'); }
@@ -44,13 +68,19 @@ class InvoiceItemWriteFields {
         $this->UnitPrice = invoice_decimal_text($source->UnitPrice);
     }
 }
+class DeliveryNoteResolvedScalars {
+    public ResolvedProperty $Text;
+    public function __construct(StorageOccurrence $occurrence) {
+        $this->Text = $occurrence->fields['Text'];
+    }
+}
 class DeliveryNoteWriteFields {
     public string $Text;
     public static function columns(string $key): vector<string> {
         return [mysql_identifier($key), mysql_identifier('Text')];
     }
-    public function bind_fields(hash<ResolvedProperty,string> $fields, InvoiceInsertBatch $batch): void {
-        $batch->values[] = resolved_text_binding($fields['Text'], $this->Text);
+    public function bind_fields(DeliveryNoteResolvedScalars $fields, InvoiceInsertBatch $batch): void {
+        $batch->values[] = resolved_text_binding($fields->Text, $this->Text);
     }
     public function copy_fields(AuthoredDeliveryNote $source): void {
         $this->Text = $source->Text;

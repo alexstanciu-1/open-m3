@@ -26,3 +26,47 @@ function execute_bound_write(mysqli $db, string $sql, string $types, dynamic $bi
     }
     $stmt->close();
 }
+
+class SaveStatement {
+    public function<mysqli_stmt()> $handle;
+    public function __construct(mysqli_stmt $handle) { $this->handle = fn() => $handle; }
+}
+
+// Owned by one db_save invocation. mysqli_stmt releases its native handle
+// when the last owner goes out of scope, including during exception unwinding.
+class SaveStatements {
+    private function<mysqli()> $connection;
+    private hash<SaveStatement,string> $prepared;
+
+    public function __construct(mysqli $connection) {
+        $this->connection = fn() => $connection;
+        $this->prepared = [];
+    }
+
+    public function db(): mysqli {
+        $get = $this->connection;
+        return $get();
+    }
+
+    public function close(): void {
+        foreach ($this->prepared as $entry) {
+            $get = $entry->handle;
+            $stmt = $get();
+            $stmt->close();
+        }
+        $this->prepared = [];
+    }
+
+    public function execute(string $sql, string $types, dynamic $bindings, string $operation): void {
+        if (!hash_contains($this->prepared, $sql)) {
+            $db = $this->db();
+            $result = $db->prepare($sql);
+            if (!$result) { throw new Exception("Prepare $operation: " . $db->error); }
+            $handle mysqli_stmt = $result;
+            $this->prepared[$sql] = new SaveStatement($handle);
+        }
+        $get = $this->prepared[$sql]->handle;
+        $stmt = $get();
+        if (!db_execute($stmt, $types, $bindings)) { throw new Exception("$operation: " . $stmt->error); }
+    }
+}

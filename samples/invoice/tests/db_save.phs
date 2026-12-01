@@ -342,11 +342,32 @@ function authored_invoice_save(mysqli $db): void {
     echo (string)$id, "\n";
 }
 
+function verify_occurrence_binders(): void {
+    $types = reflected_invoice_models("Omi\\OpenM3\\InvoiceProject");
+    $app = $types["App"];
+    $app->properties["OtherInvoices"] = $app->properties["Invoices"];
+    $app->required_overrides["Invoices.Items.Quantity"] = true;
+    $app->required_overrides["OtherInvoices.Items.Quantity"] = false;
+    $mapping = new StorageMapping($types, "App");
+    $model = new InvoiceWriteModel($mapping);
+    $alternate = new InvoiceItemResolvedScalars($mapping->occurrences["App.OtherInvoices.Items"]);
+    $batch = new InvoiceInsertBatch($model->item->table, InvoiceItemWriteFields::columns($model->item->owner_column));
+    $item = new InvoiceItemData("Optional quantity");
+    $item->bind_fields($alternate, $batch);
+    try { $item->bind_fields($model->item_scalars, $batch); }
+    catch (Exception $e) {
+        if ($e->get_message() === "Missing App.Invoices.Items.Quantity") { return; }
+        throw $e;
+    }
+    throw new Exception("Expected occurrence-specific quantity validation");
+}
+
 $args = cli_arguments();
 $socket string = $args[1];
 $db = new mysqli("localhost", "root", "", "invoice_test", 0, $socket);
 try {
     if ($db->connect_errno !== 0) { throw new Exception($db->connect_error); }
+    if (count($args) === 2) { verify_occurrence_binders(); }
     $schema = InvoiceWriteModel::get()->schema;
     if (count($args) === 3 && $args[2] === "--authored-graph") {
         authored_invoice_save($db);

@@ -141,3 +141,16 @@ name”. The desired field holds an optional generated invoice. In
 lets the field use `?AuthoredInvoice`. After upstream qualified type parsing
 changes, compile the fully qualified declaration and rerun the generated graph
 rollback and identity tests before simplifying the import.
+
+## Caching mysqli statements by SQL
+
+With the PHP-flavor compiler at `2f4c1b4fd`, inserting a prepared handle into
+`hash<mysqli_stmt,string>` fails compilation with “Unavailable runtime
+specialization”. The expected behavior is a typed hash retaining each handle.
+In `modules/orm/mariadb/batch_sql.phs`, `SaveStatements` stores a
+`SaveStatement` object containing the handle. When the specialization is
+available, insert and retrieve a handle directly, remove the wrapper, and rerun
+the save/rollback tests and the prepare/close counts in the transport benchmark.
+Direct mysqli and mysqli_stmt properties on these two classes also emit
+`::::scpp::mysqli` and `::::scpp::mysqli_stmt`, rejected by Clang. Each
+object retains its handle in a typed closure until native fields compile.

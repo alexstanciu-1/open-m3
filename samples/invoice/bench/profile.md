@@ -1,0 +1,212 @@
+# Invoice write profile, 2026-12-01
+
+Local WSL2, Ryzen 5 PRO 4650G, MariaDB 10.11.14, one Unix-socket connection,
+Simple C++ v0.2 at `2f4c1b4fd`, Clang `-O1`, OpenM3 `34a07c0`. Each trial
+created a fresh schema and inserted 20,000 invoices, each with three items,
+one recipient link and one note. InnoDB flushed the log at every commit.
+The runner rotated transport order and verified table counts, relationships,
+quantity totals, null prices and the quote/backslash prefix in stored text.
+
+| Invoices per commit | Item description | Prepare each time | Reuse by SQL on one connection | Plain multi-row INSERT |
+|---:|---:|---:|---:|---:|
+| 100 | 24 bytes | 53,172 | 70,323 | 65,732 |
+| 100 | 220 bytes | 45,630 | 66,504 | 54,571 |
+| 500 | 24 bytes | 79,510 | 95,451 | 93,825 |
+| 500 | 220 bytes | 76,052 | 92,734 | 77,066 |
+
+Figures are median committed rows/second over three trials per cell. The
+100-invoice baseline with 220-byte descriptions ranged from 43,126 to 58,666
+rows/s. Wall time includes process startup, building graphs, sequence allocation,
+locks, statement execution and commit. At 500 invoices/commit, the writer still
+caps each INSERT at 500 rows. It issues three item INSERTs per transaction.
+
+At 100 invoices/commit the current writer prepared 800 statements per trial.
+Reusing the four distinct SQL shapes reduced that to four prepares. With short
+items, the current writer spent 42% of wall time in the INSERT execute call,
+20% in commit, 16% in prepare, and 4% in parameter binding and result handling.
+With long items the figures were 50%, 11%, 17% and 3%. These are client-side
+elapsed times including server work and socket waits. They do not measure
+server CPU or storage-device utilization separately.
+
+The isolated production INSERT template builder generated 785 MB/s at the
+100-invoice shape and 1,288 MB/s at the 500-invoice shape (decimal MB). The
+100-invoice microbenchmark constructed and discarded four templates per iteration
+for 100,000 iterations. The benchmark literal renderer, including values and
+quote doubling, produced 109 and 134 MB/s for short and long descriptions.
+The complete offline preview emitted about 2.2 MB/s of SQL text counting only
+the SQL bytes against the whole run. Reading/parsing the JSON consumed about
+25% and item validation/collection/grouping about 29–30% of that run.
+
+## Reproduce
+
+Use the compiled invoice CLI, a prepared Simple C++ checkout, its Clang build
+toolchain JSON, MariaDB server and client tools, and Connector/C development
+headers. Run from the repository root.
+
+```sh
+python3 -B samples/invoice/bench/throughput.py "$SCPP_ROOT" "$TOOLCHAIN_JSON" "$INVOICE_PROGRAM" --profile
+python3 -B samples/invoice/bench/throughput.py "$SCPP_ROOT" "$TOOLCHAIN_JSON" "$INVOICE_PROGRAM" --profile --batch 500 --batches 40
+```
+
+The runner instruments a temporary copy of the compiled units and wraps
+Connector/C calls at link time. The prepared baseline takes the ORM's existing
+execution path. The alternatives use the same ORM-generated INSERT template and
+bindings. The plain renderer supports the benchmark's controlled INSERTs and
+uses SQL quote doubling under NO_BACKSLASH_ESCAPES for all runs. The cache belongs
+to the benchmark process's sole connection. Both transports are experiments.
+
+## One-second transactions and ORM overhead
+
+Run the throughput command above with `--one-second` in place of `--profile`.
+The harness builds the input first, checks the committed rows afterwards, and
+times a single production db_save with its normal prepared INSERTs or UPDATEs.
+Transaction throughput uses elapsed time from begin through commit. ORM-only
+elapsed time uses the whole save (including ID publication) less all runtime
+mysqli calls, including result fetching and parameter binding inside mysqli.
+It includes client-side allocation and small timing-probe costs. Each run uses
+a fresh writer process and schema. Update fixtures are seeded before timing.
+
+Each row below is the median-throughput trial among three transactions within
+0.95–1.05 seconds. Graph inserts write an invoice, three items, one recipient link
+and one note. Graph updates change Number and three existing item quantities.
+
+| Workload | Actual rows | Transaction (s) | Rows/s | Save (ms) | mysqli (ms) | ORM (ms) | ORM µs/row | Three in-band rates (rows/s) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| insert-parent | 67,530 | 0.997 | 67,713 | 1009.0 | 813.1 | 195.9 | 2.90 | 55,092, 67,713, 73,836 |
+| update-parent | 69,650 | 1.000 | 69,684 | 1000.0 | 969.2 | 30.8 | 0.44 | 68,587, 69,684, 70,828 |
+| insert-graph | 29,940 | 0.957 | 31,298 | 960.5 | 904.2 | 56.3 | 1.88 | 20,878, 31,298, 38,364 |
+| update-graph | 72,320 | 1.001 | 72,241 | 1001.7 | 925.7 | 75.9 | 1.05 | 71,776, 72,241, 73,338 |
+
+### Storage and insert-stage replay
+
+`--replay-one-second` repeats the four reference counts above three times, keeping
+the row count fixed as elapsed time varies. The runner analyzes the five application
+tables before and after each save. Update baselines include all seeded rows.
+Across three runs the data and secondary-index allocation deltas (decimal MB) were:
+
+| Workload | Data | Secondary indexes | Combined |
+|---|---:|---:|---:|
+| Insert 67,530 invoices | 4.719 | 2.621 | 7.340 |
+| Update 69,650 invoice numbers | 0 | 1.049 | 1.049 |
+| Insert 4,990 graphs | 2.294 | 0.426 | 2.720 |
+| Update 18,080 graphs | 0 | 1.130 | 1.130 |
+
+In parent-only inserts the graph insert loop plus the scalar binder took 49–59%
+of ORM-only elapsed time; adapting the generated invoice into a write object took
+11–14%. The aggregate loop time includes argument preparation: the generated
+caller copies the resolved-property hash by value before invoking the binder, and
+its generated copy constructor allocates and copies the hash storage. The binder
+then looks up each field by name. These measurements do not individually time
+the hash copy. Stages exclude mysqli and nested stages are charged only once.
+
+### dev002, reflection-backed scalar handles
+
+The writer and a private MariaDB 11.8.9 instance ran together on dev002 over a
+Unix socket with InnoDB commit flushing enabled. Both compiler builds used the
+same Clang toolchain and the same timing hooks. The revised writer stores typed
+scalar property handles on the cached write model for each resolved path.
+
+Fixed-size replays used the original four workloads. Each figure comes from the
+median-throughput transaction of three for that build. Storage figures are
+decimal MB of InnoDB allocation on the optimized replay.
+
+| Workload | Rows | ORM ms before | ORM ms after | Data MB | Secondary index MB |
+|---|---:|---:|---:|---:|---:|
+| Insert parents | 67,530 | 121.2 | 89.1 | 4.719 | 2.621 |
+| Update parents | 69,650 | 27.3 | 25.9 | 0 | 1.049 |
+| Insert graphs | 29,940 | 28.6 | 20.9 | 2.294 | 0.426 |
+| Update graphs | 72,320 | 62.8 | 68.3 | 0 | 1.130 |
+
+Separately calibrated transactions with the revised writer and normal prepared
+statements produced the following median in-band rates over three trials.
+
+| Workload | Transaction s | Rows/s | ORM ms | mysqli ms |
+|---|---:|---:|---:|---:|
+| Insert parents | 1.015 | 152,932 | 226.7 | 806.1 |
+| Update parents | 1.005 | 110,962 | 48.2 | 957.3 |
+| Insert graphs | 0.984 | 234,086 | 167.0 | 823.0 |
+| Update graphs | 0.990 | 120,100 | 97.4 | 892.9 |
+
+The separate INSERT transport experiment used the revised writer, nine trials
+per cell, rotating the order within each group of three, with a fresh schema and
+one commit per trial. Rates use elapsed db_save time including ID publication.
+Use the throughput runner with `--single-save-transports --trials 9` to repeat.
+
+| Workload | Prepare per batch | Reuse per connection | Plain SQL | Prepares before / reused |
+|---|---:|---:|---:|---:|
+| Insert 67,530 parents | 156,092 rows/s | 189,658 rows/s | 162,147 rows/s | 136 / 2 |
+| Insert 4,990 graphs | 154,282 rows/s | 253,803 rows/s | 219,152 rows/s | 60 / 8 |
+
+Parent-only results varied substantially. Observed rates ranged from 95k to
+169k rows/s for prepare per batch and 139k to 218k for reuse. The reuse
+experiment owns one connection and caches the full SQL text for its lifetime.
+
+### Save-scoped prepared statements and Connector/C bulk execution on dev002
+
+On MariaDB 11.8.9, each trial used the production graph writer on one socket
+connection and one durable transaction. Each transport ran eight times per
+workload with rotating order and freshly created tables. Rates below are
+median rows per second over the full save, including publication of invoice IDs.
+
+| Workload | Prepare per batch | Production save-scoped reuse | Plain INSERT | Connector/C array binding |
+|---|---:|---:|---:|---:|
+| 67,530 invoices | 162,347 | 205,621 | 173,262 | 227,697 |
+| 4,990 graphs (29,940 rows) | 201,808 | 265,988 | 232,095 | 295,444 |
+
+The production cache prepared and closed two statements for 136 parent INSERT
+executions and eight for 60 graph INSERT executions. Bulk prepared and closed one
+and four respectively, using the same execution counts and the same save scope.
+Client-to-server bytes for the parent save fell from 3.575 MB with reuse to
+3.110 MB with bulk. Graph traffic fell from 1.223 MB to 1.050 MB. These totals
+come from session Bytes_received and are distinct from InnoDB page growth.
+
+The benchmark builds a single-row INSERT template per table, binds typed
+column arrays (including null indicators and string lengths), and executes up
+to 500 rows at once through Connector/C. The existing sequence allocation,
+locks, and transaction flow still run. The harness verifies prepare, execute,
+close and commit counts and the committed graph. A separate 501-graph trial
+rejects the final recipient link and verifies rollback for both transports.
+Reproduce with the throughput runner's `--single-save-transports --trials 8`.
+
+A separate production-cache run calibrated each workload to one transaction
+within 5% of one second. The median-throughput trial of three in-band
+transactions gave the following results. ORM and mysqli columns cover the full
+save, including identity publication after commit.
+
+| Workload | Transaction s | Rows/s | ORM-only ms | mysqli ms |
+|---|---:|---:|---:|---:|
+| Insert parents | 1.003 | 190,872 | 246 | 778 |
+| Update parents | 1.019 | 121,439 | 47 | 972 |
+| Insert graphs | 1.034 | 233,507 | 197 | 846 |
+| Update graphs | 1.007 | 116,858 | 104 | 903 |
+
+### Occurrence-specific binding on main 3c3b28d
+
+The comparison used the 3c3b28d StorageMapping writer with identical local
+save-scoped SQL statement reuse in both builds. Only the generated scalar
+binder and its resolved handles changed. Dev002 ran MariaDB 11.8.9 with durable
+commits. Both builds used Simple C++ 802514ac0 and identical Clang -O1 flags.
+
+Each save inserted 20,000 invoices with three items, one recipient and one
+delivery note each (120,000 rows). Each trial used an empty private schema and
+one explicit transaction. The harness checked owner IDs, per-invoice item counts
+and quantities, recipient links and note text. All trials sent 4,726,844 bytes.
+
+| Independent median per metric | Name lookup per row | Handles per occurrence |
+|---|---:|---:|
+| Full save, 10 alternating pairs | 466.63 ms | 426.99 ms |
+| All mysqli calls within save | 345.77 ms | 340.54 ms |
+| Save less mysqli, computed per trial | 112.37 ms | 85.64 ms |
+| Scalar binding, four separately instrumented pairs | 67.58 ms | 38.25 ms |
+
+The full-save timer encloses db_save through publication of generated IDs.
+The mysqli timer includes prepare, bind/execute, reads, close and commit.
+The separate binder probe encloses each generated bind_fields call expression,
+including argument construction and destruction; it excludes SQL execution.
+The candidate won all ten latency pairs. With one complete invoice and a fresh
+writer process per save, the 32-pair median was 0.6875 ms vs 0.6868 ms.
+
+Across the ten paired graph trials the median ORM share of save latency fell
+from 24.39% to 20.28%. For 32 single-invoice first saves it fell from 21.29%
+to 20.83%. Each percentage is the median of (save time minus mysqli time)
+divided by save time within each trial.

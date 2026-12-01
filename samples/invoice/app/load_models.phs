@@ -14,9 +14,12 @@ function load_invoice_models(string $model_namespace): hash<ModelDefinition,stri
 
 // The typed graph adapter retains handles into the application mapping.
 class InvoiceWriteModel {
+    public InvoiceResolvedScalars $invoice_scalars;
     public StorageOccurrence $invoice;
+    public InvoiceItemResolvedScalars $item_scalars;
     public StorageOccurrence $item;
     public StorageOccurrence $recipients;
+    public DeliveryNoteResolvedScalars $note_scalars;
     public StorageOccurrence $note;
     public vector<string> $invoice_columns;
     public vector<string> $item_columns;
@@ -27,9 +30,12 @@ class InvoiceWriteModel {
     public function __construct(StorageMapping $mapping) {
         $this->schema = $mapping->schema;
         $this->invoice = $mapping->occurrences["App.Invoices"];
+        $this->invoice_scalars = new InvoiceResolvedScalars($this->invoice);
         $this->item = $mapping->occurrences["App.Invoices.Items"];
+        $this->item_scalars = new InvoiceItemResolvedScalars($this->item);
         $this->recipients = $mapping->occurrences["App.Invoices.Recipients"];
         $this->note = $mapping->occurrences["App.Invoices.DeliveryNote"];
+        $this->note_scalars = new DeliveryNoteResolvedScalars($this->note);
     }
 
     public static function get(): InvoiceWriteModel {
