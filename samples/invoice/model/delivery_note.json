@@ -1,8 +1,13 @@
 {
   "name": "DeliveryNote",
   "namespace": "Omi\\OpenM3\\InvoiceProject",
-  "storage": { "table": "InvoiceDeliveryNotes" },
+  "storage": {
+    "table": "InvoiceDeliveryNotes"
+  },
   "properties": {
-    "Text": { "type.name": "string", "required": true }
+    "Text": {
+      "type": "string",
+      "required": true
+    }
   }
 }

@@ -15,3 +15,7 @@ Thumbs.db
 /v0.1/samples/invoice_project/nbproject/private/
 /v0.1/node_modules/
 /v0.1/**/.generated/
+
+# Simple C++ generated module inventory and invoice compiler outputs
+/module.sources.json
+/samples/invoice/.generated/

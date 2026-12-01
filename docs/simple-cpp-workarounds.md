@@ -97,7 +97,10 @@ unresolved unless the entry manifest also lists those sources. A sample-local
 source entry such as `../../modules/model/definitions.phs` is rejected as
 noncanonical, and a symlink outside the source root is rejected too.
 The [entry manifest](../module.json) therefore lists the Model and ORM sources
-relative to the repository root. The [invoice manifest](../samples/invoice/module.json)
+relative to the repository root. The [model-reader manifest](../reader.module.json)
+likewise lists the shared Model declarations and JSON decoder for the class emitter.
+When dependency source discovery is fixed, remove both explicit shared source lists
+and rebuild the reader as well as the invoice application. The [invoice manifest](../samples/invoice/module.json)
 links to it so the normal sample build still works. Retest a two-module build
 with a class used only through the dependency manifest. Once that succeeds,
 move the entry manifest back into the app, remove the duplicate source lists,

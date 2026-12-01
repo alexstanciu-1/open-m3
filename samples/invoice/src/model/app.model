@@ -1,0 +1,15 @@
+{
+  name: "App",
+  namespace: "Omi\\OpenM3\\InvoiceProject",
+  properties: {
+    Customers: { type: "Customer", "type.list": true, "struct.sub": true },
+    Invoices: {
+      type: "Invoice",
+      "type.list": true,
+      "struct.sub": true,
+      properties: {
+        Items: { properties: { Quantity: { required: true } } }
+      }
+    }
+  }
+}

@@ -56,6 +56,10 @@ function read_required_refinements(json_node $parent, string $prefix, string $mo
 
 function read_model(string $path, string $expected_namespace): ModelDefinition {
     $doc = read_json_document($path);
+    return model_from_document($doc, $path, $expected_namespace);
+}
+
+function model_from_document(json_document $doc, string $path, string $expected_namespace): ModelDefinition {
     $root json_node = json_document_root($doc);
     $namespace_node = json_node_member($root, "namespace");
     if (!isset($namespace_node)) { throw new Exception("Missing namespace in $path"); }
@@ -77,11 +81,14 @@ function read_model(string $path, string $expected_namespace): ModelDefinition {
     for ($i = 0; $i < $count; $i += 1) {
         $key string = json_node_key($properties, $i);
         $property json_node = json_node_member($properties, $key);
-        $type_node = json_node_member($property, "type.name");
-        if (!isset($type_node)) { throw new Exception("Missing type.name for $key in $path"); }
+        $type_key = "type";
+        if (!json_node_has($property, $type_key)) { $type_key = "type.name"; }
+        else if (json_node_has($property, "type.name")) { throw new Exception("Ambiguous type for $key in $path"); }
+        $type_node = json_node_member($property, $type_key);
+        if (!isset($type_node)) { throw new Exception("Missing type for $key in $path"); }
         $target json_node = $type_node;
         $type = json_node_string($target);
-        if (!isset($type)) { throw new Exception("Invalid type.name for $key in $path"); }
+        if (!isset($type)) { throw new Exception("Invalid type for $key in $path"); }
         $type_name string = $type;
         if ($type_name === "") { throw new Exception("Empty type.name for $key in $path"); }
         $location = "$model_name.$key";
@@ -97,6 +104,10 @@ function read_model(string $path, string $expected_namespace): ModelDefinition {
             $notnull = optional_flag($attributes, "notnull", "$location.storage");
         }
         $field = new ModelProperty($type_name, $is_list, $owner, $required, $notnull, $indexed);
+        if (json_node_has($property, "readonly_if")) {
+            $rule json_node = json_node_member($property, "readonly_if");
+            $field->readonly_if = read_model_predicate($rule, "$location.readonly_if");
+        }
         $field->junction = storage_name($property, "manyToMany", $location);
         $field->shared_key = storage_name($property, "oneToOne", $location);
         if (($field->junction !== "" && (!$is_list || $owner !== "")) ||
@@ -112,6 +123,24 @@ function read_model(string $path, string $expected_namespace): ModelDefinition {
         $fields[$key] = $field;
     }
     $model = new ModelDefinition($model_name, storage_name($root, "table", $model_name), storage_name($root, "idSequence", $model_name), $fields);
+    $model->model_namespace = $ns;
     $model->required_overrides = $overrides;
     return $model;
+}
+
+function read_model_predicate(json_node $rule, string $location): ModelPredicate {
+    $kind json_node = json_node_member($rule, "kind");
+    $params json_node = json_node_member($rule, "params");
+    $body json_node = json_node_member($rule, "body");
+    if (json_node_string($kind) !== "function" || json_node_size($params) !== 1 || json_node_size($body) !== 2) {
+        throw new Exception("Expected a single-parameter function at $location");
+    }
+    $name json_node = json_node_at($params, 0);
+    $left json_node = json_node_at($body, 0);
+    $right json_node = json_node_at($body, 1);
+    $predicate = new ModelPredicate();
+    $predicate->parameter = json_node_string($name);
+    $predicate->body_start = json_node_int($left);
+    $predicate->body_end = json_node_int($right);
+    return $predicate;
 }

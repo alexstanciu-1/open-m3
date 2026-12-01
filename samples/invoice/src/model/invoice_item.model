@@ -1,0 +1,28 @@
+{
+  name: "InvoiceItem",
+  namespace: "Omi\\OpenM3\\InvoiceProject",
+  storage: {
+    table: "InvoiceItems"
+  },
+  captionProperties: [
+    "Id",
+    "Description"
+  ],
+  properties: {
+    InvoiceId: {
+      type: "integer",
+      storage: { notnull: true },
+      required: true
+    },
+    Description: {
+      type: "string",
+      required: true
+    },
+    Quantity: {
+      type: "float"
+    },
+    UnitPrice: {
+      type: "float"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  name: "Customer",
+  namespace: "Omi\\OpenM3\\InvoiceProject",
+  storage: {
+    table: "Customers"
+  },
+  captionProperties: [
+    "Id",
+    "Name"
+  ],
+  properties: {
+    Name: {
+      type: "string",
+      required: true
+    },
+    Email: {
+      type: "string"
+    },
+    TaxId: {
+      type: "string"
+    }
+  }
+}

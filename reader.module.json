@@ -1,0 +1,12 @@
+{
+  "name": "model-reader",
+  "entry": "reader/model.phs",
+  "sources": [
+    "reader/model.phs",
+    "reader/generate.phs",
+    "modules/model/definitions.phs",
+    "modules/model/json_reader.phs"
+  ],
+  "general_api": true,
+  "dependencies": {"model": {"path": "modules/model"}}
+}

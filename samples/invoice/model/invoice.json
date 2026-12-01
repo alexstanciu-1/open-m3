@@ -11,40 +11,57 @@
   ],
   "properties": {
     "Number": {
-      "type.name": "string",
-      "storage": { "index": true },
-      "required": true
+      "type": "string",
+      "storage": {
+        "index": true
+      },
+      "required": true,
+      "readonly_if": {
+        "kind": "function",
+        "params": [
+          "invoice"
+        ],
+        "body": [
+          327,
+          379
+        ],
+        "resume": 379
+      }
     },
     "CustomerName": {
-      "type.name": "string",
+      "type": "string",
       "required": true
     },
     "IssueDate": {
-      "type.name": "date"
+      "type": "date"
     },
     "DueDate": {
-      "type.name": "date"
+      "type": "date"
     },
     "TaxRate": {
-      "type.name": "float"
+      "type": "float"
     },
     "Items": {
-      "type.name": "InvoiceItem",
+      "type": "InvoiceItem",
       "type.list": true,
       "storage": {
         "oneToMany": "InvoiceId"
       }
     },
     "Recipients": {
-      "type.name": "Customer",
+      "type": "Customer",
       "struct.weakref": true,
       "type.list": true,
-      "storage": { "manyToMany": "InvoiceRecipients" }
+      "storage": {
+        "manyToMany": "InvoiceRecipients"
+      }
     },
     "DeliveryNote": {
-      "type.name": "DeliveryNote",
+      "type": "DeliveryNote",
       "struct.sub": true,
-      "storage": { "oneToOne": "Id" }
+      "storage": {
+        "oneToOne": "Id"
+      }
     }
   }
 }

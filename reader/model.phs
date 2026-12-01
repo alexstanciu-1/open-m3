@@ -1,0 +1,163 @@
+// Host code supplies a parser for one embedded function in this source file.
+class ModelReader {
+    public string $text;
+    public int $offset;
+    public bool $trackOrigins;
+    public string $metadata;
+
+    // Emit the same token into runtime metadata before adding source-map annotations.
+    public function token(string $text): string {
+        if ($this->trackOrigins) $this->metadata .= $text;
+        return $text;
+    }
+    public string $error;
+    public function<int(int,string&)> $fragment;
+
+    public function peek(): int {
+        return string_byte_at($this->text, $this->offset);
+    }
+
+    public function consume(int $byte): bool {
+        if ($this->peek() !== $byte) return false;
+        $this->offset++;
+        return true;
+    }
+
+    public function fail(string $message): string {
+        $this->error = $message;
+        return "";
+    }
+
+    public function whitespace(): void {
+        $b = $this->peek();
+        while ($b === 32 || $b === 10 || $b === 13 || $b === 9) {
+            $this->offset++;
+            $b = $this->peek();
+        }
+    }
+
+    public function quoted(): string {
+        $start = $this->offset;
+        $this->offset++;
+        while ($this->peek() >= 32) {
+            if ($this->consume(ord("\""))) return string_byte_slice($this->text, $start, $this->offset - $start);
+            if ($this->consume(ord("\\"))) {
+                if ($this->consume(ord("u"))) {
+                    for ($i = 0; $i < 4; $i++) {
+                        $c = $this->peek();
+                        if (!model_digit($c) && !($c >= ord("A") && $c <= ord("F")) && !($c >= ord("a") && $c <= ord("f"))) {
+                            return $this->fail("invalid Unicode escape");
+                        }
+                        $this->offset++;
+                    }
+                    continue;
+                }
+                $c = $this->peek();
+                if ($c !== ord("\"") && $c !== ord("/") && $c !== ord("\\") && $c !== ord("b") && $c !== ord("f") &&
+                    $c !== ord("n") && $c !== ord("r") && $c !== ord("t")) return $this->fail("invalid string escape");
+            }
+            $this->offset++;
+        }
+        return $this->fail("unterminated string or control character");
+    }
+
+    public function identifier(): string {
+        $start = $this->offset;
+        while (model_letter($this->peek()) || model_digit($this->peek())) { $this->offset++; }
+        return string_byte_slice($this->text, $start, $this->offset - $start);
+    }
+
+    public function container(bool $object): string {
+        $close = ord("]");
+        $out = "[";
+        if ($object) {
+            $close = ord("}");
+            $out = "{";
+        }
+        $this->token($out);
+        $this->offset++;
+        $this->whitespace();
+        if (!$this->consume($close)) {
+            while (true) {
+                $keyStart = $this->offset;
+                if ($object) {
+                    if ($this->peek() === ord("\"")) $out .= $this->token($this->quoted());
+                    else if (model_letter($this->peek())) $out .= $this->token("\"" . $this->identifier() . "\"");
+                    else return $this->fail("expected property name");
+                    if ($this->error !== "") return "";
+                    $this->whitespace();
+                    if (!$this->consume(ord(":"))) return $this->fail("expected colon after property name");
+                    $out .= $this->token(":");
+                    $this->whitespace();
+                }
+                $valueStart = $this->offset;
+                $value = $this->value();
+                if ($object && $this->trackOrigins) {
+                    $out .= '{"key":' . (string)$keyStart . ',"start":' . (string)$valueStart .
+                        ',"end":' . (string)$this->offset . ',"value":' . $value . '}';
+                } else {
+                    $out .= $value;
+                }
+                if ($this->error !== "") return "";
+                $this->whitespace();
+                if ($this->consume($close)) break;
+                if (!$this->consume(ord(","))) return $this->fail("expected comma or closing delimiter");
+                $out .= $this->token(",");
+                $this->whitespace();
+            }
+        }
+        if ($object) return $out . $this->token("}");
+        return $out . $this->token("]");
+    }
+
+    public function value(): string {
+        $c = $this->peek();
+        if ($c === ord("{")) return $this->container(true);
+        if ($c === ord("[")) return $this->container(false);
+        if ($c === ord("\"")) return $this->token($this->quoted());
+        $start = $this->offset;
+        if (model_letter($c)) {
+            $word = $this->identifier();
+            if ($word === "true" || $word === "false" || $word === "null") return $this->token($word);
+            if ($word === "fn") {
+                $descriptor = "";
+                $end = ($this->fragment)($start, $descriptor);
+                if ($end <= $start || $end > strlen($this->text)) return $this->fail("invalid function span");
+                $this->offset = $end;
+                return $this->token($descriptor);
+            }
+        }
+        $this->offset = $start;
+        return $this->fail("expected a model value");
+    }
+}
+
+function model_letter(int $byte): bool {
+    return ($byte >= ord("A") && $byte <= ord("Z")) || ($byte >= ord("a") && $byte <= ord("z")) || $byte === ord("_");
+}
+
+function model_digit(int $byte): bool {
+    return $byte >= ord("0") && $byte <= ord("9");
+}
+
+function read_model_source(string $text, function<int(int,string&)> $fragment, int &$offset, string &$error, bool $trackOrigins, string &$metadata): string {
+    $reader = new ModelReader();
+    $reader->text = $text;
+    $reader->trackOrigins = $trackOrigins;
+    $reader->fragment = $fragment;
+    $reader->whitespace();
+    if ($reader->peek() !== ord("{")) {
+        $error = "expected a model object";
+        $offset = $reader->offset;
+        return "";
+    }
+    $out = $reader->container(true);
+    if ($reader->error === "") {
+        $reader->whitespace();
+        if ($reader->offset !== strlen($text)) $reader->fail("unexpected input after model");
+    }
+    $error = $reader->error;
+    $offset = $reader->offset;
+    if ($trackOrigins) $metadata = $reader->metadata;
+    return $out;
+}

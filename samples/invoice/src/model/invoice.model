@@ -1,0 +1,53 @@
+{
+  name: "Invoice",
+  namespace: "Omi\\OpenM3\\InvoiceProject",
+  storage: {
+    table: "Invoices",
+    idSequence: "Invoice_Id_seq"
+  },
+  captionProperties: [
+    "Id",
+    "Number"
+  ],
+  properties: {
+    Number: {
+      type: "string",
+      storage: { index: true },
+      required: true,
+      readonly_if: fn(invoice) {
+        return invoice.IssueDate !== null;
+      }
+    },
+    CustomerName: {
+      type: "string",
+      required: true
+    },
+    IssueDate: {
+      type: "date"
+    },
+    DueDate: {
+      type: "date"
+    },
+    TaxRate: {
+      type: "float"
+    },
+    Items: {
+      type: "InvoiceItem",
+      "type.list": true,
+      storage: {
+        oneToMany: "InvoiceId"
+      }
+    },
+    Recipients: {
+      type: "Customer",
+      "struct.weakref": true,
+      "type.list": true,
+      storage: { manyToMany: "InvoiceRecipients" }
+    },
+    DeliveryNote: {
+      type: "DeliveryNote",
+      "struct.sub": true,
+      storage: { oneToOne: "Id" }
+    }
+  }
+}

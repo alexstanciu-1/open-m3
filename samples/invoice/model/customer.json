@@ -10,14 +10,14 @@
   ],
   "properties": {
     "Name": {
-      "type.name": "string",
+      "type": "string",
       "required": true
     },
     "Email": {
-      "type.name": "string"
+      "type": "string"
     },
     "TaxId": {
-      "type.name": "string"
+      "type": "string"
     }
   }
 }

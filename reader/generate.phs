@@ -1,0 +1,100 @@
+// Input object members carry the original key and value offsets from ModelReader.
+function member_value(json_node $object, string $key): json_node {
+    $member json_node = json_node_member($object, $key);
+    return json_node_member($member, "value");
+}
+
+function model_identifier(string $name): bool {
+    if (!model_letter(string_byte_at($name, 0))) return false;
+    for ($i = 1; $i < strlen($name); $i++) {
+        $b = string_byte_at($name, $i);
+        if (!model_letter($b) && !model_digit($b)) return false;
+    }
+    return true;
+}
+
+function origin_offset(json_node $member, string $part): int {
+    $node json_node = json_node_member($member, $part);
+    return json_node_int($node);
+}
+
+class ClassEmitter {
+    public string $code;
+    public vector<string> $mappings;
+
+    public function write(string $text, string $symbol, int $start, int $end, bool $copied): void {
+        $at = strlen($this->code);
+        $this->code .= $text;
+        $label string = json_encode($symbol);
+        $mode = "origin";
+        if ($copied) $mode = "copy";
+        $this->mappings[] = '{"symbol":' . $label . ',"mode":"' . $mode .
+            '","generated":[' . (string)$at . ',' . (string)strlen($this->code) .
+            '],"original":[' . (string)$start . ',' . (string)$end . ']}';
+    }
+}
+
+function class_field_type(ModelProperty $property): string {
+    $type = $property->type;
+    if (!model_identifier($type)) throw new Exception("Expected a model type name");
+    if ($type === "date") $type = "string";
+    else if ($type === "integer") $type = "int";
+    if ($property->is_list) return "vector<" . $type . ">";
+    if (!$property->required) return "nullable<" . $type . ">";
+    return $type;
+}
+
+function emit_readonly_rule(ClassEmitter $out, string $className, string $property, json_node $rule, ModelPredicate $predicate, string $source): void {
+    $start = origin_offset($rule, "start");
+    if (!string_byte_slice_equals($source, $start, 2, "fn")) throw new Exception("readonly_if requires a function");
+    $begin = $predicate->body_start;
+    $end = $predicate->body_end;
+    $param = $predicate->parameter;
+    $symbol = $className . "." . $property . ".readonly_if";
+    $out->write("  public static " . $property . "_readonly_if(" . $param . ": " . $className . "): bool ",
+        $symbol, origin_offset($rule, "key"), $begin, false);
+    $out->write(string_byte_slice($source, $begin, $end - $begin), $symbol, $begin, $end, true);
+    $out->code .= "\n";
+}
+
+function generate_model(string $model, string $source, string $metadata, string $path): string {
+    $error ?json_parse_error = null;
+    $doc json_document = json_document_parse($model, $error);
+    $root json_node = json_document_root($doc);
+    $plain json_document = json_document_parse($metadata, $error);
+    $expected string = json_node_string(member_value($root, "namespace"));
+    $definition = model_from_document($plain, $path, $expected);
+    $name = $definition->name;
+    if (!model_identifier($name)) throw new Exception("Expected a model class name");
+    $out = new ClassEmitter();
+    $ns = $definition->model_namespace;
+    $parts = explode("\\", $ns);
+    foreach ($parts as $part) {
+        if (!model_identifier($part)) throw new Exception("Expected a model namespace");
+    }
+    $nsMember json_node = json_node_member($root, "namespace");
+    $out->write("namespace " . implode(".", $parts) . " {\n", $ns,
+        origin_offset($nsMember, "start"), origin_offset($nsMember, "end"), false);
+    $nameMember json_node = json_node_member($root, "name");
+    $out->write("class " . $name . " {\n", $name,
+        origin_offset($nameMember, "start"), origin_offset($nameMember, "end"), false);
+    $properties = member_value($root, "properties");
+    foreach ($definition->properties as $key => $property) {
+        if (!model_identifier($key)) throw new Exception("Expected a model property name");
+        $member json_node = json_node_member($properties, $key);
+        $out->write("  " . $key . ": " . class_field_type($property) . ";\n", $name . "." . $key,
+            origin_offset($member, "key"), origin_offset($member, "end"), false);
+    }
+    foreach ($definition->properties as $key => $property) {
+        $predicate = $property->readonly_if;
+        if ($predicate !== null) {
+            $field = member_value($properties, $key);
+            $rule json_node = json_node_member($field, "readonly_if");
+            emit_readonly_rule($out, $name, $key, $rule, $predicate, $source);
+        }
+    }
+    $out->code .= "}\n}\n";
+    $jsonName string = json_encode($name);
+    $jsonCode string = json_encode($out->code);
+    return '{"name":' . $jsonName . ',"code":' . $jsonCode . ',"metadata":' . $metadata . ',"mappings":[' . implode(",", $out->mappings) . ']}';
+}
