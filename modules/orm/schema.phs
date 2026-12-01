@@ -115,7 +115,7 @@ function add_relation(Schema $schema, string $parent_name, string $child_name, s
 }
 
 function walk_schema(ModelDefinition $model, string $path, hash<ModelDefinition,string> $types,
-    Schema $schema, int $depth): void {
+    Schema $schema, int $depth, hash<bool,string> &$bound_edges): void {
     if ($depth >= count($types)) { throw new Exception("Collection cycle at $path"); }
     $table = $model->table;
     if ($table !== "") {
@@ -143,7 +143,14 @@ function walk_schema(ModelDefinition $model, string $path, hash<ModelDefinition,
         $child = $types[$type];
         if ($child->table === "") { throw new Exception("Missing storage.table for $type at $field_path"); }
         if ($depth === 0) { $schema->roots[$key] = $child->table; }
-        walk_schema($child, $field_path, $types, $schema, $depth + 1);
+        walk_schema($child, $field_path, $types, $schema, $depth + 1, $bound_edges);
+        // Every route gets its own occurrence. Bind a declared physical edge once.
+        $declaration = $model->name . "." . $key;
+        if (hash_contains($bound_edges, $declaration)) {
+            if ($property->junction !== "") { $schema->paths[$field_path] = $property->junction; }
+            continue;
+        }
+        $bound_edges[$declaration] = true;
         if ($property->junction !== "") {
             $join = $property->junction;
             $owner = $model->name . "Id";
@@ -174,9 +181,10 @@ function walk_schema(ModelDefinition $model, string $path, hash<ModelDefinition,
     }
 }
 
-function intended_schema(hash<ModelDefinition,string> $types): Schema {
+function intended_schema(hash<ModelDefinition,string> $types, string $entry = "App"): Schema {
     $schema = new Schema();
-    walk_schema($types["App"], "App", $types, $schema, 0);
+    $bound_edges hash<bool,string> = [];
+    walk_schema($types[$entry], $entry, $types, $schema, 0, $bound_edges);
     return $schema;
 }
 

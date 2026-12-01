@@ -1,6 +1,7 @@
 namespace Omi\OpenM3\InvoiceProject {
 use OpenM3\Model\AppRoot;
 #[openm3.required_paths(required: 'Invoices.Items.Quantity', optional: '')]
+#[orm.entry()]
 data class App implements AppRoot {
   #[openm3.field(model_type: 'Customer', required: false, weak_ref: false, sub: true, indexed: false, not_null: false)]
   public vector<Customer> $Customers;

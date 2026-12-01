@@ -12,55 +12,34 @@ function load_invoice_models(string $model_namespace): hash<ModelDefinition,stri
     return $types;
 }
 
-function resolved_write_fields(hash<ModelDefinition,string> $types, ModelDefinition $model, string $path): hash<ResolvedProperty,string> {
-    $fields hash<ResolvedProperty,string> = [];
-    foreach ($model->properties as $key => $property) {
-        $fields[$key] = resolve_model_path($types, "$path.$key");
-    }
-    return $fields;
-}
-
+// The typed graph adapter retains handles into the application mapping.
 class InvoiceWriteModel {
-    public hash<ResolvedProperty,string> $invoice;
-    public hash<ResolvedProperty,string> $item;
-    public hash<ResolvedProperty,string> $note;
+    public StorageOccurrence $invoice;
+    public StorageOccurrence $item;
+    public StorageOccurrence $recipients;
+    public StorageOccurrence $note;
+    public vector<string> $invoice_columns;
+    public vector<string> $item_columns;
+    public vector<string> $note_columns;
     public Schema $schema;
-    public string $invoice_table;
-    public string $sequence;
-    public string $item_table;
-    public string $owner_column;
-    public string $customer_table;
-    public string $junction;
-    public string $link_owner;
-    public string $link_target;
-    public string $note_table;
-    public string $note_key;
     private static function<InvoiceWriteModel()> $cached;
 
-    private function __construct() {
-        $types = reflected_invoice_models("Omi\\OpenM3\\InvoiceProject");
-        $schema = intended_schema($types);
-        $this->schema = $schema;
-        $this->invoice_table = $schema->paths["App.Invoices"];
-        $this->sequence = $schema->tables[$this->invoice_table]->columns["Id"]->sequence;
-        $this->item_table = $schema->paths["App.Invoices.Items"];
-        $this->junction = $schema->paths["App.Invoices.Recipients"];
-        $this->note_table = $schema->paths["App.Invoices.DeliveryNote"];
-        $this->invoice = resolved_write_fields($types, $types[$schema->tables[$this->invoice_table]->model_name], "App.Invoices");
-        $this->item = resolved_write_fields($types, $types[$schema->tables[$this->item_table]->model_name], "App.Invoices.Items");
-        $this->note = resolved_write_fields($types, $types[$schema->tables[$this->note_table]->model_name], "App.Invoices.DeliveryNote");
-        $this->owner_column = $this->invoice["Items"]->declaration->owner_column;
-        $this->note_key = $this->invoice["DeliveryNote"]->declaration->shared_key;
-        $junction = $schema->tables[$this->junction];
-        $this->link_owner = $junction->pair_key[0];
-        $this->link_target = $junction->pair_key[1];
-        $this->customer_table = $junction->relations[$this->link_target]->parent_table;
+    public function __construct(StorageMapping $mapping) {
+        $this->schema = $mapping->schema;
+        $this->invoice = $mapping->occurrences["App.Invoices"];
+        $this->item = $mapping->occurrences["App.Invoices.Items"];
+        $this->recipients = $mapping->occurrences["App.Invoices.Recipients"];
+        $this->note = $mapping->occurrences["App.Invoices.DeliveryNote"];
     }
 
     public static function get(): InvoiceWriteModel {
         $get = self::$cached;
         if (isset($get)) { return $get(); }
-        $model = new InvoiceWriteModel();
+        $types = reflected_invoice_models("Omi\\OpenM3\\InvoiceProject");
+        $model = new InvoiceWriteModel(new StorageMapping($types, "App"));
+        $model->invoice_columns = InvoiceWriteFields::columns($model->invoice->identity);
+        $model->item_columns = InvoiceItemWriteFields::columns($model->item->owner_column);
+        $model->note_columns = DeliveryNoteWriteFields::columns($model->note->owner_column);
         self::$cached = fn() => $model;
         return $model;
     }

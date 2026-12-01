@@ -1,0 +1,35 @@
+function print_selection(QuerySelection $node, int $depth): void {
+    echo "field ", $depth, " ", $node->name->start, " ", $node->name->end, " ", $node->end, "\n";
+    if ($node->predicate !== null) {
+        $p = $node->predicate;
+        echo "where ", $depth, " ", $p->start;
+        foreach ($p->path as $part) { echo " ", $part->start, "-", $part->end; }
+        echo " ", $p->operator_span->start, "-", $p->operator_span->end,
+             " ", $p->operand->start, "-", $p->operand->end, " ", $p->bind_index, " ", enum_value($p->op), "\n";
+    }
+    foreach ($node->children as $child) { print_selection($child, $depth + 1); }
+}
+
+$args = cli_arguments();
+if (count($args) < 2) { return 2; }
+try {
+    $parser = new QueryParser();
+    $source string = $args[1];
+    if (count($args) === 3) {
+        $iterations = (int)$args[2];
+        $total = 0;
+        for ($i = 0; $i < $iterations; $i++) {
+            $tree = $parser->parse($source);
+            $total += $tree->root->end;
+        }
+        echo $total, "\n";
+    } else {
+        $tree = $parser->parse($source);
+        echo "binds ", $tree->bind_count, "\n";
+        print_selection($tree->root, 0);
+    }
+} catch (Exception $e) {
+    echo $e->get_message(), "\n";
+    return 1;
+}
+return 0;

@@ -1,0 +1,89 @@
+"""Verify the native read plan and row decoder. Optional MariaDB and microbenchmark checks."""
+import argparse
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+here = Path(__file__).resolve().parent
+repo = here.parents[3]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("reader", type=Path)
+parser.add_argument("compiler", type=Path)
+parser.add_argument("--db", action="store_true")
+parser.add_argument("--bench", action="store_true")
+parser.add_argument("--profile", action="store_true", help="time complete reads against a seeded temporary MariaDB")
+args = parser.parse_args()
+reader, compiler = args.reader.resolve(), args.compiler.resolve()
+facts = compiler / "build/clang/native-layout/facts.json"
+command = ["php8.5", compiler / "compiler/main.php"]
+
+with tempfile.TemporaryDirectory(prefix="om3-read-plan-") as directory:
+    work = Path(directory)
+    subprocess.run([sys.executable, repo / "reader/generate.py", reader, compiler, work, "--storage",
+                    *sorted((here.parents[1] / "src/model").glob("*.model"))], check=True)
+    project = work / "openm3.module.json"
+    manifest = json.loads(project.read_text())
+    shutil.copy(repo / "modules/query/parser.phs", work)
+    manifest["sources"].append("parser.phs")
+    project.write_text(json.dumps(manifest))
+    with (work / "openm3_reflection.hpp").open("w") as header:
+        subprocess.run([*command, "reflection", "project", project, facts, "openm3", "orm",
+                        "--require-one=orm.entry"], stdout=header, check=True)
+    cpp = work / "cpp"
+    subprocess.run([*command, "project", project, facts, cpp], check=True, stdout=subprocess.DEVNULL)
+    bundle = json.loads((cpp / "manifest.json").read_text())
+    included = [path for source, path in bundle["sources"].items()
+                if Path(source).name in {"parser.phs", "App.phs", "Invoice.phs", "InvoiceItem.phs"}]
+    (work / "application.hpp").write_text("".join(f'#include "{name}"\n' for name in included))
+    # The test supplies native main and uses the compiler's public record layouts.
+    def compile_native(source, binary, libraries=()):
+        subprocess.run(["clang++", "-std=c++23", "-stdlib=libc++", "-O2",
+                        "-I", compiler / "runtime/generated/public", "-I", work, "-I", cpp,
+                        "-I", repo / "modules/orm/read", source,
+                        *(cpp / unit for unit in bundle["sources"].values() if unit not in included),
+                        *bundle["link_inputs"], *libraries, "-o", binary], check=True)
+
+    compile_native(here / "read_plan.cpp", work / "read-plan")
+    subprocess.run([work / "read-plan"], check=True)
+
+    if args.bench:
+        subprocess.run([work / "read-plan", "--bench"], check=True)
+    if args.db:
+        sys.path.insert(0, str(here.parents[1] / "bench"))
+        from temporary_db import temporary_db
+
+        root, children, qualifying = subprocess.check_output([work / "read-plan", "--sql"], text=True).splitlines()
+        with temporary_db(work) as socket:
+            cli = ["mariadb", "--no-defaults", f"--socket={socket}", "-uroot", "-BN"]
+            subprocess.run(cli, input="""CREATE DATABASE sample;
+                USE sample;
+                CREATE TABLE Invoices (Id INT PRIMARY KEY, Number TEXT, IssueDate DATE);
+                CREATE TABLE InvoiceItems (Id INT PRIMARY KEY, InvoiceId INT, Description TEXT, Quantity DECIMAL(20,4));
+                INSERT INTO Invoices VALUES (1,'A',NULL),(2,'B','2026-01-03');
+                INSERT INTO InvoiceItems VALUES (42,1,'Paper',1),(43,1,'Ink',2);""", text=True, check=True)
+
+            def execute(sql, params):
+                stmt = f"PREPARE q FROM '{sql}';"
+                assignments = ",".join(f"@p{i}={value}" for i, value in enumerate(params))
+                names = ",".join(f"@p{i}" for i in range(len(params)))
+                return subprocess.check_output([*cli, "sample"], text=True,
+                    input=f"{stmt} SET {assignments}; EXECUTE q USING {names};").splitlines()
+
+            assert execute(root, [1]) == ["1\tA\tNULL", "2\tB\t2026-01-03"]
+            assert execute(children, [1, 2]) == ["1\t42\tPaper", "1\t43\tInk"]
+            assert execute(qualifying, [0]) == ["1"]
+            print("MariaDB executed root, batched child and parent EXISTS statements.")
+
+    if args.profile:
+        bench = here.parents[1] / "bench"
+        sys.path.insert(0, str(bench))
+        from read_profile import profile
+
+        binary = work / "read-profile"
+        compile_native(bench / "read.cpp", binary, ["-lmariadb"])
+        db_work = work / "profile"
+        db_work.mkdir()
+        profile(db_work, binary)

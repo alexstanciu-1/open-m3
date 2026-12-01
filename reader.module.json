@@ -4,6 +4,9 @@
   "sources": [
     "reader/model.phs",
     "reader/generate.phs",
+    "modules/orm/schema.phs",
+    "modules/orm/storage_mapping.phs",
+    "modules/model/path_resolution.phs",
     "modules/model/definitions.phs",
     "modules/model/json_reader.phs"
   ],

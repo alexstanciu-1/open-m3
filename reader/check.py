@@ -64,7 +64,8 @@ with tempfile.TemporaryDirectory() as tmp:
             subprocess.run([build / "reflection-check"], check=True)
             assert "data class Invoice" in (build / "Invoice.phs").read_text()
         else:
-            assert "property_Quantity" in (build / "reflection.hpp").read_text()
+            header = (build / "openm3_reflection.hpp").read_text()
+            assert "property_Quantity" in header and "entry_model" in header
         target = build / ("Invoice.rules.js" if flavor == "php" else "Invoice.js")
         mapping = json.loads(target.with_suffix(".js.map.json").read_bytes())
         assert (build / mapping["source"]).resolve() == invoice.resolve()
@@ -78,4 +79,61 @@ with tempfile.TemporaryDirectory() as tmp:
         newline = b"\n"
         position = f"{prefix.count(newline) + 1}:{len(prefix) - prefix.rfind(newline)}"
         assert result.returncode and f"{broken}:{position}:" in result.stderr and "IssuDate" in result.stderr, result.stderr
+
+    def root_check(directory, sources, *flags):
+        return subprocess.run([sys.executable, tool, binary, compiler, Path(tmp) / directory,
+                               *sources, *flags], capture_output=True, text=True)
+
+    customer = invoice.parent / "customer.model"
+    missing = root_check("missing", [customer])
+    assert missing.returncode and "orm.entry; found none" in missing.stderr, missing.stderr
+    assert not (Path(tmp) / "missing/openm3_reflection.hpp").exists()
+    library = root_check("library", [customer], "--library")
+    assert library.returncode == 0, library.stderr
+    assert "entry_model" not in (Path(tmp) / "library/openm3_reflection.hpp").read_text()
+
+    # Two routes to one declaration, plus renamed storage independent of native slots.
+    app_source = invoice.parent / "app.model"
+    alternate = Path(tmp) / "app.model"
+    alternate.write_text(app_source.read_text().replace("Customers: {", 'OtherInvoices: {type:"Invoice", "type.list":true}, AllItems: {type:"InvoiceItem", "type.list":true}, Customers: {', 1))
+    item_source = invoice.parent / "invoice_item.model"
+    renamed = Path(tmp) / "invoice_item.model"
+    renamed.write_text(item_source.read_text().replace('"InvoiceItems"', '"Line Items"').replace("InvoiceId:", "OwnerKey:"))
+    relation = Path(tmp) / "invoice.model"
+    relation.write_text(invoice.read_text().replace('"InvoiceId"', '"OwnerKey"'))
+    replacements = {app_source: alternate, item_source: renamed, invoice: relation}
+    mapped = root_check("paths", [replacements.get(p, p) for p in [invoice, *related]], "--storage")
+    assert mapped.returncode == 0, mapped.stderr
+    directory = Path(tmp) / "paths"
+    probe = directory / "paths.cpp"
+    probe.write_text('''#include "openm3_storage.hpp"
+using namespace openm3::storage;
+constexpr auto by_name(std::string_view name, int parent = -2) {
+    for (const auto& row : occurrences) if (row.edge->field->name == name && (parent == -2 || row.parent == parent)) return &row;
+    return static_cast<const Occurrence*>(nullptr);
+}
+constexpr const Column& quantity(const Occurrence& row) {
+    for (const auto& col : row.columns) if (col.name == "Quantity") return col;
+    throw "missing Quantity";
+}
+constexpr auto item = by_name("Items", by_name("Invoices") - occurrences.data());
+constexpr auto other = by_name("Items", by_name("OtherInvoices") - occurrences.data());
+static_assert(!other->required(quantity(*other)) && &quantity(*other) == &quantity(*item));
+static_assert(item->table == "Line Items" && by_name("AllItems")->table == "Line Items");
+static_assert(item->owner == "OwnerKey" && by_name("AllItems")->owner.empty());
+static_assert(item->required(quantity(*item)) && !by_name("AllItems")->required(quantity(*by_name("AllItems"))));
+static_assert(&quantity(*item) == &quantity(*by_name("AllItems")));
+static_assert(by_name("Recipients")->junction == "InvoiceRecipients" && by_name("Recipients")->target_column == "CustomerId");
+static_assert(by_name("DeliveryNote")->owner == "Id");
+''')
+    subprocess.run(["clang++", "-std=c++23", "-fsyntax-only", probe], check=True)
+
+    second_root = Path(tmp) / "customer.model"
+    second_root.write_text(customer.read_text().replace('name: "Customer",', 'name: "Customer",\n  "orm.entry": true,', 1))
+    inputs = [second_root if source == customer else source for source in [invoice, *related]]
+    conflict = root_check("conflict", inputs)
+    assert conflict.returncode and "orm.entry" in conflict.stderr, conflict.stderr
+    for model in [invoice.parent / "app.model", second_root]:
+        assert f"{model}:" in conflict.stderr, conflict.stderr
+    assert not (Path(tmp) / "conflict/openm3_reflection.hpp").exists()
 print("Both model flavors compiled; reflection, predicate behavior and mapped diagnostics passed.")

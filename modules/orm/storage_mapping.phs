@@ -1,0 +1,53 @@
+// One occurrence links a route's effective fields to its shared storage table.
+class StorageOccurrence {
+    public string $path;
+    public string $table;
+    public string $identity;
+    public string $owner_column;
+    public string $junction;
+    public string $target_column;
+    public ModelDefinition $model;
+    public SchemaTable $storage;
+    public hash<ResolvedProperty,string> $fields;
+
+    public function __construct(string $path, ModelDefinition $model, SchemaTable $storage) {
+        $this->path = $path;
+        $this->table = $model->table;
+        $this->model = $model;
+        $this->storage = $storage;
+        $this->fields = [];
+        foreach ($storage->columns as $key => $column) {
+            if ($column->primary) { $this->identity = $key; }
+        }
+    }
+}
+
+class StorageMapping {
+    public Schema $schema;
+    public hash<StorageOccurrence,string> $occurrences;
+
+    public function __construct(hash<ModelDefinition,string> $types, string $entry) {
+        validate_model_refinements($types);
+        $this->schema = intended_schema($types, $entry);
+        $this->occurrences = [];
+        foreach ($this->schema->paths as $path => $physical) {
+            if ($path === $entry) { continue; }
+            $edge = resolve_property_from($types, $entry, $path, false);
+            $field = $edge->declaration;
+            $model = $types[$field->type];
+            $row = new StorageOccurrence($path, $model, $this->schema->tables[$model->table]);
+            $row->owner_column = $field->owner_column;
+            if ($field->shared_key !== "") { $row->owner_column = $field->shared_key; }
+            if ($field->junction !== "") {
+                $pair = $this->schema->tables[$physical]->pair_key;
+                $row->junction = $physical;
+                $row->owner_column = $pair[0];
+                $row->target_column = $pair[1];
+            }
+            foreach ($model->properties as $key => $property) {
+                $row->fields[$key] = resolve_property_from($types, $entry, "$path.$key", false);
+            }
+            $this->occurrences[$path] = $row;
+        }
+    }
+}

@@ -124,8 +124,8 @@ function add_write_row(hash<WriteGroup,string> &$groups, bool $patch, vector<str
     $group->rows[] = "[" . implode(", ", $binds) . "]";
 }
 
-function render_group(WriteGroup $group, ModelDefinition $model, string $owner, string $primary_key, vector<string> &$out): void {
-    $table = mysql_identifier($model->table);
+function render_group(WriteGroup $group, StorageOccurrence $mapping, string $owner, string $primary_key, vector<string> &$out): void {
+    $table = mysql_identifier($mapping->table);
     $owner_col = mysql_identifier($owner);
     $pk = mysql_identifier($primary_key);
     $columns vector<string> = [$owner_col];
@@ -134,9 +134,9 @@ function render_group(WriteGroup $group, ModelDefinition $model, string $owner, 
     foreach ($group->fields as $key) {
         $col = mysql_identifier($key);
         $columns[] = $col;
-        $field = $model->properties[$key];
+        $field = $mapping->fields[$key]->declaration;
         $cast = "CHAR";
-        if ($field->type === "float") { $cast = column_type($field->type, $key); }
+        if ($field->type === "float") { $cast = $mapping->storage->columns[$key]->sql_type; }
         $select[] = "CAST(? AS $cast) AS " . $col;
         $assignments[] = "t." . $col . " = incoming." . $col;
     }
@@ -155,7 +155,7 @@ function render_group(WriteGroup $group, ModelDefinition $model, string $owner, 
                 . ") AS incoming ON t.$pk = incoming.$pk AND t." . $owner_col . " = incoming." . $owner_col
                 . " SET " . implode(", ", $assignments) . ";";
         } else {
-            $sql = insert_batch_sql($model->table, $columns, count($rows));
+            $sql = insert_batch_sql($mapping->table, $columns, count($rows));
         }
         $out[] = "{\"sql\":" . json_encode($sql) . ",\"binding_rows\":[\n" . implode(",\n", $rows) . "\n]}";
     }
@@ -242,24 +242,15 @@ function plan_reference_locks(string $table, hash<bool,int> $ids, vector<string>
     }
 }
 
-function invoice_write_plan(hash<ModelDefinition,string> $types, Schema $schema, string $file,
+function invoice_write_plan(InvoiceWriteModel $mapping, string $file,
     bool $sequence, string $result_file): string {
-    $path = "App.Invoices.Items";
-    if (!hash_contains($schema->paths, $path)) { throw new Exception("Missing collection at $path"); }
-    $table = $schema->tables[$schema->paths[$path]];
-    $model = $types[$table->model_name];
-    $primary_key = integer_primary_key($table);
-    $owner = "";
-    $parent_name = "";
-    $parent_key = "";
-    foreach ($table->relations as $key => $relation) {
-        if ($relation->path === $path) {
-            $owner = $key;
-            $parent_name = $relation->parent_table;
-            $parent_key = $relation->parent_column;
-        }
-    }
-    if ($owner === "") { throw new Exception("Missing owner relation at $path"); }
+    $item_mapping = $mapping->item;
+    $model = $item_mapping->model;
+    $primary_key = integer_primary_key($item_mapping->storage);
+    $owner = $item_mapping->owner_column;
+    $invoice = $mapping->invoice;
+    $parent_name = $invoice->table;
+    $parent_key = integer_primary_key($invoice->storage);
     $doc = read_json_document($file);
     $root json_node = json_document_root($doc);
     $parents = json_node_member($root, "Invoices");
@@ -268,11 +259,10 @@ function invoice_write_plan(hash<ModelDefinition,string> $types, Schema $schema,
     if (json_node_kind($invoices) !== "array") { throw new Exception("Expected array at App.Invoices"); }
     $groups hash<WriteGroup,string> = [];
     $seen hash<bool,int> = [];
-    $parent_table = $schema->tables[$parent_name];
-    if ($parent_key !== integer_primary_key($parent_table)) { throw new Exception("Expected parent primary key at $path"); }
-    $parent_model = $types[$parent_table->model_name];
-    $required_items = resolved_write_fields($types, $model, $path);
-    $required_parents = resolved_write_fields($types, $parent_model, "App.Invoices");
+    $parent_table = $invoice->storage;
+    $parent_model = $invoice->model;
+    $required_items = $item_mapping->fields;
+    $required_parents = $invoice->fields;
     $sequence_name = $parent_table->columns[$parent_key]->sequence;
     if ($sequence && $sequence_name === "") { throw new Exception("No sequence declared for $parent_name.$parent_key"); }
     $sequence = $sequence_name !== "";
@@ -350,14 +340,12 @@ function invoice_write_plan(hash<ModelDefinition,string> $types, Schema $schema,
         }
     }
     plan_reference_locks($parent_name, $owners, $out);
-    foreach ($parent_groups as $shape => $group) { render_group($group, $parent_model, $parent_key, $parent_key, $out); }
-    foreach ($groups as $shape => $group) { render_group($group, $model, $owner, $primary_key, $out); }
-    $junction = $schema->tables[$schema->paths["App.Invoices.Recipients"]];
-    $target = $junction->pair_key[1];
-    plan_reference_locks($junction->relations[$target]->parent_table, $customers, $out);
-    $link_columns vector<string> = [mysql_identifier($junction->pair_key[0]), mysql_identifier($target)];
-    $note_columns vector<string> = ["`Id`", "`Text`"];
-    render_relation_rows($schema->paths["App.Invoices.Recipients"], $link_columns, $links, $out);
-    render_relation_rows($schema->paths["App.Invoices.DeliveryNote"], $note_columns, $notes, $out);
+    foreach ($parent_groups as $shape => $group) { render_group($group, $invoice, $parent_key, $parent_key, $out); }
+    foreach ($groups as $shape => $group) { render_group($group, $item_mapping, $owner, $primary_key, $out); }
+    plan_reference_locks($mapping->recipients->table, $customers, $out);
+    $link_columns vector<string> = [mysql_identifier($mapping->recipients->owner_column), mysql_identifier($mapping->recipients->target_column)];
+    $note_columns vector<string> = [mysql_identifier($mapping->note->owner_column), "`Text`"];
+    render_relation_rows($mapping->recipients->junction, $link_columns, $links, $out);
+    render_relation_rows($mapping->note->table, $note_columns, $notes, $out);
     return "[\n" . implode(",\n", $out) . "\n]\n";
 }

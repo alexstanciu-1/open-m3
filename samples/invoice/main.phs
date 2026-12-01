@@ -23,11 +23,12 @@ try {
         }
         return 0;
     }
-    $schema = intended_schema($types);
+    $mapping = new StorageMapping($types, "App");
+    $schema = $mapping->schema;
     if ($write || $sequence) {
         $result_file = "";
         if (count($args) === 5) { $result_file = $args[4]; }
-        echo invoice_write_plan($types, $schema, $args[3], $sequence, $result_file);
+        echo invoice_write_plan(new InvoiceWriteModel($mapping), $args[3], $sequence, $result_file);
     } else if ($sync) {
         echo mysql_sync_preview($schema, $args[3]);
     } else if ($sql) {

@@ -9,7 +9,7 @@ function execute_create_batch(mysqli $db, string $table, vector<string> $columns
 }
 
 function allocate_invoice_ids(mysqli $db, int $count): hash<int,int> {
-    $sequence = InvoiceWriteModel::get()->sequence;
+    $sequence = InvoiceWriteModel::get()->invoice->model->id_sequence;
     if ($sequence === "") { throw new Exception("Missing Id sequence at App.Invoices"); }
     $result = $db->query(allocation_sql($sequence, $count));
     if ($db->errno !== 0) { throw new Exception("Allocate invoice IDs: " . $db->error); }
@@ -67,16 +67,16 @@ class InvoiceInsertBatch {
 
 function insert_invoice_graph(mysqli $db, vector<InvoiceData> $invoices, hash<int,int> $ids): void {
     $model = InvoiceWriteModel::get();
-    $parents = new InvoiceInsertBatch($model->invoice_table, InvoiceWriteFields::columns("Id"));
+    $parents = new InvoiceInsertBatch($model->invoice->table, $model->invoice_columns);
     $slot = 0;
     foreach ($invoices as $invoice) {
         $slot += 1;
         $parents->values[] = $ids[$slot];
-        $invoice->bind_fields($model->invoice, $parents);
+        $invoice->bind_fields($model->invoice->fields, $parents);
         $parents->finish_row($db);
     }
     $parents->flush($db);
-    $items = new InvoiceInsertBatch($model->item_table, InvoiceItemWriteFields::columns($model->owner_column));
+    $items = new InvoiceInsertBatch($model->item->table, $model->item_columns);
     $scratch = new InvoiceItemData("");
     $slot = 0;
     foreach ($invoices as $invoice) {
@@ -84,7 +84,7 @@ function insert_invoice_graph(mysqli $db, vector<InvoiceData> $invoices, hash<in
         $id = $ids[$slot];
         foreach ($invoice->Items as $item) {
             $items->values[] = $id;
-            $item->bind_fields($model->item, $items);
+            $item->bind_fields($model->item->fields, $items);
             $items->finish_row($db);
         }
         $source = $invoice->source;
@@ -93,7 +93,7 @@ function insert_invoice_graph(mysqli $db, vector<InvoiceData> $invoices, hash<in
                 if ($line->Id !== null) { throw new Exception("Expected a new item at App.Invoices.Items"); }
                 $scratch->copy_fields($line);
                 $items->values[] = $id;
-                $scratch->bind_fields($model->item, $items);
+                $scratch->bind_fields($model->item->fields, $items);
                 $items->finish_row($db);
             }
         }
@@ -107,20 +107,20 @@ function insert_recipients(mysqli $db, hash<bool,int> $customers, int $rows, dyn
     $model = InvoiceWriteModel::get();
     $keys vector<string> = [];
     foreach ($customers as $key => $present) { $keys[] = (string)$key; }
-    $query = $db->query(reference_lock_sql($model->customer_table, $keys));
+    $query = $db->query(reference_lock_sql($model->recipients->table, $keys));
     if ($db->errno !== 0) { throw new Exception($db->error); }
     $result mysqli_result = $query;
     if ($result->num_rows !== count($keys)) { throw new Exception("Unknown Customer Id at App.Invoices.Recipients"); }
-    $target = mysql_identifier($model->link_target);
-    $columns vector<string> = [mysql_identifier($model->link_owner), $target];
+    $target = mysql_identifier($model->recipients->target_column);
+    $columns vector<string> = [mysql_identifier($model->recipients->owner_column), $target];
     $duplicate = "";
     if ($keep_existing) { $duplicate = " ON DUPLICATE KEY UPDATE $target=VALUES($target)"; }
-    execute_create_batch($db, $model->junction, $columns, "ii", $rows, $values, $duplicate);
+    execute_create_batch($db, $model->recipients->junction, $columns, "ii", $rows, $values, $duplicate);
 }
 
 function insert_invoice_relations(mysqli $db, vector<InvoiceData> $invoices, hash<int,int> $ids): void {
     $model = InvoiceWriteModel::get();
-    $notes = new InvoiceInsertBatch($model->note_table, DeliveryNoteWriteFields::columns($model->note_key));
+    $notes = new InvoiceInsertBatch($model->note->table, $model->note_columns);
     $links dynamic = [];
     $customers hash<bool,int> = [];
     $link_count = 0;
@@ -131,7 +131,7 @@ function insert_invoice_relations(mysqli $db, vector<InvoiceData> $invoices, has
         $note = $invoice->DeliveryNote;
         if ($note !== null) {
             $notes->values[] = $id;
-            $note->bind_fields($model->note, $notes);
+            $note->bind_fields($model->note->fields, $notes);
             $notes->finish_row($db);
         }
         foreach ($invoice->RecipientIds as $customer) {
@@ -154,14 +154,14 @@ function insert_invoice_relations(mysqli $db, vector<InvoiceData> $invoices, has
 
 function remove_recipient_links(mysqli $db, vector<string> $pairs): void {
     $model = InvoiceWriteModel::get();
-    $sql = "DELETE FROM " . mysql_identifier($model->junction) . " WHERE (" . mysql_identifier($model->link_owner)
-        . "," . mysql_identifier($model->link_target) . ") IN (" . implode(",", $pairs) . ")";
+    $sql = "DELETE FROM " . mysql_identifier($model->recipients->junction) . " WHERE (" . mysql_identifier($model->recipients->owner_column)
+        . "," . mysql_identifier($model->recipients->target_column) . ") IN (" . implode(",", $pairs) . ")";
     $db->query($sql);
     if ($db->errno !== 0) { throw new Exception("Remove invoice recipients: " . $db->error); }
 }
 
 function lock_edit_invoices(mysqli $db, vector<string> $owners, string $operation): void {
-    $query = $db->query("SELECT Id FROM " . mysql_identifier(InvoiceWriteModel::get()->invoice_table) . " WHERE Id IN (" . implode(",", $owners) . ") ORDER BY Id FOR UPDATE");
+    $query = $db->query("SELECT Id FROM " . mysql_identifier(InvoiceWriteModel::get()->invoice->table) . " WHERE Id IN (" . implode(",", $owners) . ") ORDER BY Id FOR UPDATE");
     if ($db->errno !== 0) { throw new Exception($db->error); }
     $locked mysqli_result = $query;
     if ($locked->num_rows !== count($owners)) { throw new Exception("Unknown invoice in $operation"); }
@@ -181,7 +181,7 @@ function apply_invoice_numbers(mysqli $db, hash<string,int> $numbers): void {
         $processed += 1;
         if (count($owners) < 500 && $processed < count($numbers)) { continue; }
         lock_edit_invoices($db, $owners, "invoice number edit");
-        $sql = "UPDATE " . mysql_identifier(InvoiceWriteModel::get()->invoice_table) . " SET `Number` = CASE Id " . implode(" ", $cases)
+        $sql = "UPDATE " . mysql_identifier(InvoiceWriteModel::get()->invoice->table) . " SET `Number` = CASE Id " . implode(" ", $cases)
             . " END WHERE Id IN (" . implode(",", $owners) . ")";
         execute_bound_write($db, $sql, str_repeat("s", count($owners)), $values, "Update invoice numbers");
         $owners = [];
@@ -194,7 +194,7 @@ function apply_delivery_note_edits(mysqli $db, hash<DeliveryNoteEdit,int> $edits
     $owners vector<string> = [];
     $removals vector<string> = [];
     $model = InvoiceWriteModel::get();
-    $columns vector<string> = [mysql_identifier($model->note_key), "`Text`"];
+    $columns vector<string> = [mysql_identifier($model->note->owner_column), "`Text`"];
     $values dynamic = [];
     $writes = 0;
     $processed = 0;
@@ -214,11 +214,11 @@ function apply_delivery_note_edits(mysqli $db, hash<DeliveryNoteEdit,int> $edits
         if (count($owners) < 500 && $processed < count($edits)) { continue; }
         lock_edit_invoices($db, $owners, "delivery note edit");
         if (count($removals) > 0) {
-            $db->query("DELETE FROM " . mysql_identifier($model->note_table) . " WHERE " . mysql_identifier($model->note_key) . " IN (" . implode(",", $removals) . ")");
+            $db->query("DELETE FROM " . mysql_identifier($model->note->table) . " WHERE " . mysql_identifier($model->note->owner_column) . " IN (" . implode(",", $removals) . ")");
             if ($db->errno !== 0) { throw new Exception("Remove delivery notes: " . $db->error); }
         }
         if ($writes > 0) {
-            $sql = insert_batch_sql($model->note_table, $columns, $writes, " ON DUPLICATE KEY UPDATE `Text`=VALUES(`Text`)");
+            $sql = insert_batch_sql($model->note->table, $columns, $writes, " ON DUPLICATE KEY UPDATE `Text`=VALUES(`Text`)");
             execute_bound_write($db, $sql, str_repeat("is", $writes), $values, "Save delivery notes");
         }
         $owners = [];

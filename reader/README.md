@@ -7,7 +7,8 @@ records its parameter names, the half-open byte range of its braced body, and th
 offset at which the reader resumed. Offsets refer to the original file.
 
 Prepare the runtime as described below, then build with Linux Clang/libc++, PHP 8.5 development headers and Embed SAPI, and a
-prepared Simple C++ v0.2 checkout with the reflection command and embedded fragment API (verified at `09ecf4836`).
+prepared Simple C++ checkout from `v0.2/develop-php` at `802514ac0` or later.
+Set `SCPP_ROOT` to that checkout. OpenM3 takes this dependency as a build argument.
 The build uses that checkout's default Clang runtime, generated headers and native facts.
 
 ```sh
@@ -37,7 +38,7 @@ Generate the classes, compile with the invoice test entry, and run the native pr
 ```sh
 models=samples/invoice/src/model
 python3 reader/generate.py /tmp/openm3-model-build/model-reader "$SCPP_ROOT" /tmp/invoice-build \
-    "$models"/*.model --metadata-dir samples/invoice/model --entry reader/tests/invoice_rule.phs
+    "$models"/*.model --storage --metadata-dir samples/invoice/model --entry reader/tests/invoice_rule.phs
 /tmp/invoice-build/program
 ```
 
@@ -56,11 +57,26 @@ For a JS-authored rule, the PHP method calls a typed function in a generated
 `.rules.js` companion. The compiler builds both units together and the body retains
 its original byte map.
 
-With `--flavor js`, the class and rule bodies share one JS-flavor unit per model.
-Both modes produce `reflection.hpp` and an explicit `openm3.module.json` source
-inventory. The JS flavor exposes structural reflection; typed storage attributes
-use the compiler's PHP attribute syntax. A native example reading typed attributes
-from the default header is in [tests/reflection.cpp](tests/reflection.cpp).
+The invoice application marks its existing `App` model with `"orm.entry": true`.
+The reader emits `#[orm.entry()]` on that declaration. With `--flavor js`, the
+marked model uses a PHP-flavor declaration because the compiler accepts
+reflection attributes in PHP syntax. Other classes and their rules use JS.
+
+Application reflection and native compilation use the same generated
+`openm3.module.json` and Clang target facts. The reflection command is:
+
+```sh
+php8.5 "$SCPP_ROOT/compiler/main.php" reflection project /tmp/invoice-build/openm3.module.json \
+    "$SCPP_ROOT/build/clang/native-layout/facts.json" openm3 orm --require-one=orm.entry
+```
+
+Include `openm3_reflection.hpp` and bind `constexpr const auto& root =
+App::metadata::module_openm3::entry_model;`. Each element of `root.properties`
+provides its field and relationship target. For setup across the module,
+`App::metadata::module_openm3::group_orm::visit(consumer)` visits matching ORM
+annotations. The native [reflection test](tests/reflection.cpp) uses both APIs.
+The previous include name `reflection.hpp` forwards to the application header.
+Pass `--library` to generate a header without requiring a root.
 
 Omit `--entry` to prepare reflection and generate classes, metadata and maps without linking an application.
 Without `--metadata-dir`, runtime JSON is written under `OUTPUT/model/`.
@@ -128,3 +144,10 @@ a disposable, socket-only database.
 ```sh
 python3 samples/invoice/tests/check_db_save.py "$SCPP_ROOT" "$TOOLCHAIN_JSON" "$INVOICE_PROGRAM" /tmp/openm3-model-build/model-reader
 ```
+
+For an ORM application, `--storage` also emits `openm3_storage.hpp`. The table,
+column, and relationship records come from the same Simple C++ `StorageMapping`
+used by the invoice writer. A column has one reflected destination across
+routes. Each occurrence stores only the slots whose required flag differs
+from the declaration. Regenerate the native header and the writer's compiled
+reflection inputs together after changing a model.

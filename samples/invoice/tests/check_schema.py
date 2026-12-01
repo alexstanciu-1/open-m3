@@ -239,3 +239,7 @@ with tempfile.TemporaryDirectory() as directory:
     quantity_json.write_text(json.dumps(item))
     props["Invoices"]["properties"]["Items"]["properties"]["Quantity"]["required"] = False
     assert resolve() == ["false", "true", "false"]
+
+    # Write previews use compiled model reflection even if loose model JSON differs.
+    reflected = run(directory, "--plan-writes", str(payload))
+    assert reflected.returncode == 1 and "Missing App.Invoices[0].Items[0].Quantity" in reflected.stdout

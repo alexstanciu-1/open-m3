@@ -8,6 +8,7 @@
     "samples/invoice/app/invoice_writes.phs",
     "samples/invoice/app/item_edits.phs",
     "modules/orm/schema.phs",
+    "modules/orm/storage_mapping.phs",
     "modules/orm/graph_delete.phs",
     "modules/orm/transaction.phs",
     "modules/orm/mariadb/ddl.phs",

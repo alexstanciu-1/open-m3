@@ -12,6 +12,7 @@
 namespace App {
 scpp::string read_model_source_(scpp::string, std::function<scpp::int64(scpp::int64, scpp::string&)>,
                          scpp::int64&, scpp::string&, scpp::bool_t, scpp::string&);
+scpp::string storage_records_(scpp::string, scpp::string, scpp::string);
 scpp::string generate_model_(scpp::string, scpp::string, scpp::string, scpp::string, scpp::bool_t);
 }
 
@@ -102,6 +103,17 @@ int main(int argc, char **argv)
     if (argc < 3) {
         std::cerr << "Usage: model-reader /path/to/compiler/boot.php [--generate|--generate-js] FILE.model [FILE.model ...]\n";
         return 2;
+    }
+    if (argc == 5 && std::string(argv[1]) == "--storage") {
+        try {
+            auto rows = App::storage_records_(scpp::string(argv[2]), scpp::string(argv[3]), scpp::string(argv[4]));
+            std::cout.write(rows.data(), rows.size());
+            return 0;
+        } catch (const scpp::exception& error) {
+            auto message = error.get_message();
+            std::cerr.write(message.data(), message.size()) << '\n';
+            return 1;
+        }
     }
     if (php_embed_init(argc, argv) != SUCCESS) return 1;
     volatile int status = 1;

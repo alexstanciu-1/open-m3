@@ -14,8 +14,7 @@ def generate(reader, compiler, output, models, flavor):
                             stdout=subprocess.PIPE, check=True)
     output.mkdir(parents=True, exist_ok=True)
     records = [json.loads(row) for row in result.stdout.splitlines()]
-    suffix = ".phs" if flavor == "php" else ".js"
-    classes = [output / (data["name"] + suffix) for data in records]
+    classes = [output / (data["name"] + data["suffix"]) for data in records]
     if len(set(classes)) != len(models) or len(classes) != len(models):
         raise ValueError("Generation requires a distinct output class for each input model")
     if len({model.stem for model in models}) != len(models):
@@ -30,7 +29,7 @@ def generate(reader, compiler, output, models, flavor):
             unit.write_bytes(code.encode())
             unit.with_suffix(unit.suffix + ".map.json").write_text(json.dumps(mapping, indent=2) + "\n")
             generated.append(unit)
-    if flavor == "php":
+    if any(path.suffix == ".phs" for path in classes):
         attrs = output / "openm3.attributes.phs"
         attrs.write_bytes(Path(__file__).with_name("attributes.phs").read_bytes())
         generated.append(attrs)
@@ -47,6 +46,45 @@ def publish_metadata(directory, models):
             (Path(tmp) / (name + ".json")).write_text(json.dumps(metadata, indent=2, ensure_ascii=False) + "\n")
         for artifact in Path(tmp).iterdir():
             artifact.replace(directory / artifact.name)
+
+
+def storage_header(reader, metadata, output):
+    entry, = (m for m in metadata.values() if m.get("orm.entry"))
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        publish_metadata(directory, metadata)
+        manifest = directory / "inputs"
+        manifest.write_text(json.dumps([str(directory / (name + ".json")) for name in metadata]))
+        result = subprocess.check_output([reader, "--storage", entry["name"], entry["namespace"], manifest])
+    rows = sorted(json.loads(result), key=lambda row: row[0].count("."))
+    lines = [Path(__file__).with_name("storage.hpp.in").read_text()]
+    ids = {row[0]: i for i, row in enumerate(rows)}
+    occurrences = []
+    table_ids = {}
+    for i, (path, table, identity, owner, junction, target, columns) in enumerate(rows):
+        prefix, name = path.rsplit(".", 1)
+        parent = -1 if prefix == entry["name"] else ids[prefix]
+        model = 'entry_model' if parent == -1 else f'*edge_{parent}.target'
+        lines.append(f'inline constexpr auto& edge_{i} = member({model}, {json.dumps(name, ensure_ascii=False)});')
+        # A table and its native field slots are shared by every route to that model.
+        if table not in table_ids:
+            table_ids[table] = i
+            lines.append(f'inline constexpr std::array<Column, {len(columns)}> columns_{i} = {{{{')
+            for key, sql_type, implicit, not_null, auto, sequence, declared, effective in columns:
+                literal = json.dumps(key, ensure_ascii=False)
+                field = f'member(*edge_{i}.target, {literal}).field'
+                fields = [literal, json.dumps(sql_type), json.dumps(sequence, ensure_ascii=False), field,
+                          json.dumps(not_null), json.dumps(auto), json.dumps(declared)]
+                lines.append('    {' + ', '.join(fields) + '},')
+            lines.append('}};')
+        overrides = [str(slot) for slot, column in enumerate(columns) if column[-2] != column[-1]]
+        lines.append(f'inline constexpr std::array<size_t, {len(overrides)}> overrides_{i} = '
+                     + '{' + ', '.join(overrides) + '};')
+        names = ', '.join(json.dumps(value, ensure_ascii=False) for value in (table, identity, owner, junction, target))
+        occurrences.append(f'    {{&edge_{i}, {parent}, {names}, columns_{table_ids[table]}, overrides_{i}}},')
+    lines.extend([f'inline constexpr std::array<Occurrence, {len(rows)}> occurrences = {{{{',
+                  *occurrences, '}};', '}'])
+    (output / "openm3_storage.hpp").write_text("\n".join(lines) + "\n")
 
 
 def model_diagnostic(line, sources):
@@ -75,36 +113,36 @@ def model_diagnostic(line, sources):
     return line
 
 
-def reflect(compiler, sources, output):
-    # Reflection prepares a project. A dedicated empty entry also works for library-only builds.
-    entry = output / "openm3.entry.phs"
-    entry.write_text("return 0;\n")
+def model_project(output, sources, entry):
+    staged = output / ("openm3.entry" + (entry.suffix if entry else ".phs"))
+    if entry:
+        if entry.resolve() != staged:
+            staged.write_bytes(entry.read_bytes())
+    else:
+        staged.write_text("return 0;\n")
     project = output / "openm3.module.json"
-    project.write_text(json.dumps({"name": "openm3_models", "entry": entry.name,
-                                  "sources": [entry.name, *(p.name for p in sources)]}, indent=2) + "\n")
-    result = subprocess.run(["php8.5", compiler / "compiler/main.php", "reflection", "project", project,
-                             compiler / "build/clang/native-layout/facts.json"], capture_output=True)
+    project.write_text(json.dumps({"name": "openm3_models", "entry": staged.name,
+                                  "sources": [staged.name, *(p.name for p in sources)]}, indent=2) + "\n")
+    return project
+
+
+def reflect(compiler, project, facts, sources, output, library):
+    args = ["php8.5", compiler / "compiler/main.php", "reflection", "project", project, facts, "openm3", "orm"]
+    if not library:
+        args.append("--require-one=orm.entry")
+    result = subprocess.run(args, capture_output=True)
     if result.returncode:
         for line in result.stderr.decode().splitlines():
             print(model_diagnostic(line, sources), file=sys.stderr)
         return result.returncode
-    (output / "reflection.hpp").write_bytes(result.stdout)
+    (output / "openm3_reflection.hpp").write_bytes(result.stdout)
+    (output / "reflection.hpp").write_text('#pragma once\n#include "openm3_reflection.hpp"\n')
     return 0
 
 
-def source_flavor(path):
-    return {".phs": "php", ".js": "js"}[path.suffix]
-
-
-def compile_program(compiler, entry, sources, build):
+def compile_program(compiler, project, facts, sources, build):
     bundle = build / "cpp"
-    runtime = compiler / "build/clang"
-    root = Path(os.path.commonpath([entry.parent, sources[0].parent]))
-    logical_entry = entry.relative_to(root)
-    args = ["php8.5", compiler / "compiler/main.php", "program", root, logical_entry,
-            runtime / "native-layout/facts.json", bundle, source_flavor(entry), logical_entry]
-    for source in sources:
-        args.extend([source_flavor(source), source.relative_to(root)])
+    args = ["php8.5", compiler / "compiler/main.php", "project", project, facts, bundle]
     result = subprocess.run(args, stderr=subprocess.PIPE, text=True)
     if result.returncode:
         for line in result.stderr.splitlines():
@@ -113,7 +151,7 @@ def compile_program(compiler, entry, sources, build):
     manifest = json.loads((bundle / "manifest.json").read_bytes())
     subprocess.run(["clang++", "-std=c++23", "-stdlib=libc++", "-I", compiler / "runtime/generated/public",
                     *(bundle / unit for unit in manifest["translation_units"]),
-                    runtime / "libscpp_runtime.a", "-o", build / "program"], check=True)
+                    *manifest["link_inputs"], "-o", build / "program"], check=True)
     return 0
 
 
@@ -124,18 +162,25 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("models", type=Path, nargs="+")
     parser.add_argument("--flavor", choices=("php", "js"), default="php", help="generated model syntax (default: php)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--storage", action="store_true", help="generate the application ORM mapping for native queries")
+    mode.add_argument("--library", action="store_true", help="generate reflection without requiring an ORM entry model")
     parser.add_argument("--metadata-dir", type=Path, help="directory for native runtime model JSON (default: OUTPUT/model)")
     parser.add_argument("--entry", type=Path, help="compile and link these classes with a .phs or .js entry")
     args = parser.parse_args()
     try:
         sources, metadata = generate(args.reader.resolve(), args.compiler.resolve(), args.output.resolve(), args.models, args.flavor)
-        status = reflect(args.compiler.resolve(), sources, args.output.resolve())
+        project = model_project(args.output.resolve(), sources, args.entry)
+        facts = args.compiler.resolve() / "build/clang/native-layout/facts.json"
+        status = reflect(args.compiler.resolve(), project, facts, sources, args.output.resolve(), args.library)
         if status:
             sys.exit(status)
         if args.entry:
-            status = compile_program(args.compiler.resolve(), args.entry.resolve(), sources, args.output.resolve())
+            status = compile_program(args.compiler.resolve(), project, facts, sources, args.output.resolve())
             if status:
                 sys.exit(status)
+        if args.storage:
+            storage_header(args.reader.resolve(), metadata, args.output)
         publish_metadata(args.metadata_dir or args.output / "model", metadata)
     except (ValueError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

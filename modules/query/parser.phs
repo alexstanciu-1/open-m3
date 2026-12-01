@@ -1,0 +1,247 @@
+// Half-open byte offsets refer to ParsedQuery.source.
+class QuerySpan {
+    public int $start;
+    public int $end;
+
+    public function __construct(int $start, int $end) {
+        $this->start = $start;
+        $this->end = $end;
+    }
+}
+
+enum QueryOperator : int {
+    case equal = 0;
+    case unequal = 1;
+    case less = 2;
+    case less_equal = 3;
+    case greater = 4;
+    case greater_equal = 5;
+}
+
+class QueryComparison {
+    public int $start; // WHERE keyword
+    public vector<QuerySpan> $path;
+    public QueryOperator $op = QueryOperator::equal;
+    public QuerySpan $operator_span;
+    public QuerySpan $operand;
+    public int $bind_index; // -1 for a numeric literal
+
+    public function __construct(int $start, vector<QuerySpan> $path, QueryOperator $op, QuerySpan $operator_span, QuerySpan $operand, int $bind_index) {
+        $this->start = $start;
+        $this->path = $path;
+        $this->op = $op;
+        $this->operator_span = $operator_span;
+        $this->operand = $operand;
+        $this->bind_index = $bind_index;
+    }
+}
+
+class QuerySelection {
+    public QuerySpan $name;
+    public int $end; // includes any nested block
+    public vector<QuerySelection> $children;
+    public ?QueryComparison $predicate;
+
+    public function __construct(QuerySpan $name) {
+        $this->name = $name;
+        $this->end = $name->end;
+        $this->children = [];
+    }
+}
+
+class ParsedQuery {
+    public string $source;
+    public QuerySelection $root;
+    public int $bind_count;
+
+    public function __construct(string $source, QuerySelection $root, int $bind_count) {
+        $this->source = $source;
+        $this->root = $root;
+        $this->bind_count = $bind_count;
+    }
+}
+
+enum QueryToken : int {
+    case name = 0;
+    case where_clause = 1;
+    case number = 2;
+    case comparison = 3;
+    case dot = 4;
+    case comma = 5;
+    case open_block = 6;
+    case close_block = 7;
+    case bind = 8;
+    case eof = 9;
+}
+
+function query_letter(int $c): bool {
+    // ASCII A-Z, a-z, underscore. Keep the per-byte scan integer-only.
+    return ($c >= 65 && $c <= 90) || ($c >= 97 && $c <= 122) || $c === 95;
+}
+
+function query_digit(int $c): bool {
+    return $c >= 48 && $c <= 57; // ASCII 0-9
+}
+
+class QueryParser {
+    private string $source;
+    private int $length;
+    private int $start;
+    private int $end;
+    private QueryToken $token = QueryToken::eof;
+    private int $bind_count;
+
+    private function byte(int $offset): int {
+        if ($offset >= $this->length) { return -1; }
+        return (int)$this->source[$offset];
+    }
+
+    private function fail(string $message): void {
+        throw new Exception("query byte " . (string)$this->start . ": " . $message);
+    }
+
+    // One lookahead token. No token array or copies of identifier/literal text.
+    private function advance(): void {
+        $c = $this->byte($this->end);
+        while ($c === 32 || $c === 9 || $c === 10 || $c === 13) {
+            $this->end++;
+            $c = $this->byte($this->end);
+        }
+        $this->start = $this->end;
+        if ($c < 0) {
+            $this->token = QueryToken::eof;
+            return;
+        }
+        $this->end++;
+        if (query_letter($c)) {
+            $next = $this->byte($this->end);
+            while (query_letter($next) || query_digit($next)) {
+                $this->end++;
+                $next = $this->byte($this->end);
+            }
+            $this->token = QueryToken::name;
+            if ($this->end - $this->start === 5 && ($c | 32) === ord("w") &&
+                ($this->byte($this->start + 1) | 32) === ord("h") &&
+                ($this->byte($this->start + 2) | 32) === ord("e") &&
+                ($this->byte($this->start + 3) | 32) === ord("r") &&
+                ($this->byte($this->start + 4) | 32) === ord("e")) {
+                $this->token = QueryToken::where_clause;
+            }
+        } else if (query_digit($c) || ($c === ord("-") && query_digit($this->byte($this->end)))) {
+            while (query_digit($this->byte($this->end))) { $this->end++; }
+            if ($this->byte($this->end) === ord(".") && query_digit($this->byte($this->end + 1))) {
+                $this->end++;
+                while (query_digit($this->byte($this->end))) { $this->end++; }
+            }
+            $this->token = QueryToken::number;
+        } else if ($c === ord("=") || $c === ord("<") || $c === ord(">") || ($c === ord("!") && $this->byte($this->end) === ord("="))) {
+            $next = $this->byte($this->end);
+            if (($c !== ord("=") && $next === ord("=")) || ($c === ord("<") && $next === ord(">"))) { $this->end++; }
+            $this->token = QueryToken::comparison;
+        } else if ($c === ord(".")) {
+            $this->token = QueryToken::dot;
+        } else if ($c === ord(",")) {
+            $this->token = QueryToken::comma;
+        } else if ($c === ord("{")) {
+            $this->token = QueryToken::open_block;
+        } else if ($c === ord("}")) {
+            $this->token = QueryToken::close_block;
+        } else if ($c === ord("?")) {
+            $this->token = QueryToken::bind;
+        } else { $this->fail("unexpected character"); }
+    }
+
+    private function span(): QuerySpan {
+        return new QuerySpan($this->start, $this->end);
+    }
+
+    private function take_name(): QuerySpan {
+        if ($this->token !== QueryToken::name) { $this->fail("expected a property name"); }
+        $name = $this->span();
+        $this->advance();
+        return $name;
+    }
+
+    private function comparison_operator(): QueryOperator {
+        $first = $this->byte($this->start);
+        if ($first === ord("=")) { return QueryOperator::equal; }
+        if ($first === ord(">")) {
+            if ($this->end - $this->start === 1) { return QueryOperator::greater; }
+            return QueryOperator::greater_equal;
+        }
+        if ($first === ord("<")) {
+            if ($this->end - $this->start === 1) { return QueryOperator::less; }
+            if ($this->byte($this->start + 1) === ord("=")) { return QueryOperator::less_equal; }
+        }
+        return QueryOperator::unequal;
+    }
+
+    private function comparison(): QueryComparison {
+        $start = $this->start;
+        $path vector<QuerySpan> = [];
+        $this->advance();
+        $path[] = $this->take_name();
+        while ($this->token === QueryToken::dot) {
+            $this->advance();
+            $path[] = $this->take_name();
+        }
+        if ($this->token !== QueryToken::comparison) { $this->fail("expected a comparison operator"); }
+        $op = $this->comparison_operator();
+        $operator_span = $this->span();
+        $this->advance();
+        $bind_index = -1;
+        if ($this->token === QueryToken::bind) {
+            $bind_index = $this->bind_count;
+            $this->bind_count++;
+        } else if ($this->token !== QueryToken::number) {
+            $this->fail("expected a number or positional bind");
+        }
+        $operand = $this->span();
+        $this->advance();
+        return new QueryComparison($start, $path, $op, $operator_span, $operand, $bind_index);
+    }
+
+    private function selection(int $depth, bool $root): QuerySelection {
+        if ($depth > 256) { $this->fail("selection nesting exceeds 256"); }
+        $node = new QuerySelection($this->take_name());
+        if ($this->token !== QueryToken::dot) {
+            if ($root) { $this->fail("expected a root selector block"); }
+            return $node;
+        }
+        $this->advance();
+        if ($this->token !== QueryToken::open_block) {
+            if ($root) { $this->fail("expected '{' after root dot"); }
+            $child = $this->selection($depth + 1, false);
+            $node->children[] = $child;
+            $node->end = $child->end;
+            return $node;
+        }
+        $this->advance();
+        $node->children[] = $this->selection($depth + 1, false);
+        while ($this->token === QueryToken::comma) {
+            $this->advance();
+            $node->children[] = $this->selection($depth + 1, false);
+        }
+        if ($this->token === QueryToken::where_clause) { $node->predicate = $this->comparison(); }
+        if ($this->token !== QueryToken::close_block) { $this->fail("expected ',' or closing '}'"); }
+        $node->end = $this->end;
+        $this->advance();
+        return $node;
+    }
+
+    public function parse(string $source): ParsedQuery {
+        $this->source = $source;
+        $this->length = strlen($source);
+        $this->end = 0;
+        $this->bind_count = 0;
+        $this->advance();
+        $root = $this->selection(1, true);
+        if ($this->token !== QueryToken::eof) { $this->fail("unexpected input after query"); }
+        return new ParsedQuery($source, $root, $this->bind_count);
+    }
+}
+
+function parse_query(string $source): ParsedQuery {
+    $parser = new QueryParser();
+    return $parser->parse($source);
+}

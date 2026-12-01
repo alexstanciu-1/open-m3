@@ -1,4 +1,6 @@
 namespace OpenM3\Reflection {
+    #[reflection.attribute(name: "orm.entry", target: "model")]
+    data struct ORMEntry {}
     #[reflection.attribute(name: "orm.table", target: "model")]
     data struct Table {
         public string $name;

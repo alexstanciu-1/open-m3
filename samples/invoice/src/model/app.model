@@ -1,5 +1,6 @@
 {
   name: "App",
+  "orm.entry": true,
   namespace: "Omi\\OpenM3\\InvoiceProject",
   properties: {
     Customers: { type: "Customer", "type.list": true, "struct.sub": true },

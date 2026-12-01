@@ -97,6 +97,10 @@ function generate_model(string $model, string $source, string $metadata, string 
     $doc json_document = json_document_parse($model, $error);
     $root json_node = json_document_root($doc);
     $plain json_document = json_document_parse($metadata, $error);
+    $plainRoot json_node = json_document_root($plain);
+    $entry = optional_flag($plainRoot, "orm.entry", $path);
+    // Reflection attributes use PHP syntax, including in a mixed-flavor application.
+    if ($entry) $php = true;
     $expected string = json_node_string(member_value($root, "namespace"));
     $definition = model_from_document($plain, $path, $expected);
     $name = $definition->name;
@@ -132,6 +136,10 @@ function generate_model(string $model, string $source, string $metadata, string 
         $out->write("#[openm3.required_paths(required: " . attribute_string(implode(" ", $required)) .
             ", optional: " . attribute_string(implode(" ", $optional)) . ")]\n", $name,
             origin_offset($nameMember, "start"), origin_offset($nameMember, "end"), false);
+    }
+    if ($entry) {
+        $marker json_node = json_node_member($root, "orm.entry");
+        $out->write("#[orm.entry()]\n", $name, origin_offset($marker, "key"), origin_offset($marker, "end"), false);
     }
     if ($php && $definition->table !== "") {
         $storage json_node = json_node_member($root, "storage");
@@ -184,5 +192,42 @@ function generate_model(string $model, string $source, string $metadata, string 
     $ruleCode string = json_encode($rules->code);
     $jsonName string = json_encode($name);
     $jsonCode string = json_encode($out->code);
-    return '{"name":' . $jsonName . ',"code":' . $jsonCode . ',"rule_code":' . $ruleCode . ',"rule_mappings":[' . implode(",", $rules->mappings) . '],"metadata":' . $metadata . ',"mappings":[' . implode(",", $out->mappings) . ']}';
+    $suffix = ".js";
+    if ($php) $suffix = ".phs";
+    return '{"name":' . $jsonName . ',"suffix":"' . $suffix . '","code":' . $jsonCode . ',"rule_code":' . $ruleCode . ',"rule_mappings":[' . implode(",", $rules->mappings) . '],"metadata":' . $metadata . ',"mappings":[' . implode(",", $out->mappings) . ']}';
+}
+
+// Export the native reader view from the same mapping used by graph saves.
+function storage_records(string $entry, string $model_namespace, string $manifest): string {
+    $types hash<ModelDefinition,string> = [];
+    $doc = read_json_document($manifest);
+    $files json_node = json_document_root($doc);
+    for ($i = 0; $i < json_node_size($files); $i += 1) {
+        $node json_node = json_node_at($files, $i);
+        $file string = json_node_string($node);
+        $model = read_model($file, $model_namespace);
+        $types[$model->name] = $model;
+    }
+    $mapping = new StorageMapping($types, $entry);
+    $lines vector<string> = [];
+    foreach ($mapping->occurrences as $path => $row) {
+        $columns vector<string> = [];
+        foreach ($row->storage->columns as $key => $column) {
+            $declared = false;
+            $required = false;
+            if (!$column->implicit) {
+                $field = $row->fields[$key];
+                $declared = $field->declaration->required;
+                $required = $field->required;
+            }
+            $columns[] = "[" . json_encode($key) . "," . json_encode($column->sql_type)
+                . "," . json_encode($column->implicit) . "," . json_encode($column->not_null)
+                . "," . json_encode($column->auto_increment) . "," . json_encode($column->sequence)
+                . "," . json_encode($declared) . "," . json_encode($required) . "]";
+        }
+        $lines[] = "[" . json_encode($path) . "," . json_encode($row->table) . "," . json_encode($row->identity)
+            . "," . json_encode($row->owner_column) . "," . json_encode($row->junction) . "," . json_encode($row->target_column)
+            . ",[" . implode(",", $columns) . "]]";
+    }
+    return "[" . implode(",", $lines) . "]";
 }

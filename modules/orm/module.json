@@ -2,6 +2,7 @@
   "name": "orm",
   "sources": [
     "schema.phs",
+    "storage_mapping.phs",
     "graph_delete.phs",
     "transaction.phs",
     "mariadb/ddl.phs",

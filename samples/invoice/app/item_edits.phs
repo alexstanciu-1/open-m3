@@ -42,8 +42,8 @@ function owned_item_pair(int $owner, int $id, hash<bool,int> &$seen): string {
 function lock_owned_items(mysqli $db, vector<string> $pairs): void {
     $keys = implode(",", $pairs);
     $model = InvoiceWriteModel::get();
-    $query = $db->query("SELECT Id FROM " . mysql_identifier($model->item_table) . " WHERE ("
-        . mysql_identifier($model->owner_column) . ",Id) IN ($keys) FOR UPDATE");
+    $query = $db->query("SELECT Id FROM " . mysql_identifier($model->item->table) . " WHERE ("
+        . mysql_identifier($model->item->owner_column) . ",Id) IN ($keys) FOR UPDATE");
     if ($db->errno !== 0) { throw new Exception($db->error); }
     $result mysqli_result = $query;
     if ($result->num_rows !== count($pairs)) { throw new Exception("Missing item or incorrect owner at App.Invoices.Items"); }
@@ -53,8 +53,8 @@ function delete_item_batch(mysqli $db, vector<string> $pairs): void {
     lock_owned_items($db, $pairs);
     $keys = implode(",", $pairs);
     $model = InvoiceWriteModel::get();
-    $db->query("DELETE FROM " . mysql_identifier($model->item_table) . " WHERE ("
-        . mysql_identifier($model->owner_column) . ",Id) IN ($keys)");
+    $db->query("DELETE FROM " . mysql_identifier($model->item->table) . " WHERE ("
+        . mysql_identifier($model->item->owner_column) . ",Id) IN ($keys)");
     if ($db->errno !== 0) { throw new Exception($db->error); }
 }
 
@@ -72,8 +72,8 @@ class ItemColumnUpdate {
     public function flush(mysqli $db, string $field): void {
         $column = mysql_identifier($field);
         $model = InvoiceWriteModel::get();
-        $sql = "UPDATE " . mysql_identifier($model->item_table) . " SET $column = CASE Id " . implode(" ", $this->cases)
-            . " END WHERE (" . mysql_identifier($model->owner_column) . ",Id) IN (" . implode(",", $this->pairs) . ")";
+        $sql = "UPDATE " . mysql_identifier($model->item->table) . " SET $column = CASE Id " . implode(" ", $this->cases)
+            . " END WHERE (" . mysql_identifier($model->item->owner_column) . ",Id) IN (" . implode(",", $this->pairs) . ")";
         execute_bound_write($db, $sql, str_repeat("s", count($this->pairs)), $this->values, "Update InvoiceItems");
         $this->cases = [];
         $this->pairs = [];
@@ -90,7 +90,7 @@ function edit_item_batch(mysqli $db, vector<InvoiceItemEdit> $edits): void {
     $deletes vector<string> = [];
     $checks vector<string> = [];
     $updates hash<ItemColumnUpdate,string> = [];
-    $inserts = new InvoiceInsertBatch($model->item_table, InvoiceItemWriteFields::columns($model->owner_column));
+    $inserts = new InvoiceInsertBatch($model->item->table, $model->item_columns);
     foreach ($edits as $edit) {
         foreach ($edit->remove as $id) {
             $deletes[] = owned_item_pair($edit->invoice_id, $id, $seen);
@@ -102,21 +102,21 @@ function edit_item_batch(mysqli $db, vector<InvoiceItemEdit> $edits): void {
             if (count($checks) === 500) { lock_owned_items($db, $checks); $checks = []; }
             foreach ($patch->fields as $field => $entry) {
                 $value = $entry->value;
-                if (!hash_contains($model->item, $field) || $field === $model->owner_column || $field === "Id"
-                    || $model->item[$field]->declaration->is_list || $model->item[$field]->declaration->shared_key !== "") {
+                if (!hash_contains($model->item->fields, $field) || $field === $model->item->owner_column || $field === "Id"
+                    || $model->item->fields[$field]->declaration->is_list || $model->item->fields[$field]->declaration->shared_key !== "") {
                     throw new Exception("Invalid field at App.Invoices.Items.$field");
                 }
                 if (!hash_contains($updates, $field)) { $updates[$field] = new ItemColumnUpdate(); }
                 $group = $updates[$field];
                 $group->cases[] = "WHEN " . (string)$patch->id . " THEN ?";
                 $group->pairs[] = $pair;
-                $group->values[] = resolved_text_binding($model->item[$field], $value);
+                $group->values[] = resolved_text_binding($model->item->fields[$field], $value);
                 if (count($group->pairs) === 500) { $group->flush($db, $field); }
             }
         }
         foreach ($edit->add as $item) {
             $inserts->values[] = $edit->invoice_id;
-            $item->bind_fields($model->item, $inserts);
+            $item->bind_fields($model->item->fields, $inserts);
             $inserts->finish_row($db);
         }
     }

@@ -1,0 +1,33 @@
+#pragma once
+#include "openm3_reflection.hpp"
+#include <array>
+#include <span>
+
+namespace openm3::storage {
+using namespace App::selected;
+using App::metadata::module_openm3::entry_model;
+
+struct Column {
+    std::string_view name, sql_type, sequence;
+    const property* field;
+    bool not_null, auto_increment, required;
+};
+
+struct Occurrence {
+    const schema_property* edge;
+    int parent;
+    std::string_view table, identity, owner, junction, target_column;
+    std::span<const Column> columns;
+    std::span<const size_t> required_overrides;
+
+    constexpr bool required(const Column& column) const {
+        for (auto slot : required_overrides)
+            if (&columns[slot] == &column) return !column.required;
+        return column.required;
+    }
+};
+
+consteval const schema_property& member(const model_descriptor& model, std::string_view name) {
+    for (const auto& m : model.properties) if (m.field->name == name) return m;
+    throw "storage member missing in the application reflection";
+}

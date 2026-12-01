@@ -1,11 +1,39 @@
-#include "reflection.hpp"
+#include "openm3_reflection.hpp"
 #include <cassert>
 
 namespace model = App::scpp_records_ns_Omi_ns_OpenM3_ns_InvoiceProject;
 namespace attr = App::scpp_records_ns_OpenM3_ns_Reflection;
 using namespace App::selected;
 
+namespace orm_schema = App::metadata::module_openm3;
+constexpr const auto& root = orm_schema::entry_model;
+static_assert(&root == &orm_schema::model_of<model::App>);
+static_assert(root.properties.size() == 2);
+static_assert(root.properties[0].target == &orm_schema::model_of<model::Customer>);
+static_assert(root.properties[1].field == &reflect<model::App>().property_Invoices);
+static_assert(root.properties[1].target == &orm_schema::model_of<model::Invoice>);
+
+struct OrmSetup final : metadata_visitor {
+    bool saw_root = false;
+    bool saw_items = false;
+
+    void begin_model(const model_descriptor& model, attribute_set attrs) override {
+        if (&model == &root) saw_root = attrs.get<attribute<attr::ORMEntry>>() != nullptr;
+    }
+    void member(const schema_property& member, attribute_set attrs) override {
+        if (member.field == &reflect<model::Invoice>().property_Items) {
+            const auto* relation = attrs.get<attribute<attr::HasMany>>();
+            saw_items = relation && relation->owner_column == "InvoiceId" &&
+                        member.target == &orm_schema::model_of<model::InvoiceItem>;
+        }
+    }
+    void end_model() override {}
+};
+
 int main() {
+    OrmSetup setup;
+    orm_schema::group_orm::visit(setup);
+    assert(setup.saw_root && setup.saw_items);
     constexpr auto invoice = reflect<model::Invoice>();
     static_assert(invoice.properties.size() == 9);
     static_assert(invoice.property_Id.nullable);

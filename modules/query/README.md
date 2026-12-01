@@ -1,0 +1,146 @@
+# OpenM3 query parser
+
+Call `(new QueryParser())->parse($source)` to read a query shape. Each selection
+stores the span of its name, its end offset, its children and an optional
+comparison. Dotted selectors expand into child selections. The result owns the
+source, and spans use zero-based, half-open byte offsets into it. Exceptions
+report the byte at which parsing failed.
+
+```text
+query      = name "." block
+block      = "{" selection ("," selection)* [WHERE comparison] "}"
+selection  = name ["." (selection | block)]
+comparison = name ("." name)* ("=" | "!=" | "<>" | "<" | ">" | "<=" | ">=") ("?" | number)
+```
+
+Names use ASCII letters and underscores, with digits allowed after the first
+character. WHERE is case-insensitive. Numbers can have a leading minus and a
+decimal fraction. Positional binds are numbered from zero in source order
+across all blocks. The parser accepts up to 256 selection levels including
+the root. Model-path resolution and SQL execution belong to later stages.
+
+From the repository root, build and run the scope and diagnostic tests using a
+prepared Simple C++ v0.2 Clang checkout. Add `--bench` to compare native tree
+construction with the archived Omi-frame PHP tokenizer on identical text.
+
+```sh
+python3 samples/invoice/tests/query/check.py "$SCPP_ROOT" --bench
+```
+
+The benchmark reports median microseconds per query across five runs of
+100,000 iterations. Each run includes one process startup. The legacy column
+times `QModelQuery::Parse`, which tokenizes the input. Its relational planning,
+hydration, and database access are outside the measurement.
+
+## Prepare a MariaDB read
+
+The native ORM reads the typed parser tree and the application's generated
+`openm3_storage.hpp`. This header binds the shared storage mapping to
+`openm3_reflection.hpp` at compile time. The invoice consumer in
+`samples/invoice/tests/query/read_plan.cpp` uses both generated interfaces:
+
+```cpp
+auto tree = App::parse_query_(scpp::string("Invoices.{Number,Items.Description WHERE Id>=?}"));
+auto plan = openm3::read::prepare(*tree.operator->());
+```
+
+A step describes a collection and its result columns. Its identity slot can
+also supply the input IDs for any child step referencing it. A child has an
+owner slot for attachment. Bind its owner IDs in order, followed by its
+optional predicate input. `batch_sql(n)` expands only those owner placeholders.
+An empty batch needs no statement. Numeric literals are owned by the plan and
+caller placeholders retain their query-wide index. The parsed tree can then be
+released. A filtered child records partial membership. Apply the step's
+completion status to **every registered owner** after successful execution,
+including owners with zero matching rows.
+
+`RowDecoder<Owner>` binds projected columns to the generated model's scalar
+members once. Its text-row view borrows MariaDB value and length arrays.
+Decoding creates an owned native object. The step records selected fields,
+including selected nulls, and identity/owner slots for graph assembly.
+Keep that projection information with partial results passed to persistence.
+
+This slice prepares root collections and owned one-to-many branches.
+Conditions across owned collections compile to correlated `EXISTS`.
+Junction and shared-key branches currently report a preparation error.
+Database scheduling and publication of the assembled graph belong to the executor.
+
+```sh
+python3 -B samples/invoice/tests/query/read_plan.py "$MODEL_READER" "$SCPP_ROOT" --db --bench
+```
+
+The optional database check executes the prepared SQL against a temporary
+MariaDB instance. The optional microbenchmark measures preparation from an
+already parsed tree and decoding a single invoice from borrowed buffers.
+
+## Profile a complete invoice read
+
+```sh
+python3 -B samples/invoice/tests/query/read_plan.py "$MODEL_READER" "$SCPP_ROOT" --profile
+```
+
+The benchmark requires MariaDB Connector/C development headers and a local
+MariaDB server binary. It seeds a temporary database with 1,000 invoices
+and 4,000 items. Every fifth invoice has no items. Half have a null issue
+date. It loads the first 1, 100, or 1,000 invoices and attaches the selected
+items to generated invoice objects. Before timing it checks all selected
+values and the membership of each collection.
+
+The native client keeps one Unix-socket connection open and disables the query
+cache. Fresh reads parse, plan and prepare two server statements each time.
+Prepared reads use native integer key and double quantity result bindings.
+Direct reads use MariaDB's text protocol and render only the benchmark's
+integer inputs. Reused plans retain decoders and, for the prepared protocol,
+connection-local statements of the same SQL shape. An ascending batch of three
+or more consecutive owner IDs uses two inclusive bounds. Sparse batches use
+the exact ID list. The harness runs both distributions on the same data.
+
+Client DB-call timings include execution, transfer and result buffering.
+Driver fetch includes conversion to bound buffers for the prepared protocol.
+The independent server-only pass uses MariaDB session profiling for 12 reused
+reads of each shape and protocol. These measurements overlap the client DB
+calls and must not be added to them. Decode allocates the native objects and assigns their fields.
+Attachment includes building the parent index. Release covers result buffers,
+the returned graph, and per-read resources. Other includes per-row timing
+overhead and unclassified work.
+
+Phase times are arithmetic means in microseconds across 51 reads after five
+warmups per mode. Interleaved controls run the same workload with only the
+end-to-end timer and report p50 and p95. Connection setup and seeding are
+outside the measurement.
+
+### Invoice benchmark result at Simple C++ `802514ac0`
+
+MariaDB 10.11.14, local Unix socket, December 1, 2026. Times below are
+milliseconds. Direct fresh rebuilds the ORM plan. Direct reused caches that
+plan and still sends SQL text on every execution.
+
+| Result | Scope | Prepared fresh p50 | Prepared reused p50 | Direct fresh p50 | Direct reused p50 |
+|---|---|---:|---:|---:|---:|
+| 1 invoice, 5 items | End-to-end | 0.572 | 0.264 | 0.319 | 0.310 |
+| 100 invoices, 400 items, consecutive IDs | End-to-end | 1.256 | 0.953 | 0.955 | 0.912 |
+| 1,000 invoices, 4,000 items, consecutive IDs | End-to-end | 5.006 | 4.607 | 4.266 | 4.061 |
+| 1,000 invoices, 4,000 items, sparse IDs | End-to-end | 6.250 | 5.198 | 8.720 | 8.738 |
+
+The same-host baseline for 1,000 consecutive invoices was 7.939 ms fresh
+and 6.821 ms reused with prepared statements. After the changes the
+corresponding reused p95 went from 7.357 to 5.677 ms. The direct reused
+p95 was 4.817 ms for consecutive IDs and 9.628 ms for sparse IDs.
+
+| Stage, fresh read of 1,000 consecutive invoices | Attribution | Prepared share | Direct share |
+|---|---|---:|---:|
+| Parse, plan and set up decoders | ORM | 0.3% | 0.4% |
+| Prepare statements and bind result buffers | DB + connector | 10.7% | 0.0% |
+| Input binding or rendering | Client | 0.1% | 0.1% |
+| Execute both queries and buffer results | DB + transfer + connector | 45.4% | 59.2% |
+| Fetch buffered rows | Connector | 13.6% | 2.9% |
+| Decode models and attach items | ORM | 15.2% | 22.3% |
+| Release resources, other work and instrumentation | Mixed client | 14.7% | 15.1% |
+
+Percentages use instrumented mean totals of 5.918 ms and 5.121 ms respectively.
+The server-only measurements below come from a separate pass on reused queries.
+
+| 1,000 invoices | Attribution | Prepared root | Prepared items | Direct root | Direct items |
+|---|---|---:|---:|---:|---:|
+| Consecutive IDs | MariaDB server | 0.578 | 2.013 | 0.588 | 2.112 |
+| Sparse IDs | MariaDB server | 0.598 | 2.823 | 0.671 | 6.778 |
