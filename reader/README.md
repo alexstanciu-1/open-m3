@@ -69,3 +69,62 @@ Generated signatures map to their authored declarations. Copied rule bodies map
 byte for byte, so compiler diagnostics can be reported at the original expression.
 For this slice a model date uses string storage, optional scalars use nullable
 types, and list fields use vectors of their declared element type.
+
+## Offline ORM schema preview
+
+After generating the invoice models in PHP flavor, build the read-only preview
+with the same prepared compiler. The adapter reads the generated reflection header
+at build time and emits a PHP-flavor model factory for the existing path resolver,
+schema builder and MariaDB DDL printer. The invoice sample registers its five model
+types in the adapter. The executable starts at `App` and runs from any directory.
+
+```sh
+python3 samples/invoice/offline/build.py "$SCPP_ROOT" /tmp/invoice-build /tmp/invoice-preview
+/tmp/invoice-preview/schema-preview 'Omi\OpenM3\InvoiceProject' --sql
+/tmp/invoice-preview/schema-preview 'Omi\OpenM3\InvoiceProject' --resolve App.Invoices.Items.Quantity
+python3 samples/invoice/offline/check.py /tmp/invoice-preview/schema-preview /path/to/compiled/invoice
+```
+
+The generated `openm3.required_paths` model attribute carries two space-separated
+lists of relative dotted identifiers. The first sets required to true at those
+paths and the second sets it to false. Field attributes continue to describe the
+declaration itself. The parity check runs the reflected executable in an empty
+directory and compares its output with the JSON-backed invoice sample.
+
+## Saving the generated invoice graph
+
+The invoice writer compiles the PHP-flavor classes, schema metadata and scalar
+binders into the sample. After editing an authored model, refresh the checked-in
+inputs and rebuild the invoice application. Use `--check` to verify regeneration.
+
+```sh
+python3 samples/invoice/refresh_writer.py /tmp/openm3-model-build/model-reader "$SCPP_ROOT"
+```
+
+Pass a generated invoice-project `App` to `Orm::db_save($db, $app)`. Put new
+invoices in `$app->Invoices`, new items in each invoice's `Items`, and existing
+customer objects with a persistent `Id` in `Recipients`. An optional new
+`DeliveryNote` shares the invoice's database key. The writer publishes each
+invoice's sequence ID on its original object when the outer transaction commits.
+A rolled-back graph can be retried on the same objects.
+
+Partial saves use `AppData` to record which fields, links and owned rows the
+caller intends to change. Assign the generated root to `$changes->graph` to
+combine new invoices and explicit edits in the same `db_save`. Generated
+`float` properties have the language's floating-point precision. The decimal
+text inputs on the existing write commands remain available for exact values.
+
+Inside `q_transaction`, use `$tx->db_save($app)` or
+`$tx->db_delete_records($invoices)`. The static equivalent for deleting generated
+invoice objects is `Orm::db_delete_records($db, $invoices)`. The ORM locks weak
+references, batches rows by table and owns the delete order. Its write metadata
+and the offline write planner both come from compiled reflection. The sample
+still defines the supported root collections and edit operations.
+
+Run the MariaDB suite with the optional model reader to include regeneration with
+renamed storage, an added scalar and a changed path refinement. The suite uses
+a disposable, socket-only database.
+
+```sh
+python3 samples/invoice/tests/check_db_save.py "$SCPP_ROOT" "$TOOLCHAIN_JSON" "$INVOICE_PROGRAM" /tmp/openm3-model-build/model-reader
+```

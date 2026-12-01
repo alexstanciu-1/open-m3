@@ -34,6 +34,9 @@ def generate(reader, compiler, output, models, flavor):
         attrs = output / "openm3.attributes.phs"
         attrs.write_bytes(Path(__file__).with_name("attributes.phs").read_bytes())
         generated.append(attrs)
+        root = output / "openm3.app_root.phs"
+        root.write_bytes((Path(__file__).resolve().parents[1] / "modules/model/app_root.phs").read_bytes())
+        generated.append(root)
     return generated, {model.stem: data["metadata"] for model, data in zip(models, records, strict=True)}
 
 

@@ -352,10 +352,12 @@ function invoice_write_plan(hash<ModelDefinition,string> $types, Schema $schema,
     plan_reference_locks($parent_name, $owners, $out);
     foreach ($parent_groups as $shape => $group) { render_group($group, $parent_model, $parent_key, $parent_key, $out); }
     foreach ($groups as $shape => $group) { render_group($group, $model, $owner, $primary_key, $out); }
-    plan_reference_locks("Customers", $customers, $out);
-    $link_columns vector<string> = ["`InvoiceId`", "`CustomerId`"];
+    $junction = $schema->tables[$schema->paths["App.Invoices.Recipients"]];
+    $target = $junction->pair_key[1];
+    plan_reference_locks($junction->relations[$target]->parent_table, $customers, $out);
+    $link_columns vector<string> = [mysql_identifier($junction->pair_key[0]), mysql_identifier($target)];
     $note_columns vector<string> = ["`Id`", "`Text`"];
-    render_relation_rows("InvoiceRecipients", $link_columns, $links, $out);
-    render_relation_rows("InvoiceDeliveryNotes", $note_columns, $notes, $out);
+    render_relation_rows($schema->paths["App.Invoices.Recipients"], $link_columns, $links, $out);
+    render_relation_rows($schema->paths["App.Invoices.DeliveryNote"], $note_columns, $notes, $out);
     return "[\n" . implode(",\n", $out) . "\n]\n";
 }

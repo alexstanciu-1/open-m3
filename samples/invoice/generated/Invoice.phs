@@ -1,0 +1,38 @@
+namespace Omi\OpenM3\InvoiceProject {
+#[openm3.required_paths(required: '', optional: '')]
+#[orm.table(name: 'Invoices', id_sequence: 'Invoice_Id_seq')]
+data class Invoice {
+  public ?int $Id;
+  private bool $orm_insert_pending = false;
+  public function orm_claim_insert(): bool {
+    if ($this->orm_insert_pending || $this->Id !== null) { return false; }
+    $this->orm_insert_pending = true;
+    return true;
+  }
+  public function orm_finish_insert(?int $id): void {
+    $this->Id = $id;
+    $this->orm_insert_pending = false;
+  }
+  #[openm3.field(model_type: 'string', required: true, weak_ref: false, sub: false, indexed: true, not_null: false)]
+  #[openm3.readonly_if(method: 'Number_readonly_if')]
+  public string $Number;
+  #[openm3.field(model_type: 'string', required: true, weak_ref: false, sub: false, indexed: false, not_null: false)]
+  public string $CustomerName;
+  #[openm3.field(model_type: 'date', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
+  public nullable<string> $IssueDate;
+  #[openm3.field(model_type: 'date', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
+  public nullable<string> $DueDate;
+  #[openm3.field(model_type: 'float', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
+  public nullable<float> $TaxRate;
+  #[openm3.field(model_type: 'InvoiceItem', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
+  #[orm.has_many(owner_column: 'InvoiceId')]
+  public vector<InvoiceItem> $Items;
+  #[openm3.field(model_type: 'Customer', required: false, weak_ref: true, sub: false, indexed: false, not_null: false)]
+  #[orm.many_to_many(junction: 'InvoiceRecipients')]
+  public vector<Customer> $Recipients;
+  #[openm3.field(model_type: 'DeliveryNote', required: false, weak_ref: false, sub: true, indexed: false, not_null: false)]
+  #[orm.one_to_one(shared_key: 'Id')]
+  public nullable<DeliveryNote> $DeliveryNote;
+  public static function Number_readonly_if(Invoice $invoice): bool { return om3_rule_7_Invoice_Number_readonly_if($invoice); }
+}
+}

@@ -23,7 +23,7 @@ def preview(invoices, name=None, error=None, sequence=False, allocations=None):
             args.append(allocation_file)
         result = subprocess.run(
             args,
-            cwd=sample, text=True, capture_output=True,
+            cwd=directory, text=True, capture_output=True,
         )
         if error:
             assert result.returncode == 1 and error in result.stdout, result

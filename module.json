@@ -15,7 +15,17 @@
     "modules/orm/mariadb/batch_sql.phs",
     "modules/model/definitions.phs",
     "modules/model/json_reader.phs",
-    "modules/model/path_resolution.phs"
+    "modules/model/path_resolution.phs",
+    "samples/invoice/generated/App.phs",
+    "samples/invoice/generated/Customer.phs",
+    "samples/invoice/generated/DeliveryNote.phs",
+    "samples/invoice/generated/Invoice.phs",
+    "samples/invoice/generated/Invoice.rules.js",
+    "samples/invoice/generated/InvoiceItem.phs",
+    "modules/model/app_root.phs",
+    "reader/attributes.phs",
+    "samples/invoice/generated/write_fields.phs",
+    "samples/invoice/generated/reflected_models.phs"
   ],
   "general_api": true,
   "dependencies": {

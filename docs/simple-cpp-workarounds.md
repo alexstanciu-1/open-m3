@@ -105,3 +105,39 @@ links to it so the normal sample build still works. Retest a two-module build
 with a class used only through the dependency manifest. Once that succeeds,
 move the entry manifest back into the app, remove the duplicate source lists,
 and rerun the offline checks and native integration suite.
+
+## Reflecting a variable number of path refinements
+
+At v0.2 revision `2f4c1b4fd`, a registered reflection attribute with a
+`public vector<string> $paths` member exceeds the supported attribute value
+types. Reflection preparation accepts string, integer and boolean members.
+OpenM3 would prefer a typed collection of relative path and boolean pairs.
+In `reader/generate.phs::generate_model`, the `RequiredPaths` attribute in
+`reader/attributes.phs` instead groups the validated dotted identifiers into
+two space-separated strings. The build adapter in
+`samples/invoice/offline/reflected_models.cpp::overrides` reads each group.
+When collection-valued or repeatable attributes become available, reflect two
+distinct refinements on one model, including an explicit false, migrate both
+ends to individual typed entries, and rerun the offline path and DDL checks.
+
+## Passing the invoice batch's bindings to a generated scalar binder
+
+On v0.2 revision `2f4c1b4fd`, passing a writable field such as
+`$item->bind_fields($model->item, $this->bindings)` to a `dynamic &$values`
+parameter reports “Reference argument requires stable variable storage: a named
+local or parameter”. The intended operation appends to the same batch buffer.
+`samples/invoice/offline/reflected_models.cpp::write_projection` generates a
+binder taking an `InvoiceInsertBatch` handle. It appends to the handle's values
+field in `samples/invoice/app/invoice_writes.phs::InvoiceInsertBatch`.
+When field references are supported, retest passing the buffer directly through
+two successive 500-row batches before considering a narrower binder signature.
+
+## Nullable qualified invoice type in a field
+
+On v0.2 revision `2f4c1b4fd`, the PHP-flavor field declaration
+`public ?Omi\OpenM3\InvoiceProject\Invoice $source;` reports “Expected variable
+name”. The desired field holds an optional generated invoice. In
+`samples/invoice/app/invoice_data.phs::InvoiceData`, a file-local type import
+lets the field use `?AuthoredInvoice`. After upstream qualified type parsing
+changes, compile the fully qualified declaration and rerun the generated graph
+rollback and identity tests before simplifying the import.

@@ -1,0 +1,9 @@
+namespace Omi\OpenM3\InvoiceProject {
+#[openm3.required_paths(required: '', optional: '')]
+#[orm.table(name: 'InvoiceDeliveryNotes', id_sequence: '')]
+data class DeliveryNote {
+  public ?int $Id;
+  #[openm3.field(model_type: 'string', required: true, weak_ref: false, sub: false, indexed: false, not_null: false)]
+  public string $Text;
+}
+}

@@ -1,6 +1,7 @@
 {
   "name": "model",
   "sources": [
+    "app_root.phs",
     "definitions.phs",
     "json_reader.phs",
     "path_resolution.phs"

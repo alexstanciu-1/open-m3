@@ -1,4 +1,4 @@
-"""Usage: python3 tests/check_db_save.py SCPP_ROOT TOOLCHAIN_JSON INVOICE_BINARY"""
+"""Usage: python3 tests/check_db_save.py SCPP_ROOT TOOLCHAIN_JSON INVOICE_BINARY [MODEL_READER]"""
 import json
 from pathlib import Path
 import shutil
@@ -10,7 +10,7 @@ sample = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(sample / "bench"))
 from temporary_db import temporary_db
 
-compiler, toolchain, invoice = (Path(arg).resolve() for arg in sys.argv[1:])
+compiler, toolchain, invoice = (Path(arg).resolve() for arg in sys.argv[1:4])
 with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
     work = Path(directory)
     app = work / "app"
@@ -25,11 +25,14 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         module = Path(dependency["path"]) / "module.json"
         shutil.copy(entry.parent / module, app / module)
     (app / "module.json").write_text(json.dumps(manifest))
-    build = subprocess.run(["php", compiler / "compiler/main.php", "build", app,
-                            compiler / "build/clang/native-layout/facts.json", work / "generated",
-                            work / "native", toolchain], capture_output=True, text=True)
-    if build.returncode:
-        raise RuntimeError(build.stderr or build.stdout)
+    def compile_writer():
+        build = subprocess.run(["php", compiler / "compiler/main.php", "build", app,
+                                compiler / "build/clang/native-layout/facts.json", work / "generated",
+                                work / "native", toolchain], capture_output=True, text=True)
+        if build.returncode:
+            raise RuntimeError(build.stderr or build.stdout)
+
+    compile_writer()
     ddl = subprocess.check_output([invoice, r"Omi\OpenM3\InvoiceProject", "--sql"], cwd=sample, text=True)
     with temporary_db(work) as socket:
         subprocess.run(["mariadb", "--no-defaults", "-uroot", f"--socket={socket}"],
@@ -43,7 +46,7 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             grants.append(f"GRANT DELETE ON invoice_test.{table} TO 'child_delete'@'localhost'")
         subprocess.run(["mariadb", "--no-defaults", "-uroot", f"--socket={socket}"],
                        input=";".join(grants), text=True, check=True)
-        subprocess.run([work / "native/program", socket], cwd=sample, check=True)
+        subprocess.run([work / "native/program", socket], cwd=work, check=True)
 
         cli = ["mariadb", "--no-defaults", "-uroot", f"--socket={socket}", "-BN", "invoice_test"]
         def query(sql):
@@ -80,7 +83,7 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
 
         def edit(remove, add):
             return subprocess.run([work / "native/program", socket, "--edit-recipients", owner, str(remove), str(add)],
-                                  cwd=sample, capture_output=True, text=True)
+                                  cwd=work, capture_output=True, text=True)
 
         failed = edit(2, 999)
         assert failed.returncode and "Unknown Customer" in failed.stdout, failed
@@ -97,7 +100,7 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         assert restore.returncode == 0 and query(links_sql) == original_links, restore
         links = [row.split("\t") for row in query(links_sql)]
         assert len({owner for owner, customer in links if customer == "2"}) == 2
-        subprocess.run([work / "native/program", socket, "--delete-shared-customer"], cwd=sample, check=True)
+        subprocess.run([work / "native/program", socket, "--delete-shared-customer"], cwd=work, check=True)
         assert query("SELECT Id, Name FROM Customers ORDER BY Id") == ["1\tA", "3\tC"]
         assert query(links_sql) == [f"{owner}\t{customer}" for owner, customer in links if customer != "2"]
         assert invoice_rows() == before
@@ -112,7 +115,7 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
 
         def item_edit(remove, update, description):
             return subprocess.run([work / "native/program", socket, "--edit-items", owner, remove, update, description],
-                                  cwd=sample, capture_output=True, text=True)
+                                  cwd=work, capture_output=True, text=True)
 
         for remove, update, description, error in [
             (foreign_id, update_id, "New line", "incorrect owner"),
@@ -146,13 +149,13 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             (["--set-note", note_owner, "Call on arrival"], {f"{note_owner}\tCall on arrival"}),
             (["--remove-note", note_owner], set()),
         ]:
-            subprocess.run([work / "native/program", socket, *args], cwd=sample, check=True)
+            subprocess.run([work / "native/program", socket, *args], cwd=work, check=True)
             state = invoice_rows()
             assert set(state["InvoiceDeliveryNotes"]) == other_notes | expected
             assert state["Invoices"] == after["Invoices"] and state["InvoiceItems"] == after["InvoiceItems"]
             assert query(customers_sql) == customers and query(links_sql) == links_before
         missing = subprocess.run([work / "native/program", socket, "--set-note", "2147483647", "Missing owner"],
-                                 cwd=sample, text=True, capture_output=True)
+                                 cwd=work, text=True, capture_output=True)
         assert missing.returncode and "Unknown invoice" in missing.stdout
         assert invoice_rows() == after
         print("Verified adding, updating and explicitly removing one delivery note and rejecting a missing owner.")
@@ -164,12 +167,12 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         baseline_links = set(query(links_sql))
         baseline_customers = query(customers_sql)
         command = [work / "native/program", socket, "--edit-invoice", owner, keep_id, update_id]
-        rejected = subprocess.run([*command, "reject-test-note"], cwd=sample, capture_output=True, text=True)
+        rejected = subprocess.run([*command, "reject-test-note"], cwd=work, capture_output=True, text=True)
         assert rejected.returncode and "Save delivery notes" in rejected.stdout and "reject_note_text" in rejected.stdout, rejected
         assert invoice_rows() == baseline
         assert set(query(links_sql)) == baseline_links and query(customers_sql) == baseline_customers
 
-        subprocess.run([*command, "Updated delivery"], cwd=sample, check=True)
+        subprocess.run([*command, "Updated delivery"], cwd=work, check=True)
         committed = invoice_rows()
         def keyed(rows):
             return {parts[0]: parts for parts in (row.split("\t") for row in rows)}
@@ -208,7 +211,7 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         expected_notes = keyed(before["InvoiceDeliveryNotes"])
         customers = query(customers_sql)
 
-        output = subprocess.check_output([work / "native/program", socket, "--mixed-save"], cwd=sample, text=True)
+        output = subprocess.check_output([work / "native/program", socket, "--mixed-save"], cwd=work, text=True)
         measurements = [line.split() for line in output.splitlines()]
         created = [value for name, value in measurements if name == "created"]
         assert len(created) == len(set(created)) == 50 and not (set(created) & expected_parents.keys())
@@ -243,7 +246,7 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         print("Verified 50 new + 50 updated invoices, all child owners and 11 batched writes in one commit.")
 
         # The grouped fixture rolls two saves back, then retries the same objects.
-        result = subprocess.check_output([work / "native/program", socket, "--grouped-saves"], cwd=sample, text=True)
+        result = subprocess.check_output([work / "native/program", socket, "--grouped-saves"], cwd=work, text=True)
         first, second = result.splitlines()
         assert first != second
         grouped = invoice_rows()
@@ -260,16 +263,16 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         assert victim in keyed(grouped["Invoices"]) and victim in keyed(grouped["InvoiceDeliveryNotes"])
         assert any(row.split("\t")[1] == victim for row in grouped["InvoiceItems"])
         assert any(row.split("\t")[0] == victim for row in links)
-        subprocess.run([*command, "rollback"], cwd=sample, check=True)
+        subprocess.run([*command, "rollback"], cwd=work, check=True)
         assert invoice_rows() == grouped
         assert query(links_sql) == links and query(customers_sql) == customers
 
-        subprocess.run([work / "native/program", socket, "--caught-delete-failure", victim], cwd=sample, check=True)
+        subprocess.run([work / "native/program", socket, "--caught-delete-failure", victim], cwd=work, check=True)
         assert invoice_rows() == grouped
         assert query(links_sql) == links and query(customers_sql) == customers
         print("Verified caught parent DELETE denial rolls back the earlier save and restores deleted items.")
 
-        saved_id = subprocess.check_output([*command, "commit"], cwd=sample, text=True).strip()
+        saved_id = subprocess.check_output([*command, "commit"], cwd=work, text=True).strip()
         saved = invoice_rows()
         assert set(keyed(saved["Invoices"])) == (set(keyed(grouped["Invoices"])) - {victim}) | {saved_id}
         kept = [row for row in grouped["InvoiceItems"] if row.split("\t")[1] != victim]
@@ -283,7 +286,7 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         print("Verified grouped save/delete commit and full restoration after the last save failed.")
 
         before_nested = invoice_rows()
-        ids = subprocess.check_output([work / "native/program", socket, "--nested-groups"], cwd=sample, text=True)
+        ids = subprocess.check_output([work / "native/program", socket, "--nested-groups"], cwd=work, text=True)
         outer_id, inner_id = ids.splitlines()
         nested = invoice_rows()
         parents = set(nested["Invoices"]) - set(before_nested["Invoices"])
@@ -301,7 +304,7 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             ("--independent-inner-failure", "Committed outer", 2),
         ]:
             committed_id = subprocess.check_output([work / "native/program", socket, mode],
-                                                   cwd=sample, text=True).strip()
+                                                   cwd=work, text=True).strip()
             after = invoice_rows()
             parents = keyed(after["Invoices"])
             assert parents.pop(committed_id)[1] == invoice_number
@@ -316,14 +319,14 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         print("Verified independent commits and rollbacks in both directions on two connections.")
 
         propagated = subprocess.run([work / "native/program", socket, "--propagate-inner-failure"],
-                                    cwd=sample, capture_output=True, text=True)
+                                    cwd=work, capture_output=True, text=True)
         assert propagated.returncode == 1 and "reject_description" in propagated.stdout, propagated
         assert invoice_rows() == before
         assert query(links_sql) == links_before and query(customers_sql) == customers_before
         print("Verified an uncaught inner item error rolls back both connections and all their rows.")
 
         retry = subprocess.check_output([work / "native/program", socket, "--retry-inner-failure"],
-                                        cwd=sample, text=True)
+                                        cwd=work, text=True)
         outer_id, inner_id = retry.splitlines()
         assert outer_id != inner_id
         after = invoice_rows()
@@ -343,20 +346,78 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         print("Verified same-object retry on the same connections commits two invoices and all 503 item owners.")
 
         missing = subprocess.run([work / "native/program", socket, "--missing-quantity"],
-                                 cwd=sample, capture_output=True, text=True)
+                                 cwd=work, capture_output=True, text=True)
         assert missing.returncode == 1 and missing.stdout.strip() == "Missing App.Invoices.Items.Quantity", missing
         assert invoice_rows() == after
         assert query(links_sql) == links_before and query(customers_sql) == customers_before
         print("Verified missing App.Invoices.Items.Quantity rolls back the parent and first 500 items.")
 
-        # Change only the use-site model in a fresh process, keeping the binary and DB schema identical.
-        variant = work / "optional-quantity"
-        shutil.copytree(sample / "model", variant / "model")
-        app_json = variant / "model/app.json"
-        definition = json.loads(app_json.read_text())
-        del definition["properties"]["Invoices"]["properties"]
-        app_json.write_text(json.dumps(definition))
-        optional_id = subprocess.check_output([work / "native/program", socket, "--missing-quantity"],
-                                               cwd=variant, text=True).strip()
-        assert optional_id.isdecimal()
-        assert query(f"SELECT COUNT(*), COUNT(Quantity) FROM InvoiceItems WHERE InvoiceId={optional_id}") == ["501\t500"]
+        def authored_save():
+            value = subprocess.check_output([work / "native/program", socket, "--authored-graph"],
+                                            cwd=work, text=True).strip()
+            assert value.isdecimal(), value
+            return value
+
+        authored = authored_save()
+        assert query("SELECT Id FROM Invoices WHERE CustomerName='Authored graph'") == [authored]
+        assert query(f"SELECT Quantity,UnitPrice FROM InvoiceItems WHERE InvoiceId={authored}") == ["2.1250\tNULL"]
+        assert query(f"SELECT CustomerId FROM InvoiceRecipients WHERE InvoiceId={authored}") == ["1"]
+        assert query(f"SELECT Text FROM InvoiceDeliveryNotes WHERE Id={authored}") == ["Authored note"]
+        subprocess.run([work / "native/program", socket, "--delete-authored", authored], cwd=work, check=True)
+        assert invoice_rows() == after and query(links_sql) == links_before and query(customers_sql) == customers_before
+        print("Verified generated graph identity, duplicate rejection, retry, all relations and selective deletion.")
+
+        # Runtime JSON is not consulted. The required flag only changes after regenerating the writer.
+        variant = work / "variant"
+        variant.mkdir()
+        if len(sys.argv) > 4:
+            source = variant / "src"
+            shutil.copytree(sample / "src/model", source)
+            root = source / "app.model"
+            root.write_text(root.read_text().replace("Quantity: { required: true }", "Quantity: { required: false }"))
+            # Rebuild from changed physical names, including a quoted table identifier.
+            replacements = {"Invoices": "Bills", "InvoiceItems": "Bill`Lines", "Customers": "Accounts",
+                            "InvoiceRecipients": "BillLinks", "InvoiceDeliveryNotes": "Dispatch",
+                            "Invoice_Id_seq": "Bill_seq", "InvoiceId": "ParentBillId"}
+            for file in source.glob("*.model"):
+                if file == root:
+                    continue
+                text = file.read_text()
+                for old, new in replacements.items():
+                    text = text.replace(f'"{old}"', f'"{new}"')
+                file.write_text(text.replace("    InvoiceId: {", "    ParentBillId: {"))
+            invoice_model = source / "invoice.model"
+            invoice_model.write_text(invoice_model.read_text().replace("    Number: {", '    Memo: { type: "string" },\n    Number: {'))
+            fixture = app / manifest["entry"]
+            fixture.write_text(fixture.read_text().replace('$invoice->Number = "Reflected";',
+                                                           '$invoice->Memo = "Added by reflection";\n    $invoice->Number = "Reflected";'))
+            def ident(name):
+                return "`" + name.replace("`", "``") + "`"
+            query("RENAME TABLE " + ", ".join(f"{ident(old)} TO {ident(new)}" for old, new in replacements.items()
+                                              if old != "InvoiceId"))
+            query("ALTER TABLE Bills MODIFY COLUMN Id INT NOT NULL DEFAULT (NEXT VALUE FOR Bill_seq), ADD COLUMN Memo VARCHAR(255)")
+            query("ALTER TABLE `Bill``Lines` CHANGE InvoiceId ParentBillId INT NOT NULL")
+            subprocess.run([sys.executable, sample / "refresh_writer.py", Path(sys.argv[4]).resolve(), compiler,
+                            "--models", source, "--output", app / "samples/invoice/generated"], check=True)
+            compile_writer()
+            optional = subprocess.run([work / "native/program", socket, "--missing-quantity"],
+                                      cwd=variant, text=True, capture_output=True)
+            assert optional.returncode == 0, optional
+            optional_id = optional.stdout.strip()
+            assert optional_id.isdecimal()
+            assert query(f"SELECT COUNT(*), COUNT(Quantity) FROM `Bill``Lines` WHERE ParentBillId={optional_id}") == ["501\t500"]
+            authored = authored_save()
+            assert query(f"SELECT Memo FROM Bills WHERE Id={authored}") == ["Added by reflection"]
+            assert query(f"SELECT Quantity FROM `Bill``Lines` WHERE ParentBillId={authored}") == ["2.1250"]
+            line, = query(f"SELECT Id FROM `Bill``Lines` WHERE ParentBillId={authored}")
+            query(f"INSERT INTO `Bill``Lines` (ParentBillId,Description) VALUES ({authored},'remove')")
+            remove, = query(f"SELECT MAX(Id) FROM `Bill``Lines` WHERE ParentBillId={authored}")
+            subprocess.run([work / "native/program", socket, "--edit-invoice", authored, remove, line, "New note"],
+                           cwd=work, check=True)
+            assert query(f"SELECT Number FROM Bills WHERE Id={authored}") == ["INV-revised"]
+            assert query(f"SELECT Quantity FROM `Bill``Lines` WHERE ParentBillId={authored} ORDER BY Id") == ["7.5000", "1.0000"]
+            assert query(f"SELECT Text FROM Dispatch WHERE Id={authored}") == ["New note"]
+            assert query(f"SELECT CustomerId FROM BillLinks WHERE InvoiceId={authored}") == ["3"]
+            subprocess.run([work / "native/program", socket, "--delete-authored", authored], cwd=work, check=True)
+            assert query(f"SELECT COUNT(*) FROM BillLinks WHERE InvoiceId={authored}") == ["0"]
+            print("Verified regenerated path overrides, renamed storage, sequence, owner column and all write shapes.")

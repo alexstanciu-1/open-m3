@@ -11,7 +11,9 @@ if (count($args) !== 2 && !$sql && !$sync && !$write && !$sequence && !$resolve)
 }
 $model_namespace string = $args[1];
 try {
-    $types = load_invoice_models($model_namespace);
+    $types hash<ModelDefinition,string> = [];
+    if ($write || $sequence) { $types = reflected_invoice_models($model_namespace); }
+    else { $types = load_invoice_models($model_namespace); }
     if ($resolve) {
         for ($i = 3; $i < count($args); $i += 1) {
             $field = resolve_model_path($types, $args[$i]);

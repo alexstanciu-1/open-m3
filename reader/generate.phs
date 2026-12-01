@@ -112,16 +112,54 @@ function generate_model(string $model, string $source, string $metadata, string 
     $jsNamespace = "namespace " . implode(".", $parts) . " {\n";
     $namespace = $jsNamespace;
     if ($php) $namespace = "namespace " . $ns . " {\n";
+    $app_root = $php && $name === "App";
+    if ($app_root) $namespace .= "use OpenM3\\Model\\AppRoot;\n";
     $out->write($namespace, $ns,
         origin_offset($nsMember, "start"), origin_offset($nsMember, "end"), false);
     $nameMember json_node = json_node_member($root, "name");
+    if ($php) {
+        $required vector<string> = [];
+        $optional vector<string> = [];
+        foreach ($definition->required_overrides as $path_key => $flag) {
+            foreach (explode(".", $path_key) as $segment) {
+                if ($segment === "" || !model_identifier($segment)) {
+                    throw new Exception("Invalid refinement path $name.$path_key");
+                }
+            }
+            if ($flag) $required[] = $path_key;
+            else $optional[] = $path_key;
+        }
+        $out->write("#[openm3.required_paths(required: " . attribute_string(implode(" ", $required)) .
+            ", optional: " . attribute_string(implode(" ", $optional)) . ")]\n", $name,
+            origin_offset($nameMember, "start"), origin_offset($nameMember, "end"), false);
+    }
     if ($php && $definition->table !== "") {
         $storage json_node = json_node_member($root, "storage");
         $out->write("#[orm.table(name: " . attribute_string($definition->table) . ", id_sequence: " .
             attribute_string($definition->id_sequence) . ")]\n", $name, origin_offset($storage, "key"), origin_offset($storage, "end"), false);
     }
-    $out->write("data class " . $name . " {\n", $name,
+    $class_head = "data class " . $name;
+    if ($app_root) $class_head .= " implements AppRoot";
+    $out->write($class_head . " {\n", $name,
         origin_offset($nameMember, "start"), origin_offset($nameMember, "end"), false);
+    if ($definition->table !== "" && !hash_contains($definition->properties, "Id")) {
+        $identity = "  Id: nullable<int>;\n";
+        if ($php) $identity = "  public ?int \$Id;\n";
+        $out->write($identity, $name . ".Id", origin_offset($nameMember, "start"), origin_offset($nameMember, "end"), false);
+    }
+    if ($php && $definition->table !== "" && $definition->id_sequence !== "" && !hash_contains($definition->properties, "Id")) {
+        $out->code .= '  private bool $orm_insert_pending = false;
+  public function orm_claim_insert(): bool {
+    if ($this->orm_insert_pending || $this->Id !== null) { return false; }
+    $this->orm_insert_pending = true;
+    return true;
+  }
+  public function orm_finish_insert(?int $id): void {
+    $this->Id = $id;
+    $this->orm_insert_pending = false;
+  }
+';
+    }
     $properties = member_value($root, "properties");
     foreach ($definition->properties as $key => $property) {
         if (!model_identifier($key)) throw new Exception("Expected a model property name");

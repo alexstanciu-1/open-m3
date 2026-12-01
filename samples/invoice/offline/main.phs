@@ -1,0 +1,24 @@
+$args = cli_arguments();
+if (count($args) < 2 || count($args) > 4) {
+    echo "usage: schema-preview NAMESPACE [--sql | --resolve PATH]\n";
+    return 2;
+}
+try {
+    $types = reflected_invoice_models($args[1]);
+    if (count($args) === 2) {
+        echo describe_schema(intended_schema($types));
+    } else if (count($args) === 3 && $args[2] === "--sql") {
+        echo mysql_ddl(intended_schema($types));
+    } else if (count($args) === 4 && $args[2] === "--resolve") {
+        $field = resolve_model_path($types, $args[3]);
+        $required = "false";
+        if ($field->required) $required = "true";
+        echo $field->path, " -> ", $field->declaring_type, ".", $field->name, " ", $field->declaration->type, " required=", $required, "\n";
+    } else {
+        return 2;
+    }
+} catch (Exception $e) {
+    echo $e->get_message(), "\n";
+    return 1;
+}
+return 0;

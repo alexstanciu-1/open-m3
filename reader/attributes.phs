@@ -4,6 +4,11 @@ namespace OpenM3\Reflection {
         public string $name;
         public string $id_sequence;
     }
+    #[reflection.attribute(name: "openm3.required_paths", target: "model")]
+    data struct RequiredPaths {
+        public string $required;
+        public string $optional;
+    }
     #[reflection.attribute(name: "openm3.field", target: "property")]
     data struct Field {
         public string $model_type;

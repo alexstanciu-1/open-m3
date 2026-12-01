@@ -1,15 +1,17 @@
+use OpenM3\Model\AppRoot;
+use Omi\OpenM3\InvoiceProject\App as AuthoredApp;
+use Omi\OpenM3\InvoiceProject\Invoice as AuthoredInvoice;
+
 function execute_create_batch(mysqli $db, string $table, vector<string> $columns,
-    string $row_types, int $rows, dynamic $bindings, bool $keep_existing_link = false): void {
-    $on_duplicate = "";
-    if ($keep_existing_link) {
-        $on_duplicate = " ON DUPLICATE KEY UPDATE `CustomerId`=VALUES(`CustomerId`)";
-    }
+    string $row_types, int $rows, dynamic $bindings, string $on_duplicate = ""): void {
     execute_bound_write($db, insert_batch_sql($table, $columns, $rows, $on_duplicate),
         str_repeat($row_types, $rows), $bindings, "Insert $table");
 }
 
 function allocate_invoice_ids(mysqli $db, int $count): hash<int,int> {
-    $result = $db->query(allocation_sql("Invoice_Id_seq", $count));
+    $sequence = InvoiceWriteModel::get()->sequence;
+    if ($sequence === "") { throw new Exception("Missing Id sequence at App.Invoices"); }
+    $result = $db->query(allocation_sql($sequence, $count));
     if ($db->errno !== 0) { throw new Exception("Allocate invoice IDs: " . $db->error); }
     $rows mysqli_result = $result;
     $ids hash<int,int> = [];
@@ -35,82 +37,102 @@ function resolved_text_binding(ResolvedProperty $field, ?string $value): dynamic
     return $text;
 }
 
-function insert_invoice_graph(mysqli $db, AppData $data, hash<int,int> $ids): void {
-    $model = InvoiceWriteModel::get();
-    $invoices = $data->Invoices;
-    $columns vector<string> = ["`Id`", "`Number`", "`CustomerName`", "`IssueDate`", "`DueDate`", "`TaxRate`"];
-    $values dynamic = [];
-    $n = 0;
-    $slot = 0;
-    foreach ($invoices as $invoice) {
-        $slot += 1;
-        $values[] = $ids[$slot];
-        $values[] = $invoice->Number;
-        $values[] = $invoice->CustomerName;
-        $values[] = resolved_text_binding($model->invoice["IssueDate"], $invoice->IssueDate);
-        $values[] = resolved_text_binding($model->invoice["DueDate"], $invoice->DueDate);
-        $values[] = resolved_text_binding($model->invoice["TaxRate"], $invoice->TaxRate);
-        $n += 1;
-        if ($n === 500 || $slot === count($invoices)) {
-            execute_create_batch($db, "Invoices", $columns, "isssss", $n, $values);
-            $n = 0;
-            $values = [];
-        }
+// One buffer per table. Generated scalar binders append directly to its bindings.
+class InvoiceInsertBatch {
+    private string $table;
+    private vector<string> $columns;
+    private string $row_types;
+    private int $rows = 0;
+    public dynamic $values;
+
+    public function __construct(string $table, vector<string> $columns) {
+        $this->table = $table;
+        $this->columns = $columns;
+        $this->row_types = "i" . str_repeat("s", count($columns) - 1);
+        $this->values = [];
     }
-    $item_columns vector<string> = ["`InvoiceId`", "`Description`", "`Quantity`", "`UnitPrice`"];
+
+    public function finish_row(mysqli $db): void {
+        $this->rows += 1;
+        if ($this->rows === 500) { $this->flush($db); }
+    }
+
+    public function flush(mysqli $db): void {
+        if ($this->rows === 0) { return; }
+        execute_create_batch($db, $this->table, $this->columns, $this->row_types, $this->rows, $this->values);
+        $this->rows = 0;
+        $this->values = [];
+    }
+}
+
+function insert_invoice_graph(mysqli $db, vector<InvoiceData> $invoices, hash<int,int> $ids): void {
+    $model = InvoiceWriteModel::get();
+    $parents = new InvoiceInsertBatch($model->invoice_table, InvoiceWriteFields::columns("Id"));
     $slot = 0;
     foreach ($invoices as $invoice) {
         $slot += 1;
+        $parents->values[] = $ids[$slot];
+        $invoice->bind_fields($model->invoice, $parents);
+        $parents->finish_row($db);
+    }
+    $parents->flush($db);
+    $items = new InvoiceInsertBatch($model->item_table, InvoiceItemWriteFields::columns($model->owner_column));
+    $scratch = new InvoiceItemData("");
+    $slot = 0;
+    foreach ($invoices as $invoice) {
+        $slot += 1;
+        $id = $ids[$slot];
         foreach ($invoice->Items as $item) {
-            $values[] = $ids[$slot];
-            $values[] = $item->Description;
-            $values[] = resolved_text_binding($model->item["Quantity"], $item->Quantity);
-            $values[] = resolved_text_binding($model->item["UnitPrice"], $item->UnitPrice);
-            $n += 1;
-            if ($n === 500) {
-                execute_create_batch($db, "InvoiceItems", $item_columns, "isss", $n, $values);
-                $n = 0;
-                $values = [];
+            $items->values[] = $id;
+            $item->bind_fields($model->item, $items);
+            $items->finish_row($db);
+        }
+        $source = $invoice->source;
+        if ($source !== null) {
+            foreach ($source->Items as $line) {
+                if ($line->Id !== null) { throw new Exception("Expected a new item at App.Invoices.Items"); }
+                $scratch->copy_fields($line);
+                $items->values[] = $id;
+                $scratch->bind_fields($model->item, $items);
+                $items->finish_row($db);
             }
         }
     }
-    if ($n > 0) { execute_create_batch($db, "InvoiceItems", $item_columns, "isss", $n, $values); }
+    $items->flush($db);
 }
 
 // Hold a shared row lock on every existing customer through commit. The IN list
 // contains only decimal strings produced from typed integer IDs.
 function insert_recipients(mysqli $db, hash<bool,int> $customers, int $rows, dynamic $values, bool $keep_existing = false): void {
+    $model = InvoiceWriteModel::get();
     $keys vector<string> = [];
     foreach ($customers as $key => $present) { $keys[] = (string)$key; }
-    $query = $db->query(reference_lock_sql("Customers", $keys));
+    $query = $db->query(reference_lock_sql($model->customer_table, $keys));
     if ($db->errno !== 0) { throw new Exception($db->error); }
     $result mysqli_result = $query;
     if ($result->num_rows !== count($keys)) { throw new Exception("Unknown Customer Id at App.Invoices.Recipients"); }
-    $columns vector<string> = ["`InvoiceId`", "`CustomerId`"];
-    execute_create_batch($db, "InvoiceRecipients", $columns, "ii", $rows, $values, $keep_existing);
+    $target = mysql_identifier($model->link_target);
+    $columns vector<string> = [mysql_identifier($model->link_owner), $target];
+    $duplicate = "";
+    if ($keep_existing) { $duplicate = " ON DUPLICATE KEY UPDATE $target=VALUES($target)"; }
+    execute_create_batch($db, $model->junction, $columns, "ii", $rows, $values, $duplicate);
 }
 
-function insert_invoice_relations(mysqli $db, AppData $data, hash<int,int> $ids): void {
-    $note_columns vector<string> = ["`Id`", "`Text`"];
-    $notes dynamic = [];
+function insert_invoice_relations(mysqli $db, vector<InvoiceData> $invoices, hash<int,int> $ids): void {
+    $model = InvoiceWriteModel::get();
+    $notes = new InvoiceInsertBatch($model->note_table, DeliveryNoteWriteFields::columns($model->note_key));
     $links dynamic = [];
     $customers hash<bool,int> = [];
-    $note_count = 0;
     $link_count = 0;
     $slot = 0;
-    foreach ($data->Invoices as $invoice) {
+    foreach ($invoices as $invoice) {
         $slot += 1;
         $id = $ids[$slot];
         $note = $invoice->DeliveryNote;
         if ($note !== null) {
-            $notes[] = $id;
-            $notes[] = $note->Text;
-            $note_count += 1;
-            if ($note_count === 500) {
-                execute_create_batch($db, "InvoiceDeliveryNotes", $note_columns, "is", $note_count, $notes);
-                $notes = [];
-                $note_count = 0;
-            }
+            $notes->values[] = $id;
+            $note->bind_fields($model->note, $notes);
+            $notes->finish_row($db);
         }
         foreach ($invoice->RecipientIds as $customer) {
             $customers[$customer] = true;
@@ -125,19 +147,21 @@ function insert_invoice_relations(mysqli $db, AppData $data, hash<int,int> $ids)
             }
         }
     }
-    if ($note_count > 0) { execute_create_batch($db, "InvoiceDeliveryNotes", $note_columns, "is", $note_count, $notes); }
+    $notes->flush($db);
     if ($link_count > 0) { insert_recipients($db, $customers, $link_count, $links); }
 }
 
 
 function remove_recipient_links(mysqli $db, vector<string> $pairs): void {
-    $sql = "DELETE FROM InvoiceRecipients WHERE (InvoiceId, CustomerId) IN (" . implode(",", $pairs) . ")";
+    $model = InvoiceWriteModel::get();
+    $sql = "DELETE FROM " . mysql_identifier($model->junction) . " WHERE (" . mysql_identifier($model->link_owner)
+        . "," . mysql_identifier($model->link_target) . ") IN (" . implode(",", $pairs) . ")";
     $db->query($sql);
     if ($db->errno !== 0) { throw new Exception("Remove invoice recipients: " . $db->error); }
 }
 
 function lock_edit_invoices(mysqli $db, vector<string> $owners, string $operation): void {
-    $query = $db->query("SELECT Id FROM Invoices WHERE Id IN (" . implode(",", $owners) . ") ORDER BY Id FOR UPDATE");
+    $query = $db->query("SELECT Id FROM " . mysql_identifier(InvoiceWriteModel::get()->invoice_table) . " WHERE Id IN (" . implode(",", $owners) . ") ORDER BY Id FOR UPDATE");
     if ($db->errno !== 0) { throw new Exception($db->error); }
     $locked mysqli_result = $query;
     if ($locked->num_rows !== count($owners)) { throw new Exception("Unknown invoice in $operation"); }
@@ -157,7 +181,7 @@ function apply_invoice_numbers(mysqli $db, hash<string,int> $numbers): void {
         $processed += 1;
         if (count($owners) < 500 && $processed < count($numbers)) { continue; }
         lock_edit_invoices($db, $owners, "invoice number edit");
-        $sql = "UPDATE Invoices SET `Number` = CASE Id " . implode(" ", $cases)
+        $sql = "UPDATE " . mysql_identifier(InvoiceWriteModel::get()->invoice_table) . " SET `Number` = CASE Id " . implode(" ", $cases)
             . " END WHERE Id IN (" . implode(",", $owners) . ")";
         execute_bound_write($db, $sql, str_repeat("s", count($owners)), $values, "Update invoice numbers");
         $owners = [];
@@ -169,7 +193,8 @@ function apply_invoice_numbers(mysqli $db, hash<string,int> $numbers): void {
 function apply_delivery_note_edits(mysqli $db, hash<DeliveryNoteEdit,int> $edits): void {
     $owners vector<string> = [];
     $removals vector<string> = [];
-    $columns vector<string> = ["`Id`", "`Text`"];
+    $model = InvoiceWriteModel::get();
+    $columns vector<string> = [mysql_identifier($model->note_key), "`Text`"];
     $values dynamic = [];
     $writes = 0;
     $processed = 0;
@@ -189,11 +214,11 @@ function apply_delivery_note_edits(mysqli $db, hash<DeliveryNoteEdit,int> $edits
         if (count($owners) < 500 && $processed < count($edits)) { continue; }
         lock_edit_invoices($db, $owners, "delivery note edit");
         if (count($removals) > 0) {
-            $db->query("DELETE FROM InvoiceDeliveryNotes WHERE Id IN (" . implode(",", $removals) . ")");
+            $db->query("DELETE FROM " . mysql_identifier($model->note_table) . " WHERE " . mysql_identifier($model->note_key) . " IN (" . implode(",", $removals) . ")");
             if ($db->errno !== 0) { throw new Exception("Remove delivery notes: " . $db->error); }
         }
         if ($writes > 0) {
-            $sql = insert_batch_sql("InvoiceDeliveryNotes", $columns, $writes, " ON DUPLICATE KEY UPDATE `Text`=VALUES(`Text`)");
+            $sql = insert_batch_sql($model->note_table, $columns, $writes, " ON DUPLICATE KEY UPDATE `Text`=VALUES(`Text`)");
             execute_bound_write($db, $sql, str_repeat("is", $writes), $values, "Save delivery notes");
         }
         $owners = [];
@@ -264,6 +289,14 @@ function invoice_delete_ids(Schema $schema, string $collection, vector<InvoiceDa
     return $ids;
 }
 
+function invoice_save_command(AppRoot $input): AppData {
+    if ($input instanceof AppData) { return object_cast($input, AppData::class); }
+    if (!($input instanceof AuthoredApp)) { throw new Exception("Expected the invoice App root"); }
+    $data = new AppData();
+    $data->graph = object_cast($input, AuthoredApp::class);
+    return $data;
+}
+
 class Orm {
     public static function db_delete(mysqli $connection, Schema $schema, string $collection, vector<int> $ids): void {
         if (count($ids) === 0) {
@@ -279,12 +312,20 @@ class Orm {
         Orm::db_delete($connection, $schema, $collection, invoice_delete_ids($schema, $collection, $invoices));
     }
 
-    public static function db_save(mysqli $connection, AppData $data): void {
-        $count = count($data->Invoices);
-        if ($count === 0 && count($data->InvoiceNumbers) === 0 && count($data->RecipientEdits) === 0
-            && count($data->ItemEdits) === 0 && count($data->DeliveryNoteEdits) === 0) { return; }
-        q_transaction($connection, function(OrmTransaction $tx) use ($data): void {
-            $tx->db_save($data);
+    public static function db_delete_records(mysqli $connection, vector<AuthoredInvoice> $invoices): void {
+        q_transaction($connection, function(OrmTransaction $tx) use ($invoices): void {
+            $tx->db_delete_records($invoices);
+        });
+    }
+
+    public static function db_save(mysqli $connection, AppRoot $input): void {
+        if ($input instanceof AppData) {
+            $data = object_cast($input, AppData::class);
+            if ($data->graph === null && count($data->Invoices) === 0 && count($data->InvoiceNumbers) === 0
+                && count($data->RecipientEdits) === 0 && count($data->ItemEdits) === 0 && count($data->DeliveryNoteEdits) === 0) { return; }
+        }
+        q_transaction($connection, function(OrmTransaction $tx) use ($input): void {
+            $tx->db_save($input);
         });
     }
 }
@@ -323,20 +364,39 @@ class OrmTransaction {
         });
     }
 
-    public function db_save(AppData $data): void {
+    public function db_delete_records(vector<AuthoredInvoice> $invoices): void {
+        $this->transaction->execute(function(mysqli $db) use ($invoices): void {
+            $ids vector<int> = [];
+            foreach ($invoices as $invoice) {
+                $id = $invoice->Id;
+                if ($id === null) { throw new Exception("Unsaved invoice at App.Invoices"); }
+                $ids[] = $id;
+            }
+            delete_graph_rows($db, InvoiceWriteModel::get()->schema, "Invoices", $ids);
+        });
+    }
+
+    public function db_save(AppRoot $input): void {
         $tx = $this->transaction;
-        $tx->execute(function(mysqli $db) use ($tx, $data): void {
-            $count = count($data->Invoices);
+        $tx->execute(function(mysqli $db) use ($tx, $input): void {
+            $data = invoice_save_command($input);
+            $invoices = $data->Invoices;
+            $graph = $data->graph;
+            if ($graph !== null) {
+                if (count($graph->Customers) !== 0) { throw new Exception("Customer creates are unsupported at App.Customers"); }
+                foreach ($graph->Invoices as $record) { $invoices[] = invoice_create_input($record); }
+            }
+            $count = count($invoices);
             if ($count > 0) {
                 $batch = new PendingInvoices();
                 $tx->on_finish(function(bool $committed) use ($batch): void { $batch->finish($committed); });
-                foreach ($data->Invoices as $invoice) {
+                foreach ($invoices as $invoice) {
                     if (!$invoice->claim_create_slot()) { throw new Exception("Create requires distinct unsaved invoices"); }
                     $batch->pending[] = $invoice;
                 }
                 $ids = allocate_invoice_ids($db, $count);
-                insert_invoice_graph($db, $data, $ids);
-                insert_invoice_relations($db, $data, $ids);
+                insert_invoice_graph($db, $invoices, $ids);
+                insert_invoice_relations($db, $invoices, $ids);
                 for ($slot = 1; $slot <= $count; $slot += 1) { $batch->allocated[] = $ids[$slot]; }
             }
             apply_invoice_numbers($db, $data->InvoiceNumbers);

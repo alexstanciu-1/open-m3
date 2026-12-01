@@ -1,3 +1,9 @@
+use Omi\OpenM3\InvoiceProject\App as AuthoredApp;
+use Omi\OpenM3\InvoiceProject\Invoice as AuthoredInvoice;
+use Omi\OpenM3\InvoiceProject\Customer as AuthoredCustomer;
+use Omi\OpenM3\InvoiceProject\InvoiceItem as AuthoredInvoiceItem;
+use Omi\OpenM3\InvoiceProject\DeliveryNote as AuthoredDeliveryNote;
+
 // The test runner creates the schema and a CHECK constraint for the late failure.
 function invoice_graph(int $count, int $items): AppData {
     $data = new AppData();
@@ -18,6 +24,8 @@ function mixed_invoice_save(mysqli $db): void {
     $rows mysqli_result = $db->query("SELECT InvoiceId, MIN(Id), MAX(Id) FROM InvoiceItems WHERE InvoiceId BETWEEN 200001 AND 200050 GROUP BY InvoiceId ORDER BY InvoiceId DESC");
     if ($rows->num_rows !== 50) { throw new Exception("Expected 50 existing graphs"); }
     $data = new AppData();
+    $graph = new AuthoredApp();
+    $data->graph = $graph;
     for ($slot = 1; $slot <= 50; $slot += 1) {
         $row = $rows->fetch_row();
         $owner int = $row[0];
@@ -37,18 +45,27 @@ function mixed_invoice_save(mysqli $db): void {
         $data->RecipientEdits[] = new InvoiceRecipientEdit($owner, [1], [1000 + $i]);
         $data->set_delivery_note($owner, "Edited note " . (string)$i);
 
-        $invoice = new InvoiceData("Shared number", "Mixed new " . (string)$slot);
+        $invoice = new AuthoredInvoice();
+        $invoice->Number = "Shared number";
+        $invoice->CustomerName = "Mixed new " . (string)$slot;
         for ($j = 1; $j <= 3; $j += 1) {
-            $added = new InvoiceItemData("New line " . (string)$slot . "/" . (string)$j);
-            $added->Quantity = "1.0000";
-            $invoice->Items[] = $added;
+            $line = new AuthoredInvoiceItem();
+            $line->Description = "New line " . (string)$slot . "/" . (string)$j;
+            $line->Quantity = 1.0;
+            $invoice->Items[] = $line;
         }
-        $invoice->RecipientIds = [1, 2000 + $slot];
-        $invoice->DeliveryNote = new DeliveryNoteData("New note " . (string)$slot);
-        $data->Invoices[] = $invoice;
+        foreach ([1, 2000 + $slot] as $customer_id) {
+            $ref = new AuthoredCustomer();
+            $ref->Id = $customer_id;
+            $invoice->Recipients[] = $ref;
+        }
+        $note = new AuthoredDeliveryNote();
+        $note->Text = "New note " . (string)$slot;
+        $invoice->DeliveryNote = $note;
+        $graph->Invoices[] = $invoice;
     }
     Orm::db_save($db, $data);
-    foreach ($data->Invoices as $invoice) {
+    foreach ($graph->Invoices as $invoice) {
         $id int = $invoice->Id;
         echo "created ", (string)$id, "\n";
     }
@@ -295,13 +312,52 @@ function independent_inner_failure(mysqli $db, string $socket, string $mode): vo
     echo (string)$id, "\n";
 }
 
+function authored_invoice_save(mysqli $db): void {
+    $graph = new AuthoredApp();
+    $invoice = new AuthoredInvoice();
+    $invoice->Number = "Reflected";
+    $invoice->CustomerName = "Authored graph";
+    $line = new AuthoredInvoiceItem();
+    $line->Description = "Authored item";
+    $line->Quantity = 2.125;
+    $invoice->Items[] = $line;
+    $note = new AuthoredDeliveryNote();
+    $note->Text = "Authored note";
+    $invoice->DeliveryNote = $note;
+    $recipient = new AuthoredCustomer();
+    $recipient->Id = 1;
+    $invoice->Recipients[] = $recipient;
+    $graph->Invoices[] = $invoice;
+    $failed = false;
+    try {
+        q_transaction($db, function(OrmTransaction $tx) use ($graph, $invoice): void {
+            $tx->db_save($graph);
+            if ($invoice->Id !== null) { throw new Exception("Published an uncommitted Id"); }
+            $tx->db_save($graph);
+        });
+    } catch (Exception $e) { $failed = str_contains($e->get_message(), "distinct unsaved"); }
+    if (!$failed || $invoice->Id !== null) { throw new Exception("Generated rollback failed"); }
+    Orm::db_save($db, $graph);
+    $id int = $invoice->Id;
+    echo (string)$id, "\n";
+}
+
 $args = cli_arguments();
 $socket string = $args[1];
 $db = new mysqli("localhost", "root", "", "invoice_test", 0, $socket);
 try {
     if ($db->connect_errno !== 0) { throw new Exception($db->connect_error); }
-    $types = load_invoice_models("Omi\\OpenM3\\InvoiceProject");
-    $schema = intended_schema($types);
+    $schema = InvoiceWriteModel::get()->schema;
+    if (count($args) === 3 && $args[2] === "--authored-graph") {
+        authored_invoice_save($db);
+        return 0;
+    }
+    if (count($args) === 4 && $args[2] === "--delete-authored") {
+        $record = new AuthoredInvoice();
+        $record->Id = (int)$args[3];
+        Orm::db_delete_records($db, [$record]);
+        return 0;
+    }
     if (count($args) === 3 && $args[2] === "--delete-shared-customer") {
         Orm::db_delete($db, $schema, "Customers", [2]);
         return 0;

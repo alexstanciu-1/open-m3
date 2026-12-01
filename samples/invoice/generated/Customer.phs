@@ -1,0 +1,13 @@
+namespace Omi\OpenM3\InvoiceProject {
+#[openm3.required_paths(required: '', optional: '')]
+#[orm.table(name: 'Customers', id_sequence: '')]
+data class Customer {
+  public ?int $Id;
+  #[openm3.field(model_type: 'string', required: true, weak_ref: false, sub: false, indexed: false, not_null: false)]
+  public string $Name;
+  #[openm3.field(model_type: 'string', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
+  public nullable<string> $Email;
+  #[openm3.field(model_type: 'string', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
+  public nullable<string> $TaxId;
+}
+}
