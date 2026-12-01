@@ -1,0 +1,17 @@
+{
+  "name": "model",
+  "sources": [
+    "definitions.phs",
+    "json_reader.phs",
+    "path_resolution.phs"
+  ],
+  "general_api": true,
+  "dependencies": {
+    "runtime": {
+      "modules": [
+        "json",
+        "filesystem"
+      ]
+    }
+  }
+}

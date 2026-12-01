@@ -1,0 +1,203 @@
+class SchemaColumn {
+    public string $sql_type;
+    public bool $primary;
+    public bool $implicit;
+    public bool $indexed;
+    public bool $auto_increment;
+    public string $sequence;
+    public bool $not_null;
+
+    public function __construct(string $sql_type, bool $primary, bool $implicit, bool $not_null) {
+        $this->sql_type = $sql_type;
+        $this->primary = $primary;
+        $this->implicit = $implicit;
+        $this->indexed = false;
+        $this->sequence = "";
+        $this->auto_increment = $implicit;
+        $this->not_null = $primary || $not_null;
+    }
+}
+
+// The containing table and hash key identify the child table and owner column.
+class SchemaRelation {
+    public string $path;
+    public string $parent_table;
+    public string $parent_column;
+
+    public function __construct(string $path, string $parent_table, string $parent_column) {
+        $this->path = $path;
+        $this->parent_table = $parent_table;
+        $this->parent_column = $parent_column;
+    }
+}
+
+class SchemaTable {
+    public vector<string> $pair_key;
+    public string $model_name;
+    public hash<SchemaColumn,string> $columns;
+    public hash<SchemaRelation,string> $relations;
+
+    public function __construct(string $model_name, hash<SchemaColumn,string> $columns) {
+        $this->model_name = $model_name;
+        $this->columns = $columns;
+        $this->relations = [];
+        $this->pair_key = [];
+    }
+}
+
+class Schema {
+    public hash<SchemaTable,string> $tables;
+    public hash<string,string> $paths;
+    public hash<string,string> $roots;
+
+    public function __construct() {
+        $this->tables = [];
+        $this->paths = [];
+        $this->roots = [];
+    }
+}
+
+// SQL types used by the invoice sample.
+function column_type(string $type, string $path): string {
+    if ($type === "integer" || $type === "int") { return "INT"; }
+    if ($type === "string") { return "VARCHAR(255)"; }
+    if ($type === "date") { return "DATE"; }
+    if ($type === "float") { return "DECIMAL(20,4)"; }
+    throw new Exception("Unsupported scalar type $type at $path");
+}
+
+function table_columns(ModelDefinition $model, string $path): hash<SchemaColumn,string> {
+    $columns hash<SchemaColumn,string> = [];
+    if (!hash_contains($model->properties, "Id")) {
+        $columns["Id"] = new SchemaColumn("INT", true, true, true);
+    }
+    foreach ($model->properties as $key => $property) {
+        if ($property->is_list || $property->shared_key !== "") {
+            if ($key === "Id") { throw new Exception("Expected a scalar at $path.Id"); }
+            continue;
+        }
+        if ($property->owner_column !== "") { throw new Exception("Expected a collection at $path.$key"); }
+        $sql = column_type($property->type, "$path.$key");
+        $column = new SchemaColumn($sql, $key === "Id", false, $property->storage_notnull);
+        $column->indexed = $property->indexed;
+        $columns[$key] = $column;
+    }
+    if ($model->id_sequence !== "") {
+        $id = $columns["Id"];
+        if ($id->sql_type !== "INT") { throw new Exception("Expected integer sequence key at $path.Id"); }
+        $id->sequence = $model->id_sequence;
+        $id->auto_increment = false;
+    }
+    return $columns;
+}
+
+function add_relation(Schema $schema, string $parent_name, string $child_name, string $owner, string $path): void {
+    if ($owner === "") { throw new Exception("Missing storage.oneToMany at $path"); }
+    $parent = $schema->tables[$parent_name];
+    $child = $schema->tables[$child_name];
+    if (!hash_contains($child->columns, $owner)) {
+        throw new Exception("$path: storage.oneToMany names missing property $path.$owner on $child_name");
+    }
+    $column = $child->columns[$owner];
+    $id = $parent->columns["Id"];
+    if ($column->implicit || $column->sql_type !== $id->sql_type) {
+        throw new Exception("$path.$owner must be a declared column matching the parent Id");
+    }
+    if (hash_contains($child->relations, $owner)) {
+        $existing = $child->relations[$owner];
+        if ($existing->parent_table !== $parent_name) {
+            throw new Exception("Conflicting owner for $child_name.$owner at $path and " . $existing->path);
+        }
+        return;
+    }
+    $column->indexed = true;
+    $child->relations[$owner] = new SchemaRelation($path, $parent_name, "Id");
+}
+
+function walk_schema(ModelDefinition $model, string $path, hash<ModelDefinition,string> $types,
+    Schema $schema, int $depth): void {
+    if ($depth >= count($types)) { throw new Exception("Collection cycle at $path"); }
+    $table = $model->table;
+    if ($table !== "") {
+        $schema->paths[$path] = $table;
+        if (!hash_contains($schema->tables, $table)) {
+            $schema->tables[$table] = new SchemaTable($model->name, table_columns($model, $path));
+        } else {
+            $existing = $schema->tables[$table];
+            if ($existing->model_name !== $model->name) {
+                throw new Exception("Conflicting model for table $table at $path");
+            }
+        }
+    }
+    foreach ($model->properties as $key => $property) {
+        $field_path = "$path.$key";
+        if ($property->weak_ref !== ($property->junction !== "")) {
+            throw new Exception("Expected weak-reference junction or owned part at $field_path");
+        }
+        if (!$property->is_list && $property->shared_key === "") {
+            if ($table === "") { throw new Exception("Expected a root collection at $field_path"); }
+            continue;
+        }
+        $type = $property->type;
+        if (!hash_contains($types, $type)) { throw new Exception("Unknown model $type at $field_path"); }
+        $child = $types[$type];
+        if ($child->table === "") { throw new Exception("Missing storage.table for $type at $field_path"); }
+        if ($depth === 0) { $schema->roots[$key] = $child->table; }
+        walk_schema($child, $field_path, $types, $schema, $depth + 1);
+        if ($property->junction !== "") {
+            $join = $property->junction;
+            $owner = $model->name . "Id";
+            $target = $child->name . "Id";
+            if ($table === "" || $owner === $target || hash_contains($schema->tables, $join)) {
+                throw new Exception("Invalid junction table $join at $field_path");
+            }
+            $cols hash<SchemaColumn,string> = [];
+            $cols[$owner] = new SchemaColumn($schema->tables[$table]->columns["Id"]->sql_type, false, false, true);
+            $cols[$target] = new SchemaColumn($schema->tables[$child->table]->columns["Id"]->sql_type, false, false, true);
+            $cols[$target]->indexed = true;
+            $junction = new SchemaTable($field_path, $cols);
+            $junction->pair_key = [$owner, $target];
+            $junction->relations[$owner] = new SchemaRelation($field_path, $table, "Id");
+            $junction->relations[$target] = new SchemaRelation($field_path, $child->table, "Id");
+            $schema->tables[$join] = $junction;
+            $schema->paths[$field_path] = $join;
+        } else if ($property->shared_key !== "") {
+            $note = $schema->tables[$child->table];
+            $id = $note->columns["Id"];
+            if ($table === "" || $id->sequence !== "" || $id->sql_type !== $schema->tables[$table]->columns["Id"]->sql_type
+                || hash_contains($note->relations, "Id")) { throw new Exception("Invalid shared Id at $field_path"); }
+            $id->auto_increment = false;
+            $note->relations["Id"] = new SchemaRelation($field_path, $table, "Id");
+        } else if ($table !== "") {
+            add_relation($schema, $table, $child->table, $property->owner_column, $field_path);
+        }
+    }
+}
+
+function intended_schema(hash<ModelDefinition,string> $types): Schema {
+    $schema = new Schema();
+    walk_schema($types["App"], "App", $types, $schema, 0);
+    return $schema;
+}
+
+function describe_schema(Schema $schema): string {
+    $text = "";
+    foreach ($schema->paths as $path => $name) {
+        $table = $schema->tables[$name];
+        $text .= "$path -> $name\n";
+        foreach ($table->columns as $key => $column) {
+            $text .= "  $key " . $column->sql_type;
+            if ($column->not_null) { $text .= " NOT NULL"; }
+            if ($column->auto_increment) { $text .= " AUTO_INCREMENT"; }
+            if ($column->sequence !== "") { $text .= " DEFAULT NEXT VALUE FOR " . $column->sequence; }
+            if ($column->primary) { $text .= " PRIMARY KEY"; }
+            if ($column->implicit) { $text .= " (implicit)"; }
+            $text .= "\n";
+        }
+        if (count($table->pair_key) > 0) { $text .= "  PRIMARY KEY (" . implode(", ", $table->pair_key) . ")\n"; }
+        foreach ($table->relations as $key => $relation) {
+            $text .= "  owner $name.$key -> " . $relation->parent_table . "." . $relation->parent_column . "\n";
+        }
+    }
+    return $text;
+}

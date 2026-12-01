@@ -1,0 +1,127 @@
+{
+  "tables": {
+    "Customers": {
+      "columns": {
+        "Id": {
+          "type": "INT",
+          "primary": true,
+          "not_null": true,
+          "auto_increment": true
+        },
+        "Name": {
+          "type": "VARCHAR(255)",
+          "primary": false,
+          "not_null": false,
+          "auto_increment": false
+        },
+        "Email": {
+          "type": "VARCHAR(255)",
+          "primary": false,
+          "not_null": false,
+          "auto_increment": false
+        },
+        "TaxId": {
+          "type": "VARCHAR(255)",
+          "primary": false,
+          "not_null": false,
+          "auto_increment": false
+        }
+      }
+    },
+    "Invoices": {
+      "columns": {
+        "Id": {
+          "type": "INT",
+          "primary": true,
+          "not_null": true,
+          "auto_increment": true
+        },
+        "Number": {
+          "type": "VARCHAR(255)",
+          "primary": false,
+          "not_null": false,
+          "auto_increment": false
+        },
+        "CustomerName": {
+          "type": "VARCHAR(255)",
+          "primary": false,
+          "not_null": false,
+          "auto_increment": false
+        },
+        "IssueDate": {
+          "type": "DATE",
+          "primary": false,
+          "not_null": false,
+          "auto_increment": false
+        },
+        "DueDate": {
+          "type": "DATE",
+          "primary": false,
+          "not_null": false,
+          "auto_increment": false
+        },
+        "TaxRate": {
+          "type": "DECIMAL(20,4)",
+          "primary": false,
+          "not_null": false,
+          "auto_increment": false
+        }
+      },
+      "max_id": 8000,
+      "next_auto_increment": 8010,
+      "indexes": {
+        "Number": [
+          "Number"
+        ]
+      }
+    },
+    "InvoiceItems": {
+      "columns": {
+        "Id": {
+          "type": "INT",
+          "primary": true,
+          "not_null": true,
+          "auto_increment": true
+        },
+        "InvoiceId": {
+          "type": "INT",
+          "primary": false,
+          "not_null": true,
+          "auto_increment": false
+        },
+        "Description": {
+          "type": "VARCHAR(255)",
+          "primary": false,
+          "not_null": false,
+          "auto_increment": false
+        },
+        "Quantity": {
+          "type": "DECIMAL(20,4)",
+          "primary": false,
+          "not_null": false,
+          "auto_increment": false
+        },
+        "UnitPrice": {
+          "type": "DECIMAL(20,4)",
+          "primary": false,
+          "not_null": false,
+          "auto_increment": false
+        }
+      },
+      "indexes": {
+        "InvoiceId": [
+          "InvoiceId"
+        ]
+      },
+      "foreign_keys": {
+        "InvoiceItems_ibfk_1": {
+          "column": "InvoiceId",
+          "references": [
+            "Invoices",
+            "Id"
+          ]
+        }
+      }
+    }
+  }
+}

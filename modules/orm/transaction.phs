@@ -1,0 +1,88 @@
+class TransactionRegistry {
+    public hash<DatabaseTransaction,string> $groups;
+    public function __construct() { $this->groups = []; }
+}
+
+class DatabaseTransaction {
+    private static function<TransactionRegistry()> $current_registry;
+
+    private static function registry(): TransactionRegistry {
+        $get = self::$current_registry;
+        if (!isset($get)) {
+            $registry = new TransactionRegistry();
+            self::$current_registry = fn() => $registry;
+            return $registry;
+        }
+        return $get();
+    }
+
+    private function<mysqli()> $connection;
+    private bool $active = true;
+    private bool $failed = false;
+    private vector<function<void(bool)>> $completion;
+
+    private function __construct(mysqli $db) {
+        $this->connection = function() use ($db): mysqli { return $db; };
+        $this->completion = [];
+    }
+
+    public function execute(function<void(mysqli)> $operation): void {
+        if (!$this->active || $this->failed) { throw new Exception("Inactive or failed ORM transaction"); }
+        $this->failed = true;
+        $connection = $this->connection;
+        $operation($connection());
+        $this->failed = false;
+    }
+
+    public function on_finish(function<void(bool)> $callback): void {
+        if (!$this->active) { throw new Exception("Inactive ORM transaction"); }
+        $this->completion[] = $callback;
+    }
+
+    private function finish(bool $committed): void {
+        $this->active = false;
+        foreach ($this->completion as $callback) { $callback($committed); }
+        $this->completion = [];
+    }
+
+    public static function run(mysqli $db, function<void(DatabaseTransaction)> $callback): void {
+        // Connection IDs are server-local. A session UUID also distinguishes
+        // overlapping groups on connections to different MariaDB servers.
+        $status = $db->query("SELECT @@in_transaction, @@autocommit, COALESCE(@openm3_connection_key, @openm3_connection_key := UUID())");
+        if ($db->errno !== 0) { throw new Exception($db->error); }
+        $result mysqli_result = $status;
+        $row = $result->fetch_row();
+        $active int = $row[0];
+        $autocommit int = $row[1];
+        $key string = $row[2];
+        $registry = self::registry();
+        if (hash_contains($registry->groups, $key)) {
+            $outer = $registry->groups[$key];
+            try {
+                if ($active !== 1 || $outer->failed) { throw new Exception("Inactive or failed ORM transaction"); }
+                $callback($outer);
+                if ($outer->failed) { throw new Exception("Cannot commit after a failed ORM operation"); }
+            } catch (Exception $e) {
+                $outer->failed = true;
+                throw $e;
+            }
+            return;
+        }
+        if ($active !== 0 || $autocommit !== 1) { throw new Exception("ORM requires an idle autocommit connection"); }
+        $tx = new DatabaseTransaction($db);
+        if (!$db->begin_transaction()) { throw new Exception($db->error); }
+        $registry->groups[$key] = $tx;
+        try {
+            $callback($tx);
+            if ($tx->failed) { throw new Exception("Cannot commit after a failed ORM operation"); }
+            if (!$db->commit()) { throw new Exception("Commit failed: " . $db->error); }
+        } catch (Exception $e) {
+            $registry->groups->remove($key);
+            $tx->finish(false);
+            if (!$db->rollback()) { throw new Exception($e->get_message() . "; rollback failed: " . $db->error); }
+            throw $e;
+        }
+        $registry->groups->remove($key);
+        $tx->finish(true);
+    }
+}

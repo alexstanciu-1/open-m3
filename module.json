@@ -1,0 +1,30 @@
+{
+  "name": "invoice",
+  "sources": [
+    "samples/invoice/main.phs",
+    "samples/invoice/app/invoice_data.phs",
+    "samples/invoice/app/load_models.phs",
+    "samples/invoice/app/invoice_write_plan.phs",
+    "samples/invoice/app/invoice_writes.phs",
+    "samples/invoice/app/item_edits.phs",
+    "modules/orm/schema.phs",
+    "modules/orm/graph_delete.phs",
+    "modules/orm/transaction.phs",
+    "modules/orm/mariadb/ddl.phs",
+    "modules/orm/mariadb/schema_sync.phs",
+    "modules/orm/mariadb/batch_sql.phs",
+    "modules/model/definitions.phs",
+    "modules/model/json_reader.phs",
+    "modules/model/path_resolution.phs"
+  ],
+  "general_api": true,
+  "dependencies": {
+    "model": {
+      "path": "modules/model"
+    },
+    "orm": {
+      "path": "modules/orm"
+    }
+  },
+  "entry": "samples/invoice/main.phs"
+}

@@ -1,0 +1,36 @@
+class ModelProperty {
+    public string $type;
+    public bool $is_list;
+    public string $owner_column;
+    public bool $weak_ref;
+    public string $junction;
+    public string $shared_key;
+    public bool $required;
+    public bool $storage_notnull;
+    public bool $indexed;
+
+    public function __construct(string $type, bool $is_list, string $owner_column, bool $required, bool $storage_notnull, bool $indexed) {
+        $this->type = $type;
+        $this->is_list = $is_list;
+        $this->owner_column = $owner_column;
+        $this->required = $required;
+        $this->storage_notnull = $storage_notnull;
+        $this->indexed = $indexed;
+    }
+}
+
+class ModelDefinition {
+    public hash<bool,string> $required_overrides;
+    public string $name;
+    public string $table;
+    public string $id_sequence;
+    public hash<ModelProperty,string> $properties;
+
+    public function __construct(string $name, string $table, string $id_sequence, hash<ModelProperty,string> $properties) {
+        $this->name = $name;
+        $this->table = $table;
+        $this->id_sequence = $id_sequence;
+        $this->properties = $properties;
+        $this->required_overrides = [];
+    }
+}

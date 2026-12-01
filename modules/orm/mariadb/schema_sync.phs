@@ -1,0 +1,205 @@
+// Snapshots use the planner's canonical SQL type strings. Inspect only intended
+// columns. Extra tables, columns, and indexes never become removal operations.
+function snapshot_object(json_node $parent, string $key, string $path): json_node {
+    $field = json_node_member($parent, $key);
+    if (!isset($field)) { throw new Exception("Missing snapshot object at $path"); }
+    $node json_node = $field;
+    if (json_node_kind($node) !== "object") { throw new Exception("Expected snapshot object at $path"); }
+    return $node;
+}
+
+function snapshot_flag(json_node $node, string $key, string $path): bool {
+    $field = json_node_member($node, $key);
+    if (!isset($field)) { throw new Exception("Missing snapshot flag $path.$key"); }
+    $value json_node = $field;
+    $flag = json_node_boolean($value);
+    if (!isset($flag)) { throw new Exception("Invalid snapshot flag $path.$key"); }
+    return $flag;
+}
+
+function needs_column_change(json_node $existing, SchemaColumn $intended, string $path, bool $pair_member): bool {
+    $type_member = json_node_member($existing, "type");
+    if (!isset($type_member)) { throw new Exception("Missing snapshot type at $path"); }
+    $node json_node = $type_member;
+    $type = json_node_string($node);
+    if (!isset($type) || $type !== $intended->sql_type) { throw new Exception("Unsupported type difference at $path"); }
+    $primary = snapshot_flag($existing, "primary", $path);
+    $not_null = snapshot_flag($existing, "not_null", $path);
+    $identity = snapshot_flag($existing, "auto_increment", $path);
+    $source = snapshot_sequence($existing, $path);
+    if ($source !== "" && ($source !== $intended->sequence || $identity)) { throw new Exception("Conflicting identity at $path"); }
+    if (($primary && !$intended->primary && !$pair_member) || ($not_null && !$intended->not_null) || ($identity && !$intended->auto_increment && $intended->sequence === "")) {
+        throw new Exception("Unsupported column difference at $path");
+    }
+    if ($source === $intended->sequence && $identity === $intended->auto_increment && $not_null === $intended->not_null) { return false; }
+    // MODIFY restates the column. Refuse to lose attributes this emitter cannot reproduce.
+    if (json_node_size($existing) !== 4) { throw new Exception("Unsupported column attributes at $path"); }
+    return true;
+}
+
+// Snapshot indexes are named arrays of ordered, full-width column names.
+function needs_column_index(json_node $current, string $table, string $key): bool {
+    $member = json_node_member($current, "indexes");
+    if (!isset($member)) { return true; }
+    $indexes = snapshot_object($current, "indexes", "$table.indexes");
+    $conflict = false;
+    $size int = json_node_size($indexes);
+    for ($i = 0; $i < $size; $i += 1) {
+        $name string = json_node_key($indexes, $i);
+        $index json_node = json_node_member($indexes, $name);
+        if (json_node_kind($index) !== "array" || json_node_size($index) === 0) {
+            throw new Exception("Invalid snapshot index $table.$name");
+        }
+        $first json_node = json_node_at($index, 0);
+        $column = json_node_string($first);
+        if (!isset($column)) { throw new Exception("Invalid snapshot index column at $table.$name"); }
+        if ($column === $key) { return false; }
+        if (strtolower($name) === strtolower($key)) { $conflict = true; }
+    }
+    if ($conflict) { throw new Exception("Existing index $table.$key has different columns"); }
+    return true;
+}
+
+function check_primary_available(json_node $current, json_node $columns, string $table): void {
+    $indexes = json_node_member($current, "indexes");
+    if (isset($indexes)) {
+        $index_map = snapshot_object($current, "indexes", "$table.indexes");
+        $primary = json_node_member($index_map, "PRIMARY");
+        if (isset($primary)) { throw new Exception("Existing primary key on $table"); }
+    }
+    $size int = json_node_size($columns);
+    for ($i = 0; $i < $size; $i += 1) {
+        $name string = json_node_key($columns, $i);
+        $column = snapshot_object($columns, $name, "$table.$name");
+        if (snapshot_flag($column, "primary", "$table.$name")) {
+            throw new Exception("Existing primary key on $table.$name");
+        }
+    }
+}
+
+function snapshot_sequence(json_node $column, string $path): string {
+    $field = json_node_member($column, "default_sequence");
+    if (!isset($field)) { return ""; }
+    $node json_node = $field;
+    $name = json_node_string($node);
+    if (!isset($name) || $name === "") { throw new Exception("Invalid default_sequence at $path"); }
+    return $name;
+}
+
+function snapshot_integer(json_node $object, string $key): int {
+    $field = json_node_member($object, $key);
+    if (!isset($field)) { throw new Exception("Missing snapshot $key"); }
+    $node json_node = $field;
+    $number = json_node_int($node);
+    if (!isset($number)) { throw new Exception("Invalid snapshot $key"); }
+    return $number;
+}
+
+// The caller captures maxima and the old allocator watermark with writers paused.
+function sync_id_sequence(json_node $root, json_node $tables, string $table, string $key, string $sequence): string {
+    $exists = false;
+    if (json_node_has($tables, $sequence)) { throw new Exception("Sequence name collides with table $sequence"); }
+    if (json_node_has($root, "sequences")) {
+        $sequences = snapshot_object($root, "sequences", "sequences");
+        $exists = json_node_has($sequences, $sequence);
+        if ($exists) {
+            $state = snapshot_object($sequences, $sequence, $sequence);
+            if (snapshot_integer($state, "increment") !== 1 || snapshot_flag($state, "cycle", $sequence)
+                || snapshot_integer($state, "max_value") !== 2147483647) {
+                throw new Exception("Incompatible sequence $sequence");
+            }
+        }
+    }
+    $start = 1;
+    if (json_node_has($tables, $table)) {
+        $current = snapshot_object($tables, $table, $table);
+        $columns = snapshot_object($current, "columns", "$table.columns");
+        if (!json_node_has($columns, $key)) { throw new Exception("Cannot seed missing key $table.$key on an existing table"); }
+        $id = snapshot_object($columns, $key, "$table.$key");
+        if (snapshot_sequence($id, "$table.$key") === $sequence) {
+            if (!$exists) { throw new Exception("Missing sequence $sequence for $table.$key"); }
+            return "";
+        }
+        $maximum = snapshot_integer($current, "max_id");
+        if ($maximum < 0 || $maximum >= 2147483647) { throw new Exception("Invalid max_id for $table"); }
+        $start = $maximum + 1;
+        if (snapshot_flag($id, "auto_increment", "$table.$key")) {
+            $next = snapshot_integer($current, "next_auto_increment");
+            if ($next < 1 || $next > 2147483647) { throw new Exception("Invalid next_auto_increment for $table"); }
+            if ($next > $start) { $start = $next; }
+        }
+        if ($exists) {
+            return "SELECT SETVAL(" . mysql_identifier($sequence) . ", " . (string)$start . ", FALSE);\n";
+        }
+    }
+    if ($exists) { return ""; }
+    return create_id_sequence($sequence, $start);
+}
+
+function mysql_sync_preview(Schema $schema, string $path): string {
+    $doc = read_json_document($path);
+    $root json_node = json_document_root($doc);
+    $tables = snapshot_object($root, "tables", "tables");
+    $statements vector<string> = [];
+    foreach (ordered_tables($schema) as $name) {
+        $table = $schema->tables[$name];
+        foreach ($table->columns as $key => $column) {
+            if ($column->sequence !== "") {
+                $prepare = sync_id_sequence($root, $tables, $name, $key, $column->sequence);
+                if ($prepare !== "") { $statements[] = $prepare; }
+            }
+        }
+        $entry = json_node_member($tables, $name);
+        if (!isset($entry)) {
+            $statements[] = mysql_create_table($name, $table);
+            continue;
+        }
+        $current = snapshot_object($tables, $name, $name);
+        $columns = snapshot_object($current, "columns", "$name.columns");
+        $changes vector<string> = [];
+        foreach ($table->columns as $key => $column) {
+            $present = json_node_member($columns, $key);
+            if (!isset($present)) {
+                if ($column->primary) { check_primary_available($current, $columns, $name); }
+                $changes[] = "  ADD COLUMN " . mysql_new_column($key, $column);
+                continue;
+            }
+            $existing = snapshot_object($columns, $key, "$name.$key");
+            if (needs_column_change($existing, $column, "$name.$key", count($table->pair_key) > 0)) {
+                $changes[] = "  MODIFY COLUMN " . mysql_column_definition($key, $column);
+            }
+            if ($column->primary && !snapshot_flag($existing, "primary", "$name.$key")) {
+                check_primary_available($current, $columns, $name);
+                $changes[] = "  ADD PRIMARY KEY (" . mysql_identifier($key) . ")";
+            }
+        }
+        foreach ($table->columns as $key => $column) {
+            if ($column->indexed && !$column->primary && needs_column_index($current, $name, $key)) {
+                $changes[] = "  ADD " . mysql_column_index($key);
+            }
+        }
+        if (count($table->pair_key) > 0) {
+            $has_pair = false;
+            if (json_node_has($current, "indexes")) {
+                $indexes = snapshot_object($current, "indexes", "$name.indexes");
+                if (json_node_has($indexes, "PRIMARY")) {
+                    $pk json_node = json_node_member($indexes, "PRIMARY");
+                    if (json_node_kind($pk) !== "array" || json_node_size($pk) !== 2) { throw new Exception("Conflicting primary key on $name"); }
+                    for ($i = 0; $i < 2; $i += 1) {
+                        $part json_node = json_node_at($pk, $i);
+                        if (json_node_string($part) !== $table->pair_key[$i]) { throw new Exception("Conflicting primary key on $name"); }
+                    }
+                    $has_pair = true;
+                }
+            }
+            if (!$has_pair) {
+                check_primary_available($current, $columns, $name);
+                $changes[] = "  ADD " . mysql_pair_primary($table);
+            }
+        }
+        if (count($changes) > 0) {
+            $statements[] = "ALTER TABLE " . mysql_identifier($name) . "\n" . implode(",\n", $changes) . ";\n";
+        }
+    }
+    return implode("\n", $statements);
+}

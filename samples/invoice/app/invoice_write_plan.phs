@@ -1,0 +1,361 @@
+// Each binding row is JSON in placeholder order. Values never enter the SQL.
+class WriteGroup {
+    public bool $patch;
+    public vector<string> $fields;
+    public vector<string> $rows;
+
+    public function __construct(bool $patch, vector<string> $fields) {
+        $this->patch = $patch;
+        $this->fields = $fields;
+        $this->rows = [];
+    }
+}
+
+function integer_primary_key(SchemaTable $table): string {
+    foreach ($table->columns as $key => $column) {
+        if ($column->primary && $column->sql_type === "INT") { return $key; }
+    }
+    throw new Exception("Expected an integer primary key on " . $table->model_name);
+}
+
+function write_id(json_node $object, string $path, string $key): int {
+    $node = json_node_member($object, $key);
+    if (!isset($node)) { throw new Exception("Missing $path.$key"); }
+    $value json_node = $node;
+    $parsed = json_node_int($value);
+    if (!isset($parsed)) { throw new Exception("Invalid $path.$key"); }
+    $id int = $parsed;
+    if ($id < 1 || $id > 2147483647) { throw new Exception("Invalid $path.$key"); }
+    return $id;
+}
+
+function write_value(json_node $value, ModelProperty $field, bool $required, string $path): string {
+    $kind string = json_node_kind($value);
+    if ($kind === "null" && !$required && !$field->storage_notnull) { return "null"; }
+    if ($kind === "string" && ($field->type === "string" || $field->type === "date")) {
+        $text string = json_node_string($value);
+        return json_encode($text);
+    }
+    if ($kind === "number" && $field->type === "float") {
+        // Keep the JSON number's spelling for the DECIMAL bind.
+        $decimal string = json_node_number($value);
+        return $decimal;
+    }
+    throw new Exception("Invalid value at $path");
+}
+
+// A plan-local slot captures the generated key from this particular INSERT result.
+function plan_parent_insert(json_node $parent, ModelDefinition $model, hash<ResolvedProperty,string> $fields_by_name, string $path, string $primary_key, string $allocated,
+    hash<WriteGroup,string> &$parent_groups, vector<string> &$out): string {
+    $fields vector<string> = [];
+    $slots vector<string> = [];
+    $values vector<string> = [];
+    foreach ($model->properties as $key => $field) {
+        if ($field->is_list || $field->shared_key !== "") { continue; }
+        $member = json_node_member($parent, $key);
+        if (!isset($member)) {
+            if ($fields_by_name[$key]->required || $field->storage_notnull) { throw new Exception("Missing $path.$key"); }
+            continue;
+        }
+        $node json_node = $member;
+        $fields[] = $key;
+        $slots[] = "?";
+        $values[] = write_value($node, $field, $fields_by_name[$key]->required, "$path.$key");
+    }
+    if ($allocated !== "") {
+        $row vector<string> = [$allocated];
+        foreach ($values as $value) { $row[] = $value; }
+        add_write_row($parent_groups, false, $fields, $row);
+        return $allocated;
+    }
+    $quoted vector<string> = [];
+    foreach ($fields as $key) { $quoted[] = mysql_identifier($key); }
+    $sql = "INSERT INTO " . mysql_identifier($model->table) . " (" . implode(", ", $quoted)
+        . ") VALUES (" . implode(", ", $slots) . ");";
+    $slot = json_encode("$path.$primary_key");
+    $out[] = "{\"sql\":" . json_encode($sql) . ",\"binding_rows\":[[" . implode(", ", $values)
+        . "]],\"capture_insert_id\":" . $slot . "}";
+    return "{\"from_insert_id\":" . $slot . "}";
+}
+
+function collect_item(json_node $item, string $path, string $parent_bind, ModelDefinition $model, hash<ResolvedProperty,string> $fields_by_name,
+    string $owner, string $primary_key, hash<WriteGroup,string> &$groups, hash<bool,int> &$seen): void {
+    if (json_node_kind($item) !== "object") { throw new Exception("Expected object at $path"); }
+    $count int = json_node_size($item);
+    for ($i = 0; $i < $count; $i += 1) {
+        $key string = json_node_key($item, $i);
+        if ($key === $owner) { throw new Exception("Owner comes from the parent at $path.$key"); }
+        if ($key !== $primary_key && !hash_contains($model->properties, $key)) {
+            throw new Exception("Unknown field at $path.$key");
+        }
+    }
+    $patch = json_node_has($item, $primary_key);
+    $binds vector<string> = [];
+    if ($patch) {
+        $id = write_id($item, $path, $primary_key);
+        if (hash_contains($seen, $id)) { throw new Exception("Repeated item Id at $path"); }
+        $seen[$id] = true;
+        $binds[] = (string)$id;
+    }
+    $binds[] = $parent_bind;
+    $fields vector<string> = [];
+    foreach ($model->properties as $key => $field) {
+        if ($key === $owner || $key === $primary_key) { continue; }
+        $member = json_node_member($item, $key);
+        if (!isset($member)) {
+            if (!$patch && ($fields_by_name[$key]->required || $field->storage_notnull)) { throw new Exception("Missing $path.$key"); }
+            continue;
+        }
+        $value json_node = $member;
+        $fields[] = $key;
+        $binds[] = write_value($value, $field, $fields_by_name[$key]->required, "$path.$key");
+    }
+    if ($patch && count($fields) === 0) { return; }
+    add_write_row($groups, $patch, $fields, $binds);
+}
+
+function add_write_row(hash<WriteGroup,string> &$groups, bool $patch, vector<string> $fields, vector<string> $binds): void {
+    $operation = "insert";
+    if ($patch) { $operation = "update"; }
+    $shape = $operation;
+    foreach ($fields as $name) { $shape .= (string)strlen($name) . ":" . $name; }
+    if (!hash_contains($groups, $shape)) { $groups[$shape] = new WriteGroup($patch, $fields); }
+    $group = $groups[$shape];
+    $group->rows[] = "[" . implode(", ", $binds) . "]";
+}
+
+function render_group(WriteGroup $group, ModelDefinition $model, string $owner, string $primary_key, vector<string> &$out): void {
+    $table = mysql_identifier($model->table);
+    $owner_col = mysql_identifier($owner);
+    $pk = mysql_identifier($primary_key);
+    $columns vector<string> = [$owner_col];
+    $select vector<string> = ["CAST(? AS SIGNED) AS $pk", "CAST(? AS SIGNED) AS " . $owner_col];
+    $assignments vector<string> = [];
+    foreach ($group->fields as $key) {
+        $col = mysql_identifier($key);
+        $columns[] = $col;
+        $field = $model->properties[$key];
+        $cast = "CHAR";
+        if ($field->type === "float") { $cast = column_type($field->type, $key); }
+        $select[] = "CAST(? AS $cast) AS " . $col;
+        $assignments[] = "t." . $col . " = incoming." . $col;
+    }
+    $projection = "SELECT " . implode(", ", $select);
+    $count = count($group->rows);
+    for ($start = 0; $start < $count; $start += 500) {
+        $parts vector<string> = [];
+        $rows vector<string> = [];
+        for ($i = $start; $i < $count && $i < $start + 500; $i += 1) {
+            if ($group->patch) { $parts[] = $projection; }
+            $rows[] = $group->rows[$i];
+        }
+        $sql = "";
+        if ($group->patch) {
+            $sql = "UPDATE $table AS t JOIN (" . implode(" UNION ALL ", $parts)
+                . ") AS incoming ON t.$pk = incoming.$pk AND t." . $owner_col . " = incoming." . $owner_col
+                . " SET " . implode(", ", $assignments) . ";";
+        } else {
+            $sql = insert_batch_sql($model->table, $columns, count($rows));
+        }
+        $out[] = "{\"sql\":" . json_encode($sql) . ",\"binding_rows\":[\n" . implode(",\n", $rows) . "\n]}";
+    }
+}
+
+// Allocation slots are one-based ordinals among new parents in this payload.
+function read_allocations(string $file, int $count): hash<int,int> {
+    $ids hash<int,int> = [];
+    $used hash<bool,int> = [];
+    $doc = read_json_document($file);
+    $rows json_node = json_document_root($doc);
+    if (json_node_kind($rows) !== "array" || json_node_size($rows) !== $count) {
+        throw new Exception("Expected exactly " . (string)$count . " allocation rows");
+    }
+    for ($i = 0; $i < $count; $i += 1) {
+        $row json_node = json_node_at($rows, $i);
+        $slot = write_id($row, "allocation", "input_slot");
+        $id = write_id($row, "allocation", "allocated_id");
+        if ($slot > $count || hash_contains($ids, $slot) || hash_contains($used, $id)) {
+            throw new Exception("Invalid or duplicate allocation");
+        }
+        $ids[$slot] = $id;
+        $used[$id] = true;
+    }
+    return $ids;
+}
+
+function plan_invoice_relations(json_node $parent, string $path, string $owner,
+    vector<string> &$links, vector<string> &$notes, hash<bool,int> &$customers): void {
+    if (json_node_has($parent, "Recipients")) {
+        $list json_node = json_node_member($parent, "Recipients");
+        if (json_node_kind($list) !== "array") { throw new Exception("Expected array at $path.Recipients"); }
+        $count int = json_node_size($list);
+        $seen hash<bool,int> = [];
+        for ($i = 0; $i < $count; $i += 1) {
+            $ref json_node = json_node_at($list, $i);
+            $where = $path . ".Recipients[" . (string)$i . "]";
+            if (json_node_kind($ref) !== "object" || json_node_size($ref) !== 1) { throw new Exception("Expected Customer reference at $where"); }
+            $id = write_id($ref, $where, "Id");
+            if (hash_contains($seen, $id)) { throw new Exception("Repeated Customer at $where"); }
+            $seen[$id] = true;
+            $customers[$id] = true;
+            $links[] = "[" . $owner . "," . (string)$id . "]";
+        }
+    }
+    if (json_node_has($parent, "DeliveryNote")) {
+        $note json_node = json_node_member($parent, "DeliveryNote");
+        if (json_node_kind($note) === "null") { return; }
+        if (json_node_kind($note) !== "object" || json_node_size($note) !== 1 || !json_node_has($note, "Text")) {
+            throw new Exception("Expected Text at $path.DeliveryNote");
+        }
+        $field json_node = json_node_member($note, "Text");
+        $value = json_node_string($field);
+        if (!isset($value)) { throw new Exception("Expected string at $path.DeliveryNote.Text"); }
+        $text string = $value;
+        $notes[] = "[" . $owner . "," . json_encode($text) . "]";
+    }
+}
+
+function render_relation_rows(string $table, vector<string> $columns, vector<string> $rows, vector<string> &$out): void {
+    $chunk vector<string> = [];
+    $i = 0;
+    foreach ($rows as $row) {
+        $chunk[] = $row;
+        $i += 1;
+        if (count($chunk) === 500 || $i === count($rows)) {
+            $sql = insert_batch_sql($table, $columns, count($chunk));
+            $out[] = "{\"sql\":" . json_encode($sql) . ",\"binding_rows\":[" . implode(",", $chunk) . "]}";
+            $chunk = [];
+        }
+    }
+}
+
+function plan_reference_locks(string $table, hash<bool,int> $ids, vector<string> &$out): void {
+    $keys vector<string> = [];
+    $n = 0;
+    foreach ($ids as $id => $used) {
+        $keys[] = (string)$id;
+        $n += 1;
+        if (count($keys) === 500 || $n === count($ids)) {
+            $out[] = "{\"sql\":" . json_encode(reference_lock_sql($table, $keys)) . ",\"binding_rows\":[],\"expected_rows\":" . (string)count($keys) . "}";
+            $keys = [];
+        }
+    }
+}
+
+function invoice_write_plan(hash<ModelDefinition,string> $types, Schema $schema, string $file,
+    bool $sequence, string $result_file): string {
+    $path = "App.Invoices.Items";
+    if (!hash_contains($schema->paths, $path)) { throw new Exception("Missing collection at $path"); }
+    $table = $schema->tables[$schema->paths[$path]];
+    $model = $types[$table->model_name];
+    $primary_key = integer_primary_key($table);
+    $owner = "";
+    $parent_name = "";
+    $parent_key = "";
+    foreach ($table->relations as $key => $relation) {
+        if ($relation->path === $path) {
+            $owner = $key;
+            $parent_name = $relation->parent_table;
+            $parent_key = $relation->parent_column;
+        }
+    }
+    if ($owner === "") { throw new Exception("Missing owner relation at $path"); }
+    $doc = read_json_document($file);
+    $root json_node = json_document_root($doc);
+    $parents = json_node_member($root, "Invoices");
+    if (!isset($parents)) { throw new Exception("Missing App.Invoices"); }
+    $invoices json_node = $parents;
+    if (json_node_kind($invoices) !== "array") { throw new Exception("Expected array at App.Invoices"); }
+    $groups hash<WriteGroup,string> = [];
+    $seen hash<bool,int> = [];
+    $parent_table = $schema->tables[$parent_name];
+    if ($parent_key !== integer_primary_key($parent_table)) { throw new Exception("Expected parent primary key at $path"); }
+    $parent_model = $types[$parent_table->model_name];
+    $required_items = resolved_write_fields($types, $model, $path);
+    $required_parents = resolved_write_fields($types, $parent_model, "App.Invoices");
+    $sequence_name = $parent_table->columns[$parent_key]->sequence;
+    if ($sequence && $sequence_name === "") { throw new Exception("No sequence declared for $parent_name.$parent_key"); }
+    $sequence = $sequence_name !== "";
+    $out vector<string> = [];
+    $count int = json_node_size($invoices);
+    $owners hash<bool,int> = [];
+    $links vector<string> = [];
+    $notes vector<string> = [];
+    $customers hash<bool,int> = [];
+    $parent_groups hash<WriteGroup,string> = [];
+    $allocations hash<int,int> = [];
+    $slot = 0;
+    if ($sequence) {
+        $new_count = 0;
+        $existing_ids hash<bool,int> = [];
+        for ($i = 0; $i < $count; $i += 1) {
+            $entry json_node = json_node_at($invoices, $i);
+            if (json_node_has($entry, $parent_key)) {
+                $existing_id = write_id($entry, "App.Invoices[" . (string)$i . "]", $parent_key);
+                $existing_ids[$existing_id] = true;
+            } else { $new_count += 1; }
+        }
+        if ($result_file !== "") {
+            $allocations = read_allocations($result_file, $new_count);
+            foreach ($allocations as $input_slot => $id) {
+                if (hash_contains($existing_ids, $id)) { throw new Exception("Allocation collides with an existing parent"); }
+            }
+        }
+        if ($new_count > 0) {
+            $allocation_sql = allocation_sql($sequence_name, $new_count);
+            $out[] = "{\"sql\":" . json_encode($allocation_sql) . ",\"binding_rows\":[]}";
+        }
+    }
+    for ($i = 0; $i < $count; $i += 1) {
+        $parent json_node = json_node_at($invoices, $i);
+        $location = "App.Invoices[" . (string)$i . "]";
+        if (json_node_kind($parent) !== "object") { throw new Exception("Expected object at $location"); }
+        $existing = json_node_has($parent, $parent_key);
+        $keys int = json_node_size($parent);
+        for ($k = 0; $k < $keys; $k += 1) {
+            $name string = json_node_key($parent, $k);
+            if ($name !== $parent_key && $name !== "Items" && $name !== "Recipients" && $name !== "DeliveryNote" && ($existing || !hash_contains($parent_model->properties, $name))) { throw new Exception("Unsupported parent field $location.$name"); }
+        }
+        $bind = "";
+        if ($existing) {
+            $id = write_id($parent, $location, $parent_key);
+            $bind = (string)$id;
+            foreach ($parent_model->properties as $field => $property) {
+                if ((!$property->is_list && $property->shared_key === "") || !json_node_has($parent, $field)) { continue; }
+                $input json_node = json_node_member($parent, $field);
+                if (json_node_size($input) > 0) { $owners[$id] = true; }
+            }
+        } else {
+            if (!$sequence && !$parent_table->columns[$parent_key]->auto_increment) {
+                throw new Exception("Expected a generated Id at $location");
+            }
+            $allocated = "";
+            if ($sequence) {
+                $slot += 1;
+                if ($result_file === "") { $allocated = "{\"input_slot\":" . (string)$slot . "}"; }
+                else { $allocated = (string)$allocations[$slot]; }
+            }
+            $bind = plan_parent_insert($parent, $parent_model, $required_parents, $location, $parent_key, $allocated, $parent_groups, $out);
+        }
+        plan_invoice_relations($parent, $location, $bind, $links, $notes, $customers);
+        $children = json_node_member($parent, "Items");
+        if (!isset($children)) { continue; }
+        $items json_node = $children;
+        if (json_node_kind($items) !== "array") { throw new Exception("Expected array at $location.Items"); }
+        $n int = json_node_size($items);
+        for ($j = 0; $j < $n; $j += 1) {
+            $item json_node = json_node_at($items, $j);
+            if (!$existing && json_node_has($item, $primary_key)) { throw new Exception("Existing item under new parent at $location.Items"); }
+            collect_item($item, $location . ".Items[" . (string)$j . "]", $bind, $model, $required_items, $owner, $primary_key, $groups, $seen);
+        }
+    }
+    plan_reference_locks($parent_name, $owners, $out);
+    foreach ($parent_groups as $shape => $group) { render_group($group, $parent_model, $parent_key, $parent_key, $out); }
+    foreach ($groups as $shape => $group) { render_group($group, $model, $owner, $primary_key, $out); }
+    plan_reference_locks("Customers", $customers, $out);
+    $link_columns vector<string> = ["`InvoiceId`", "`CustomerId`"];
+    $note_columns vector<string> = ["`Id`", "`Text`"];
+    render_relation_rows("InvoiceRecipients", $link_columns, $links, $out);
+    render_relation_rows("InvoiceDeliveryNotes", $note_columns, $notes, $out);
+    return "[\n" . implode(",\n", $out) . "\n]\n";
+}

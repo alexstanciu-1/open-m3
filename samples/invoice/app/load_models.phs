@@ -1,0 +1,41 @@
+function load_invoice_models(string $model_namespace): hash<ModelDefinition,string> {
+    $types hash<ModelDefinition,string> = [];
+    $files vector<string> = ["app.json", "customer.json", "invoice.json", "invoice_item.json", "delivery_note.json"];
+    foreach ($files as $file) {
+        $model = read_model("model/$file", $model_namespace);
+        $name = $model->name;
+        if (hash_contains($types, $name)) { throw new Exception("Duplicate model $name"); }
+        $types[$name] = $model;
+    }
+    if (!hash_contains($types, "App")) { throw new Exception("Missing App in $model_namespace"); }
+    validate_model_refinements($types);
+    return $types;
+}
+
+function resolved_write_fields(hash<ModelDefinition,string> $types, ModelDefinition $model, string $path): hash<ResolvedProperty,string> {
+    $fields hash<ResolvedProperty,string> = [];
+    foreach ($model->properties as $key => $property) {
+        $fields[$key] = resolve_model_path($types, "$path.$key");
+    }
+    return $fields;
+}
+
+class InvoiceWriteModel {
+    public hash<ResolvedProperty,string> $invoice;
+    public hash<ResolvedProperty,string> $item;
+    private static function<InvoiceWriteModel()> $cached;
+
+    private function __construct() {
+        $types = load_invoice_models("Omi\\OpenM3\\InvoiceProject");
+        $this->invoice = resolved_write_fields($types, $types["Invoice"], "App.Invoices");
+        $this->item = resolved_write_fields($types, $types["InvoiceItem"], "App.Invoices.Items");
+    }
+
+    public static function get(): InvoiceWriteModel {
+        $get = self::$cached;
+        if (isset($get)) { return $get(); }
+        $model = new InvoiceWriteModel();
+        self::$cached = fn() => $model;
+        return $model;
+    }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "orm",
+  "sources": [
+    "schema.phs",
+    "graph_delete.phs",
+    "transaction.phs",
+    "mariadb/ddl.phs",
+    "mariadb/schema_sync.phs",
+    "mariadb/batch_sql.phs"
+  ],
+  "general_api": true,
+  "dependencies": {
+    "model": {
+      "path": "../model"
+    },
+    "runtime": {
+      "modules": [
+        "mysqli"
+      ]
+    }
+  }
+}

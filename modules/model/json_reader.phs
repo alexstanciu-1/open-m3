@@ -1,0 +1,117 @@
+function storage_name(json_node $node, string $key, string $location): string {
+    $storage = json_node_member($node, "storage");
+    if (!isset($storage)) { return ""; }
+    $object json_node = $storage;
+    if (json_node_kind($object) !== "object") { throw new Exception("Invalid storage at $location"); }
+    $member = json_node_member($object, $key);
+    if (!isset($member)) { return ""; }
+    $value json_node = $member;
+    $text = json_node_string($value);
+    if (!isset($text) || $text === "") { throw new Exception("Invalid storage.$key at $location"); }
+    return $text;
+}
+
+function optional_flag(json_node $node, string $key, string $location): bool {
+    $member = json_node_member($node, $key);
+    if (!isset($member)) { return false; }
+    $value json_node = $member;
+    $flag = json_node_boolean($value);
+    if (!isset($flag)) { throw new Exception("Expected boolean at $location.$key"); }
+    return $flag;
+}
+
+function read_json_document(string $path): json_document {
+    $input = file_get_contents($path);
+    if (!isset($input)) { throw new Exception("Cannot read $path"); }
+    $text string = $input;
+    $error ?json_parse_error = null;
+    $parsed = json_document_parse($text, $error);
+    if (!isset($parsed)) { throw new Exception("Invalid JSON in $path"); }
+    $doc json_document = $parsed;
+    return $doc;
+}
+
+// A nested properties block refines declared fields at this particular use.
+function read_required_refinements(json_node $parent, string $prefix, string $model_name, hash<bool,string> &$overrides): void {
+    if (!json_node_has($parent, "properties")) { return; }
+    $children json_node = json_node_member($parent, "properties");
+    if (json_node_kind($children) !== "object") { throw new Exception("Expected properties at $model_name.$prefix"); }
+    $count int = json_node_size($children);
+    for ($i = 0; $i < $count; $i += 1) {
+        $key string = json_node_key($children, $i);
+        $path = "$prefix.$key";
+        $child json_node = json_node_member($children, $key);
+        if ($key === "" || str_contains($key, ".") || json_node_kind($child) !== "object") {
+            throw new Exception("Invalid refinement at $model_name.$path");
+        }
+        $size int = json_node_size($child);
+        for ($j = 0; $j < $size; $j += 1) {
+            $attribute string = json_node_key($child, $j);
+            if ($attribute === "required") { $overrides[$path] = optional_flag($child, "required", "$model_name.$path"); }
+            else if ($attribute !== "properties") { throw new Exception("Unsupported refinement $attribute at $model_name.$path"); }
+        }
+        read_required_refinements($child, $path, $model_name, $overrides);
+    }
+}
+
+function read_model(string $path, string $expected_namespace): ModelDefinition {
+    $doc = read_json_document($path);
+    $root json_node = json_document_root($doc);
+    $namespace_node = json_node_member($root, "namespace");
+    if (!isset($namespace_node)) { throw new Exception("Missing namespace in $path"); }
+    $ns_node json_node = $namespace_node;
+    $ns = json_node_string($ns_node);
+    if (!isset($ns) || $ns !== $expected_namespace) { throw new Exception("Expected namespace $expected_namespace in $path"); }
+    $name_node = json_node_member($root, "name");
+    $props = json_node_member($root, "properties");
+    if (!isset($name_node) || !isset($props)) { throw new Exception("Expected name and properties in $path"); }
+    $key json_node = $name_node;
+    $name = json_node_string($key);
+    $properties json_node = $props;
+    if (!isset($name) || json_node_kind($properties) !== "object") { throw new Exception("Invalid model in $path"); }
+    $model_name string = $name;
+    if ($model_name === "") { throw new Exception("Empty model name in $path"); }
+    $overrides hash<bool,string> = [];
+    $fields hash<ModelProperty,string> = [];
+    $count int = json_node_size($properties);
+    for ($i = 0; $i < $count; $i += 1) {
+        $key string = json_node_key($properties, $i);
+        $property json_node = json_node_member($properties, $key);
+        $type_node = json_node_member($property, "type.name");
+        if (!isset($type_node)) { throw new Exception("Missing type.name for $key in $path"); }
+        $target json_node = $type_node;
+        $type = json_node_string($target);
+        if (!isset($type)) { throw new Exception("Invalid type.name for $key in $path"); }
+        $type_name string = $type;
+        if ($type_name === "") { throw new Exception("Empty type.name for $key in $path"); }
+        $location = "$model_name.$key";
+        $is_list = optional_flag($property, "type.list", $location);
+        $required = optional_flag($property, "required", $location);
+        $owner = storage_name($property, "oneToMany", $location);
+        $storage = json_node_member($property, "storage");
+        $notnull = false;
+        $indexed = false;
+        if (isset($storage)) {
+            $attributes json_node = $storage;
+            $indexed = optional_flag($attributes, "index", "$location.storage");
+            $notnull = optional_flag($attributes, "notnull", "$location.storage");
+        }
+        $field = new ModelProperty($type_name, $is_list, $owner, $required, $notnull, $indexed);
+        $field->junction = storage_name($property, "manyToMany", $location);
+        $field->shared_key = storage_name($property, "oneToOne", $location);
+        if (($field->junction !== "" && (!$is_list || $owner !== "")) ||
+            ($field->shared_key !== "" && ($is_list || $owner !== "" || $field->shared_key !== "Id"))) {
+            throw new Exception("Invalid relation storage at $location");
+        }
+        $field->weak_ref = optional_flag($property, "struct.weakref", $location);
+        $sub = optional_flag($property, "struct.sub", $location);
+        if (($sub && $field->weak_ref) || json_node_has($property, "struct.ref")) {
+            throw new Exception("Unsupported structural metadata at $location");
+        }
+        read_required_refinements($property, $key, $model_name, $overrides);
+        $fields[$key] = $field;
+    }
+    $model = new ModelDefinition($model_name, storage_name($root, "table", $model_name), storage_name($root, "idSequence", $model_name), $fields);
+    $model->required_overrides = $overrides;
+    return $model;
+}

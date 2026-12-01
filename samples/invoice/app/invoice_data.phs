@@ -1,0 +1,90 @@
+// Invoice sample. DECIMAL values are bound as text to retain precision.
+class InvoiceItemData {
+    public string $Description;
+    public ?string $Quantity;
+    public ?string $UnitPrice;
+
+    public function __construct(string $description) {
+        $this->Description = $description;
+    }
+}
+
+class DeliveryNoteData {
+    public string $Text;
+    public function __construct(string $text) { $this->Text = $text; }
+}
+
+class InvoiceData {
+    public ?int $Id;
+    private bool $in_create_list = false;
+    public string $Number;
+    public string $CustomerName;
+    public ?string $IssueDate;
+    public ?string $DueDate;
+    public ?string $TaxRate;
+    public vector<int> $RecipientIds;
+    public ?DeliveryNoteData $DeliveryNote;
+    public vector<InvoiceItemData> $Items;
+
+    public function __construct(string $number, string $customer) {
+        $this->Number = $number;
+        $this->CustomerName = $customer;
+        $this->Items = [];
+        $this->RecipientIds = [];
+    }
+
+    public function claim_create_slot(): bool {
+        if ($this->in_create_list || $this->Id !== null) { return false; }
+        $this->in_create_list = true;
+        return true;
+    }
+
+    public function release_create_slot(): void { $this->in_create_list = false; }
+}
+
+// An explicit delta also works when the caller has not loaded all recipients.
+class InvoiceRecipientEdit {
+    public int $invoice_id;
+    public vector<int> $remove;
+    public vector<int> $add;
+
+    public function __construct(int $invoice_id, vector<int> $remove, vector<int> $add) {
+        $this->invoice_id = $invoice_id;
+        $this->remove = $remove;
+        $this->add = $add;
+    }
+}
+
+class DeliveryNoteEdit {
+    public ?string $text;
+    public function __construct(?string $text) { $this->text = $text; }
+}
+
+class AppData {
+    public hash<string,int> $InvoiceNumbers;
+    public hash<DeliveryNoteEdit,int> $DeliveryNoteEdits;
+
+    public function set_invoice_number(int $invoice_id, string $number): void {
+        $this->InvoiceNumbers[$invoice_id] = $number;
+    }
+
+    public function set_delivery_note(int $invoice_id, string $text): void {
+        $this->DeliveryNoteEdits[$invoice_id] = new DeliveryNoteEdit($text);
+    }
+
+    public function remove_delivery_note(int $invoice_id): void {
+        $this->DeliveryNoteEdits[$invoice_id] = new DeliveryNoteEdit(null);
+    }
+
+    public vector<InvoiceItemEdit> $ItemEdits;
+    public vector<InvoiceRecipientEdit> $RecipientEdits;
+    public vector<InvoiceData> $Invoices;
+
+    public function __construct() {
+        $this->Invoices = [];
+        $this->InvoiceNumbers = [];
+        $this->RecipientEdits = [];
+        $this->ItemEdits = [];
+        $this->DeliveryNoteEdits = [];
+    }
+}

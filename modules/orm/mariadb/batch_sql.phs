@@ -1,0 +1,28 @@
+function insert_batch_sql(string $table, vector<string> $quoted_columns, int $rows, string $on_duplicate = ""): string {
+    $slots vector<string> = [];
+    foreach ($quoted_columns as $col) { $slots[] = "?"; }
+    $tuple = "(" . implode(", ", $slots) . ")";
+    return "INSERT INTO " . mysql_identifier($table) . " (" . implode(", ", $quoted_columns)
+        . ") VALUES " . $tuple . str_repeat(", " . $tuple, $rows - 1) . $on_duplicate . ";";
+}
+
+function allocation_sql(string $sequence, int $count): string {
+    return "SELECT seq AS input_slot, NEXT VALUE FOR " . mysql_identifier($sequence)
+        . " AS allocated_id FROM seq_1_to_" . (string)$count . ";";
+}
+
+function reference_lock_sql(string $table, vector<string> $ids): string {
+    return "SELECT Id FROM " . mysql_identifier($table) . " WHERE Id IN (" . implode(",", $ids) . ") LOCK IN SHARE MODE";
+}
+
+function execute_bound_write(mysqli $db, string $sql, string $types, dynamic $bindings, string $operation): void {
+    $prepared = $db->prepare($sql);
+    if (!$prepared) { throw new Exception("Prepare $operation: " . $db->error); }
+    $stmt mysqli_stmt = $prepared;
+    if (!db_execute($stmt, $types, $bindings)) {
+        $error = $stmt->error;
+        $stmt->close();
+        throw new Exception("$operation: $error");
+    }
+    $stmt->close();
+}

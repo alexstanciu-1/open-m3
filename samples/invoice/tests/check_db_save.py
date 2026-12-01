@@ -1,0 +1,362 @@
+"""Usage: python3 tests/check_db_save.py SCPP_ROOT TOOLCHAIN_JSON INVOICE_BINARY"""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+sample = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(sample / "bench"))
+from temporary_db import temporary_db
+
+compiler, toolchain, invoice = (Path(arg).resolve() for arg in sys.argv[1:])
+with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
+    work = Path(directory)
+    app = work / "app"
+    app.mkdir()
+    entry = (sample / "module.json").resolve()
+    manifest = json.loads(entry.read_text())
+    for source in manifest["sources"]:
+        origin = Path(__file__).with_name("db_save.phs") if source == manifest["entry"] else entry.parent / source
+        (app / source).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(origin, app / source)
+    for dependency in manifest["dependencies"].values():
+        module = Path(dependency["path"]) / "module.json"
+        shutil.copy(entry.parent / module, app / module)
+    (app / "module.json").write_text(json.dumps(manifest))
+    build = subprocess.run(["php", compiler / "compiler/main.php", "build", app,
+                            compiler / "build/clang/native-layout/facts.json", work / "generated",
+                            work / "native", toolchain], capture_output=True, text=True)
+    if build.returncode:
+        raise RuntimeError(build.stderr or build.stdout)
+    ddl = subprocess.check_output([invoice, r"Omi\OpenM3\InvoiceProject", "--sql"], cwd=sample, text=True)
+    with temporary_db(work) as socket:
+        subprocess.run(["mariadb", "--no-defaults", "-uroot", f"--socket={socket}"],
+                       input="CREATE DATABASE invoice_test; USE invoice_test;\n" + ddl +
+                       "ALTER TABLE InvoiceItems ADD CONSTRAINT reject_description "
+                       "CHECK (Description <> 'reject-test-row'); INSERT INTO Customers (Name) VALUES ('A'), ('B');", text=True, check=True)
+        grants = ["CREATE USER 'child_delete'@'localhost'", "GRANT SELECT, UPDATE ON invoice_test.* TO 'child_delete'@'localhost'"]
+        for table in ("Invoice_Id_seq", "Invoices", "InvoiceItems"):
+            grants.append(f"GRANT INSERT ON invoice_test.{table} TO 'child_delete'@'localhost'")
+        for table in ("InvoiceItems", "InvoiceDeliveryNotes", "InvoiceRecipients"):
+            grants.append(f"GRANT DELETE ON invoice_test.{table} TO 'child_delete'@'localhost'")
+        subprocess.run(["mariadb", "--no-defaults", "-uroot", f"--socket={socket}"],
+                       input=";".join(grants), text=True, check=True)
+        subprocess.run([work / "native/program", socket], cwd=sample, check=True)
+
+        cli = ["mariadb", "--no-defaults", "-uroot", f"--socket={socket}", "-BN", "invoice_test"]
+        def query(sql):
+            return subprocess.check_output(cli, input=sql, text=True).splitlines()
+
+        assert query("SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS "
+                     "WHERE CONSTRAINT_SCHEMA='invoice_test'") == ["0"]
+        assert query("SELECT COUNT(*) FROM Invoices") == ["100"]
+        assert query("SELECT i.CustomerName, r.CustomerId FROM InvoiceRecipients r JOIN Invoices i "
+                     "ON r.InvoiceId=i.Id ORDER BY i.CustomerName,r.CustomerId") == [
+                         "Customer 0\t1", "Customer 0\t2", "Customer 1\t2"]
+        assert query("SELECT i.CustomerName,n.Text FROM InvoiceDeliveryNotes n "
+                     "LEFT JOIN Invoices i ON i.Id=n.Id") == ["Customer 0\tReception"]
+        assert query("SELECT COUNT(*) FROM InvoiceItems") == ["300"]
+        assert query("SELECT COUNT(*) FROM InvoiceRecipients") == ["3"]
+        assert query("SELECT GROUP_CONCAT(Name ORDER BY Id) FROM Customers") == ["A,B"]
+        for table in ("InvoiceRecipients", "InvoiceDeliveryNotes"):
+            duplicate = subprocess.run(cli, input=f"INSERT INTO {table} SELECT * FROM {table} LIMIT 1",
+                                       capture_output=True, text=True)
+            assert duplicate.returncode and "1062" in duplicate.stderr, duplicate.stderr
+        print("Verified shared recipients, optional delivery notes, uniqueness, missing-customer rollback and zero foreign keys.")
+
+        def invoice_rows():
+            return {table: query(f"SELECT * FROM {table} ORDER BY Id")
+                    for table in ("Invoices", "InvoiceItems", "InvoiceDeliveryNotes")}
+
+        before = invoice_rows()
+        links_sql = "SELECT InvoiceId, CustomerId FROM InvoiceRecipients ORDER BY InvoiceId, CustomerId"
+        query("INSERT INTO Customers (Id,Name) VALUES (3,'C')")
+        customers_sql = "SELECT * FROM Customers ORDER BY Id"
+        customers = query(customers_sql)
+        original_links = query(links_sql)
+        owner, = query("SELECT InvoiceId FROM InvoiceRecipients WHERE CustomerId=1")
+
+        def edit(remove, add):
+            return subprocess.run([work / "native/program", socket, "--edit-recipients", owner, str(remove), str(add)],
+                                  cwd=sample, capture_output=True, text=True)
+
+        failed = edit(2, 999)
+        assert failed.returncode and "Unknown Customer" in failed.stdout, failed
+        assert query(links_sql) == original_links
+        expected = set(original_links) - {f"{owner}\t2"} | {f"{owner}\t3"}
+        for _ in range(2):
+            swap = edit(2, 3)
+            assert swap.returncode == 0, swap
+            assert set(query(links_sql)) == expected
+            assert query(customers_sql) == customers
+            assert invoice_rows() == before
+        print("Verified recipient swap, unchanged other links and customers, replay and rollback.")
+        restore = edit(3, 2)
+        assert restore.returncode == 0 and query(links_sql) == original_links, restore
+        links = [row.split("\t") for row in query(links_sql)]
+        assert len({owner for owner, customer in links if customer == "2"}) == 2
+        subprocess.run([work / "native/program", socket, "--delete-shared-customer"], cwd=sample, check=True)
+        assert query("SELECT Id, Name FROM Customers ORDER BY Id") == ["1\tA", "3\tC"]
+        assert query(links_sql) == [f"{owner}\t{customer}" for owner, customer in links if customer != "2"]
+        assert invoice_rows() == before
+        print("Verified deleting shared customer 2 removed both of its links and preserved all invoice data.")
+
+        remove_id, update_id, keep_id = query(f"SELECT Id FROM InvoiceItems WHERE InvoiceId={owner} ORDER BY Id")
+        foreign_id, = query(f"SELECT Id FROM InvoiceItems WHERE InvoiceId<>{owner} ORDER BY Id LIMIT 1")
+        query(f"UPDATE InvoiceItems SET UnitPrice=3.7500 WHERE Id={update_id}")
+        before = invoice_rows()
+        customers = query(customers_sql)
+        links_before = query(links_sql)
+
+        def item_edit(remove, update, description):
+            return subprocess.run([work / "native/program", socket, "--edit-items", owner, remove, update, description],
+                                  cwd=sample, capture_output=True, text=True)
+
+        for remove, update, description, error in [
+            (foreign_id, update_id, "New line", "incorrect owner"),
+            (remove_id, foreign_id, "New line", "incorrect owner"),
+            (remove_id, update_id, "reject-test-row", "reject_description"),
+        ]:
+            result = item_edit(remove, update, description)
+            assert result.returncode and error in result.stdout, result
+            assert invoice_rows() == before
+
+        result = item_edit(remove_id, update_id, "New line")
+        assert result.returncode == 0, result
+        after = invoice_rows()
+        original = {row.split("\t")[0]: row for row in before["InvoiceItems"]}
+        changes = {row.split("\t")[0]: row for row in after["InvoiceItems"]}
+        assert original.keys() - changes.keys() == {remove_id}
+        added_id, = changes.keys() - original.keys()
+        assert changes[added_id].split("\t") == [added_id, owner, "New line", "2.5000", "NULL"]
+        assert changes[update_id].split("\t") == [update_id, owner, "Revised line", "1.2500", "NULL"]
+        assert all(changes[key] == original[key] for key in original.keys() & changes.keys() if key != update_id)
+        assert after["Invoices"] == before["Invoices"] and after["InvoiceDeliveryNotes"] == before["InvoiceDeliveryNotes"]
+        assert query(customers_sql) == customers and query(links_sql) == links_before
+        print("Verified owned item delete, partial update and insert, owner isolation and late-failure rollback.")
+
+        note_owner, = query("SELECT i.Id FROM Invoices i LEFT JOIN InvoiceDeliveryNotes n ON n.Id=i.Id "
+                            "WHERE n.Id IS NULL ORDER BY i.Id LIMIT 1")
+        other_notes = set(after["InvoiceDeliveryNotes"])
+        assert other_notes
+        for args, expected in [
+            (["--set-note", note_owner, "Leave at reception"], {f"{note_owner}\tLeave at reception"}),
+            (["--set-note", note_owner, "Call on arrival"], {f"{note_owner}\tCall on arrival"}),
+            (["--remove-note", note_owner], set()),
+        ]:
+            subprocess.run([work / "native/program", socket, *args], cwd=sample, check=True)
+            state = invoice_rows()
+            assert set(state["InvoiceDeliveryNotes"]) == other_notes | expected
+            assert state["Invoices"] == after["Invoices"] and state["InvoiceItems"] == after["InvoiceItems"]
+            assert query(customers_sql) == customers and query(links_sql) == links_before
+        missing = subprocess.run([work / "native/program", socket, "--set-note", "2147483647", "Missing owner"],
+                                 cwd=sample, text=True, capture_output=True)
+        assert missing.returncode and "Unknown invoice" in missing.stdout
+        assert invoice_rows() == after
+        print("Verified adding, updating and explicitly removing one delivery note and rejecting a missing owner.")
+
+        # Reject only the final delivery-note write in the first combined save.
+        query("ALTER TABLE InvoiceDeliveryNotes ADD CONSTRAINT reject_note_text CHECK (Text <> 'reject-test-note')")
+        query(f"INSERT INTO InvoiceRecipients VALUES ({note_owner},1)")
+        baseline = invoice_rows()
+        baseline_links = set(query(links_sql))
+        baseline_customers = query(customers_sql)
+        command = [work / "native/program", socket, "--edit-invoice", owner, keep_id, update_id]
+        rejected = subprocess.run([*command, "reject-test-note"], cwd=sample, capture_output=True, text=True)
+        assert rejected.returncode and "Save delivery notes" in rejected.stdout and "reject_note_text" in rejected.stdout, rejected
+        assert invoice_rows() == baseline
+        assert set(query(links_sql)) == baseline_links and query(customers_sql) == baseline_customers
+
+        subprocess.run([*command, "Updated delivery"], cwd=sample, check=True)
+        committed = invoice_rows()
+        def keyed(rows):
+            return {parts[0]: parts for parts in (row.split("\t") for row in rows)}
+
+        invoices = keyed(baseline["Invoices"])
+        invoices[owner][1] = "INV-revised"
+        assert keyed(committed["Invoices"]) == invoices
+        assert set(query(links_sql)) == (baseline_links - {f"{owner}\t1"}) | {f"{owner}\t3"}
+        assert query(customers_sql) == baseline_customers
+        expected_items = keyed(baseline["InvoiceItems"])
+        del expected_items[keep_id]
+        expected_items[update_id][3] = "7.5000"
+        actual_items = keyed(committed["InvoiceItems"])
+        fresh_id, = actual_items.keys() - keyed(baseline["InvoiceItems"]).keys()
+        expected_items[fresh_id] = [fresh_id, owner, "Combined edit line", "1.0000", "NULL"]
+        assert actual_items == expected_items
+        notes = keyed(baseline["InvoiceDeliveryNotes"])
+        notes[owner][1] = "Updated delivery"
+        assert keyed(committed["InvoiceDeliveryNotes"]) == notes
+        print("Verified combined invoice edits commit together and fully roll back on the last SQL write.")
+
+        # Use explicit owner IDs well outside the new sequence range.
+        query("INSERT INTO Invoices (Id,Number,CustomerName) "
+              "SELECT 200000+seq,'Shared number',CONCAT('Existing ',seq) FROM seq_1_to_50")
+        for offset in (1000, 2000):
+            query(f"INSERT INTO Customers (Id,Name) SELECT {offset}+seq,CONCAT('Recipient ',{offset}+seq) FROM seq_1_to_50")
+        for j in range(1, 4):
+            query(f"INSERT INTO InvoiceItems (InvoiceId,Description) SELECT 200000+seq,CONCAT('Seed ',seq,'/{j}') FROM seq_1_to_50 ORDER BY seq")
+        for customer in (1, 3):
+            query(f"INSERT INTO InvoiceRecipients SELECT 200000+seq,{customer} FROM seq_1_to_50")
+        query("INSERT INTO InvoiceDeliveryNotes SELECT 200000+seq,CONCAT('Old note ',seq) FROM seq_1_to_50")
+        before = invoice_rows()
+        expected_parents = keyed(before["Invoices"])
+        expected_lines = keyed(before["InvoiceItems"])
+        expected_links = set(query(links_sql))
+        expected_notes = keyed(before["InvoiceDeliveryNotes"])
+        customers = query(customers_sql)
+
+        output = subprocess.check_output([work / "native/program", socket, "--mixed-save"], cwd=sample, text=True)
+        measurements = [line.split() for line in output.splitlines()]
+        created = [value for name, value in measurements if name == "created"]
+        assert len(created) == len(set(created)) == 50 and not (set(created) & expected_parents.keys())
+        counters = {name: int(value) for name, value in measurements if name != "created"}
+        assert counters == dict(Com_insert=7, Com_update=2, Com_delete=2, Com_commit=1, Com_rollback=0), counters
+
+        new_lines = []
+        for slot, new_id in enumerate(created, 1):
+            expected_parents[new_id] = [new_id, "Shared number", f"Mixed new {slot}", "NULL", "NULL", "NULL"]
+            new_lines.extend([[new_id, f"New line {slot}/{j}", "1.0000", "NULL"] for j in range(1, 4)])
+            expected_links.update([f"{new_id}\t1", f"{new_id}\t{2000 + slot}"])
+            expected_notes[new_id] = [new_id, f"New note {slot}"]
+
+            old_id = str(200000 + slot)
+            expected_parents[old_id][1] = f"Revised {slot}"
+            first, _, last = sorted((key for key, row in expected_lines.items() if row[1] == old_id), key=int)
+            del expected_lines[first]
+            expected_lines[last][2] = f"Changed {slot}"
+            new_lines.append([old_id, f"Added {slot}", "1.0000", "NULL"])
+            expected_links.remove(f"{old_id}\t1")
+            expected_links.add(f"{old_id}\t{1000 + slot}")
+            expected_notes[old_id] = [old_id, f"Edited note {slot}"]
+
+        persisted = invoice_rows()
+        assert keyed(persisted["Invoices"]) == expected_parents
+        lines = keyed(persisted["InvoiceItems"])
+        old_keys = keyed(before["InvoiceItems"]).keys()
+        assert {key: row for key, row in lines.items() if key in old_keys} == expected_lines
+        assert sorted(row[1:] for key, row in lines.items() if key not in old_keys) == sorted(new_lines)
+        assert set(query(links_sql)) == expected_links
+        assert keyed(persisted["InvoiceDeliveryNotes"]) == expected_notes and query(customers_sql) == customers
+        print("Verified 50 new + 50 updated invoices, all child owners and 11 batched writes in one commit.")
+
+        # The grouped fixture rolls two saves back, then retries the same objects.
+        result = subprocess.check_output([work / "native/program", socket, "--grouped-saves"], cwd=sample, text=True)
+        first, second = result.splitlines()
+        assert first != second
+        grouped = invoice_rows()
+        assert set(keyed(grouped["Invoices"])) - expected_parents.keys() == {first, second}
+        group_items = [row.split("\t") for row in set(grouped["InvoiceItems"]) - set(persisted["InvoiceItems"])]
+        assert sorted((r[1], r[2]) for r in group_items) == sorted([(first, "Line 0/0"), (second, "Second group line")])
+        assert set(persisted["Invoices"]) <= set(grouped["Invoices"])
+        assert set(persisted["InvoiceItems"]) <= set(grouped["InvoiceItems"])
+        print("Verified q_transaction rollback across saves and successful retry with IDs published at commit.")
+
+        victim = "200001"
+        command = [work / "native/program", socket, "--grouped-delete", victim]
+        links = query(links_sql)
+        assert victim in keyed(grouped["Invoices"]) and victim in keyed(grouped["InvoiceDeliveryNotes"])
+        assert any(row.split("\t")[1] == victim for row in grouped["InvoiceItems"])
+        assert any(row.split("\t")[0] == victim for row in links)
+        subprocess.run([*command, "rollback"], cwd=sample, check=True)
+        assert invoice_rows() == grouped
+        assert query(links_sql) == links and query(customers_sql) == customers
+
+        subprocess.run([work / "native/program", socket, "--caught-delete-failure", victim], cwd=sample, check=True)
+        assert invoice_rows() == grouped
+        assert query(links_sql) == links and query(customers_sql) == customers
+        print("Verified caught parent DELETE denial rolls back the earlier save and restores deleted items.")
+
+        saved_id = subprocess.check_output([*command, "commit"], cwd=sample, text=True).strip()
+        saved = invoice_rows()
+        assert set(keyed(saved["Invoices"])) == (set(keyed(grouped["Invoices"])) - {victim}) | {saved_id}
+        kept = [row for row in grouped["InvoiceItems"] if row.split("\t")[1] != victim]
+        new = set(saved["InvoiceItems"]) - set(kept)
+        inserted, = new
+        assert inserted.split("\t")[1:3] == [saved_id, "Line 0/0"]
+        assert set(saved["InvoiceItems"]) == set(kept) | new
+        assert saved["InvoiceDeliveryNotes"] == [r for r in grouped["InvoiceDeliveryNotes"] if r.split("\t")[0] != victim]
+        assert query(links_sql) == [r for r in links if r.split("\t")[0] != victim]
+        assert query(customers_sql) == customers
+        print("Verified grouped save/delete commit and full restoration after the last save failed.")
+
+        before_nested = invoice_rows()
+        ids = subprocess.check_output([work / "native/program", socket, "--nested-groups"], cwd=sample, text=True)
+        outer_id, inner_id = ids.splitlines()
+        nested = invoice_rows()
+        parents = set(nested["Invoices"]) - set(before_nested["Invoices"])
+        assert sorted(row.split("\t")[:2] for row in parents) == sorted([[outer_id, "Nested outer"], [inner_id, "Nested inner"]])
+        lines = set(nested["InvoiceItems"]) - set(before_nested["InvoiceItems"])
+        assert sorted(row.split("\t")[1:3] for row in lines) == sorted([[outer_id, "Line 0/0"], [inner_id, "Nested line"]])
+        assert all(set(before_nested[t]) <= set(nested[t]) for t in before_nested)
+        print("Verified nested SQL and callback failures roll back both levels, and a successful retry commits both.")
+
+        links_before = query(links_sql)
+        customers_before = query(customers_sql)
+        before = nested
+        for mode, invoice_number, item_count in [
+            ("--independent-groups", "Independent inner", 3),
+            ("--independent-inner-failure", "Committed outer", 2),
+        ]:
+            committed_id = subprocess.check_output([work / "native/program", socket, mode],
+                                                   cwd=sample, text=True).strip()
+            after = invoice_rows()
+            parents = keyed(after["Invoices"])
+            assert parents.pop(committed_id)[1] == invoice_number
+            assert parents == keyed(before["Invoices"])
+            old_lines = keyed(before["InvoiceItems"])
+            all_lines = keyed(after["InvoiceItems"])
+            new_lines = [all_lines.pop(key)[1:] for key in all_lines.keys() - old_lines.keys()]
+            assert sorted(new_lines) == [[committed_id, f"Line 0/{j}", "1.2500", "NULL"] for j in range(item_count)]
+            assert all_lines == old_lines and after["InvoiceDeliveryNotes"] == before["InvoiceDeliveryNotes"]
+            assert query(links_sql) == links_before and query(customers_sql) == customers_before
+            before = after
+        print("Verified independent commits and rollbacks in both directions on two connections.")
+
+        propagated = subprocess.run([work / "native/program", socket, "--propagate-inner-failure"],
+                                    cwd=sample, capture_output=True, text=True)
+        assert propagated.returncode == 1 and "reject_description" in propagated.stdout, propagated
+        assert invoice_rows() == before
+        assert query(links_sql) == links_before and query(customers_sql) == customers_before
+        print("Verified an uncaught inner item error rolls back both connections and all their rows.")
+
+        retry = subprocess.check_output([work / "native/program", socket, "--retry-inner-failure"],
+                                        cwd=sample, text=True)
+        outer_id, inner_id = retry.splitlines()
+        assert outer_id != inner_id
+        after = invoice_rows()
+        parents = keyed(after["Invoices"])
+        assert parents.pop(outer_id)[1] == "Committed outer"
+        assert parents.pop(inner_id)[1] == "Rejected inner"
+        assert parents == keyed(before["Invoices"])
+        old_lines = keyed(before["InvoiceItems"])
+        lines = keyed(after["InvoiceItems"])
+        added = [lines.pop(key)[1:] for key in lines.keys() - old_lines.keys()]
+        expected = [[outer_id, f"Outer line {j}", "1.2500", "NULL"] for j in range(2)]
+        expected.extend([inner_id, f"Line 0/{j}", "1.2500", "NULL"] for j in range(500))
+        expected.append([inner_id, "Corrected inner line 500", "1.2500", "NULL"])
+        assert sorted(added) == sorted(expected)
+        assert lines == old_lines and after["InvoiceDeliveryNotes"] == before["InvoiceDeliveryNotes"]
+        assert query(links_sql) == links_before and query(customers_sql) == customers_before
+        print("Verified same-object retry on the same connections commits two invoices and all 503 item owners.")
+
+        missing = subprocess.run([work / "native/program", socket, "--missing-quantity"],
+                                 cwd=sample, capture_output=True, text=True)
+        assert missing.returncode == 1 and missing.stdout.strip() == "Missing App.Invoices.Items.Quantity", missing
+        assert invoice_rows() == after
+        assert query(links_sql) == links_before and query(customers_sql) == customers_before
+        print("Verified missing App.Invoices.Items.Quantity rolls back the parent and first 500 items.")
+
+        # Change only the use-site model in a fresh process, keeping the binary and DB schema identical.
+        variant = work / "optional-quantity"
+        shutil.copytree(sample / "model", variant / "model")
+        app_json = variant / "model/app.json"
+        definition = json.loads(app_json.read_text())
+        del definition["properties"]["Invoices"]["properties"]
+        app_json.write_text(json.dumps(definition))
+        optional_id = subprocess.check_output([work / "native/program", socket, "--missing-quantity"],
+                                               cwd=variant, text=True).strip()
+        assert optional_id.isdecimal()
+        assert query(f"SELECT COUNT(*), COUNT(Quantity) FROM InvoiceItems WHERE InvoiceId={optional_id}") == ["501\t500"]

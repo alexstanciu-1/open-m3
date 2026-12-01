@@ -1,0 +1,115 @@
+{
+  "tables": {
+    "Invoices": {
+      "columns": {
+        "Id": {
+          "type": "INT",
+          "primary": true,
+          "not_null": true,
+          "auto_increment": false,
+          "default_sequence": "Invoice_Id_seq"
+        },
+        "Number": {
+          "type": "VARCHAR(255)",
+          "primary": false,
+          "not_null": false,
+          "auto_increment": false
+        },
+        "CustomerName": {
+          "type": "VARCHAR(255)",
+          "primary": false,
+          "not_null": false,
+          "auto_increment": false
+        },
+        "IssueDate": {
+          "type": "DATE",
+          "primary": false,
+          "not_null": false,
+          "auto_increment": false
+        },
+        "TaxRate": {
+          "type": "DECIMAL(20,4)",
+          "primary": false,
+          "not_null": false,
+          "auto_increment": false
+        },
+        "ExternalCode": {
+          "type": "VARCHAR(255)",
+          "primary": false,
+          "not_null": false,
+          "auto_increment": false
+        }
+      },
+      "indexes": {
+        "external_lookup": [
+          "ExternalCode"
+        ]
+      }
+    },
+    "InvoiceItems": {
+      "columns": {
+        "Id": {
+          "type": "INT",
+          "primary": true,
+          "not_null": true,
+          "auto_increment": true
+        },
+        "InvoiceId": {
+          "type": "INT",
+          "primary": false,
+          "not_null": true,
+          "auto_increment": false
+        },
+        "Description": {
+          "type": "VARCHAR(255)",
+          "primary": false,
+          "not_null": false,
+          "auto_increment": false
+        },
+        "Quantity": {
+          "type": "DECIMAL(20,4)",
+          "primary": false,
+          "not_null": false,
+          "auto_increment": false
+        },
+        "UnitPrice": {
+          "type": "DECIMAL(20,4)",
+          "primary": false,
+          "not_null": false,
+          "auto_increment": false
+        }
+      },
+      "indexes": {
+        "InvoiceId": [
+          "InvoiceId"
+        ]
+      },
+      "foreign_keys": {
+        "InvoiceItems_ibfk_1": {
+          "column": "InvoiceId",
+          "references": [
+            "Invoices",
+            "Id"
+          ]
+        }
+      }
+    },
+    "LegacyImport": {
+      "columns": {
+        "BatchId": {
+          "type": "INT",
+          "primary": true,
+          "not_null": true,
+          "auto_increment": false
+        }
+      }
+    }
+  },
+  "sequences": {
+    "Invoice_Id_seq": {
+      "increment": 1,
+      "cycle": false,
+      "max_value": 2147483647
+    }
+  }
+}
