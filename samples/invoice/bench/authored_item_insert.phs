@@ -1,0 +1,50 @@
+use Omi\OpenM3\InvoiceProject\App as InvoiceApp;
+use Omi\OpenM3\InvoiceProject\Invoice;
+use Omi\OpenM3\InvoiceProject\InvoiceItem;
+use Omi\OpenM3\InvoiceProject\Customer;
+use Omi\OpenM3\InvoiceProject\DeliveryNote;
+
+/** Time the complete save up to publication of generated IDs. */
+function measured_save(mysqli $db, InvoiceApp $app): void
+{
+	Orm::db_save($db, $app);
+}
+
+$args = cli_arguments();
+$db = new mysqli("localhost", "root", "", "invoice_bench", 0, $args[1]);
+if ($db->query("SET SESSION auto_increment_increment=3") !== true) {
+	throw new Exception($db->error);
+}
+$parents = (int)$args[2];
+$items = (int)$args[3];
+$app = new InvoiceApp();
+$customer = new Customer();
+$customer->Id = 1;
+for ($i = 0; $i < $parents; $i += 1)
+{
+	$invoice = new Invoice();
+	$invoice->Number = "INV-" . (string)$i;
+	$invoice->CustomerName = "Benchmark";
+	$invoice->Recipients[] = $customer;
+	$note = new DeliveryNote();
+	$note->Text = $invoice->Number;
+	$invoice->DeliveryNote = $note;
+	for ($j = 0; $j < $items; $j += 1)
+	{
+		$line = new InvoiceItem();
+		$line->Description = (string)($i * $items + $j);
+		$line->Quantity = (float)($j + 1);
+		if ($j === 1) {
+			$line->UnitPrice = 1.25;
+		}
+		$invoice->Items[] = $line;
+	}
+	$app->Invoices[] = $invoice;
+}
+measured_save($db, $app);
+foreach ($app->Invoices as $invoice) {
+	foreach ($invoice->Items as $line) {
+		echo $line->Description, " ", (string)$line->Id, " ", (string)$invoice->Id, "\n";
+	}
+}
+return 0;

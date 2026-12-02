@@ -19,12 +19,14 @@ parser = argparse.ArgumentParser(description=__doc__)
 for name in ("compiler", "toolchain", "invoice"):
     parser.add_argument(name, type=Path)
 parser.add_argument("--build-search-writer", type=Path, help="build the TravelFuse session benchmark adapter at this path")
+parser.add_argument("--build-item-insert-profile", type=Path, help="build a timed authored item graph writer at this path")
 parser.add_argument("--batches", type=int, default=200)
 parser.add_argument("--batch", type=int, default=100)
 parser.add_argument("--replay-one-second", action="store_true", help="repeat the four reference row counts to measure storage growth and ORM stages")
 parser.add_argument("--one-second", action="store_true", help="measure single-transaction insert/update rates and ORM overhead")
 parser.add_argument("--single-save-transports", action="store_true", help="compare INSERT transports within a single graph save")
 parser.add_argument("--profile", action="store_true", help="compare and profile four INSERT transports")
+parser.add_argument("--existing-saves", action="store_true", help="profile existing invoice merge and replacement")
 parser.add_argument("--trials", type=int, default=3)
 args = parser.parse_args()
 if min(args.batches, args.batch, args.trials) < 1:
@@ -58,12 +60,22 @@ def timed(*cmd):
 
 with tempfile.TemporaryDirectory(prefix="om3-throughput-") as directory:
     work = Path(directory)
+    if args.build_item_insert_profile:
+        from one_second import instrument
+        program = build(work, sample / "bench/authored_item_insert.phs")
+        instrument(work, detailed=False)
+        shutil.copy2(program, args.build_item_insert_profile)
+        sys.exit(0)
     if args.build_search_writer:
         shutil.copy2(build(work, sample / "bench/search_session/write.phs"), args.build_search_writer)
         sys.exit(0)
-    program = build(work)
+    program = build(work, sample / "bench/existing_saves.phs" if args.existing_saves else None)
     invoice = args.invoice.resolve()
     ddl = subprocess.check_output([invoice, namespace, "--sql"], cwd=sample, text=True)
+    if args.existing_saves:
+        from existing_saves import run
+        run(work, program, ddl, args.trials)
+        sys.exit(0)
     if args.one_second or args.replay_one_second:
         from one_second import run
         run(work, program, ddl, replay=args.replay_one_second)

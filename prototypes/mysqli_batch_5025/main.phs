@@ -1,0 +1,39 @@
+$args = cli_arguments();
+if (count($args) !== 2) {
+	return 2;
+}
+$db = new mysqli("localhost", "root", "", "repro", 0, $args[1]);
+if ($db->connect_errno !== 0) {
+	throw new Exception($db->connect_error);
+}
+if ($db->query("CREATE TEMPORARY TABLE probe (id INT AUTO_INCREMENT PRIMARY KEY, owner INT) ENGINE=InnoDB") !== true) {
+	throw new Exception($db->error);
+}
+$stmt mysqli_stmt = $db->prepare("INSERT INTO probe (owner) VALUES (?) RETURNING id, owner");
+$owners vector<int> = [31, 17];
+$batch = new mysqli_batch();
+if (!$batch->add_ints($owners) || !$db->begin_transaction()) {
+	return 3;
+}
+if (!$stmt->execute_batch($batch)) {
+	echo (string)$stmt->errno, " ", $stmt->error, "\n";
+	$db->rollback();
+	return 1;
+}
+$result mysqli_result = $stmt->get_result();
+if ($result->num_rows !== 2) {
+	return 4;
+}
+foreach ($owners as $expected) {
+	$row = $result->fetch_row();
+	$id int = $row[0];
+	$owner int = $row[1];
+	if ($id < 1 || $owner !== $expected) {
+		return 5;
+	}
+	echo (string)$id, " ", (string)$owner, "\n";
+}
+if (!$db->commit()) {
+	throw new Exception($db->error);
+}
+return 0;

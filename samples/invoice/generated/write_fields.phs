@@ -89,6 +89,48 @@ class InvoiceItemWriteFields {
             $batch->values[] = (string)$value_UnitPrice;
         }
     }
+    public static function bulk(PendingAuthoredItems $pending, vector<int> $owners, InvoiceItemResolvedScalars $fields): mysqli_batch {
+        $batch = new mysqli_batch();
+        if (!$batch->add_ints($owners)) { throw new Exception("Invalid item owner batch"); }
+        $column_Description vector<string> = [];
+        $column_Quantity vector<string> = [];
+        $null_Quantity vector<int> = [];
+        $column_UnitPrice vector<string> = [];
+        $null_UnitPrice vector<int> = [];
+        $start = count($pending->records) - count($owners);
+        for ($i = 0; $i < count($owners); $i += 1) {
+            $source = $pending->records[$start + $i];
+            if ($source->InvoiceId !== 0) { throw new Exception('Expected an unassigned owner at App.Invoices.Items.InvoiceId'); }
+            $value_Description = $source->Description;
+            $column_Description[] = $value_Description;
+            $value_Quantity = $source->Quantity;
+            if ($value_Quantity === null) {
+                resolved_text_binding($fields->Quantity, null);
+                $column_Quantity[] = "";
+                $null_Quantity[] = $i;
+            } else {
+                $column_Quantity[] = (string)$value_Quantity;
+            }
+            $value_UnitPrice = $source->UnitPrice;
+            if ($value_UnitPrice === null) {
+                resolved_text_binding($fields->UnitPrice, null);
+                $column_UnitPrice[] = "";
+                $null_UnitPrice[] = $i;
+            } else {
+                $column_UnitPrice[] = (string)$value_UnitPrice;
+            }
+        }
+        if (!$batch->add_strings($column_Description)) { throw new Exception("Invalid item column Description"); }
+        if (!$batch->add_strings($column_Quantity)) { throw new Exception("Invalid item column Quantity"); }
+        foreach ($null_Quantity as $row) {
+            if (!$batch->set_null(2, $row)) { throw new Exception("Invalid NULL row for Quantity"); }
+        }
+        if (!$batch->add_strings($column_UnitPrice)) { throw new Exception("Invalid item column UnitPrice"); }
+        foreach ($null_UnitPrice as $row) {
+            if (!$batch->set_null(3, $row)) { throw new Exception("Invalid NULL row for UnitPrice"); }
+        }
+        return $batch;
+    }
     public function copy_fields(AuthoredInvoiceItem $source): void {
         if ($source->InvoiceId !== 0) { throw new Exception('Expected an unassigned owner at App.Invoices.Items.InvoiceId'); }
         $this->Description = $source->Description;

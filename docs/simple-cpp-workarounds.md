@@ -139,6 +139,14 @@ field in `samples/invoice/app/invoice_writes.phs::InvoiceInsertBatch`.
 When field references are supported, retest passing the buffer directly through
 two successive 500-row batches before considering a narrower binder signature.
 
+On `f8d641d09` the same reference restriction applies to
+`InvoiceItemWriteFields::bulk($pending, $this->owners, $fields)` with a
+`vector<int> &$owners` parameter. The owner vector is read-only during binding.
+`samples/invoice/write_projection.py::bulk_item_binder` emits a by-value
+parameter, used by `samples/invoice/app/invoice_writes.phs::AuthoredItemInserts::flush`.
+When scoped borrowing of fields is supported, regenerate with a borrowed owner
+vector and retest a full batch followed by a single-item tail.
+
 ## Nullable qualified invoice type in a field
 
 On v0.2 revision `2f4c1b4fd`, the PHP-flavor field declaration
@@ -188,3 +196,33 @@ integer and string locals, then initializes the invoice fields after a hit.
 If mutable field arguments become supported, rerun the invoice provider
 regression with the property argument and benchmark it against the locals.
 The optional invoice Id also needs a conversion from the non-null integer.
+
+### Save-mode constants in parameter defaults
+
+On Simple C++ `8c9b1a5ad`, a method parameter declared as
+`string $items_mode = Orm::MERGE` fails with `Parameter defaults require literals`.
+The typed string constant works in method bodies and at call sites. In
+`samples/invoice/app/invoice_writes.phs`, both `Orm::db_save` and
+`OrmTransaction::db_save` use the equivalent literal `"merge"` in their
+signatures. When named constants become valid defaults, substitute `Orm::MERGE`
+in both signatures and rerun `samples/invoice/tests/check_db_save.py` to verify
+omitted arguments and explicit replacement on both entry points.
+
+## Bulk item execution on dev002 with Connector/C 3.4.10
+
+On Simple C++ `f8d641d09` with MariaDB 11.8.9 and Connector/C 3.4.10,
+prepare a single-tuple item INSERT RETURNING on a fresh statement, populate a
+mysqli_batch with three items and call `execute_batch`. In
+`runtime/src/mysqli/mysqli.cpp::execute_typed_batch`, the pre-execution
+`mysql_stmt_free_result` returns 1 and sets statement errno 5025 ("Statement
+has no result set"). The runtime propagates the cleanup failure before issuing
+the bulk write. The expected result is three generated item/owner pairs.
+The affected OpenM3 call is `samples/invoice/app/invoice_writes.phs::AuthoredItemInserts::flush`.
+Rollback left invoice, item, note and recipient tables empty.
+
+For diagnosis only, an isolated copy of that runtime treated errno 5025 on
+this cleanup call as an empty previous result and propagated all other errors.
+A separate control ran the identical unmodified writer with Connector/C 3.3.17
+on the same server. No OpenM3 workaround or shared library change was installed.
+
+Resolved in the [upstream fix](https://github.com/alexstanciu-1/simplecpp/commit/9f29ef0d03728d8856aa931ae0c57a13f4c85c86), now the invoice toolchain pin. On dev002 the first bulk execution and the 501-item tail passed with native 3.4.10. The runtime regression also checks that duplicate-key error 1062 propagates. The writer uses the ordinary upstream API. [Fixed-runtime comparison](../samples/invoice/bench/profile.md#dev002-upstream-fix-verification)

@@ -1,0 +1,7 @@
+{
+  "name": "mysqli_batch_5025",
+  "entry": "main.phs",
+  "sources": ["main.phs"],
+  "general_api": true,
+  "dependencies": {"runtime": {"modules": ["mysqli"]}}
+}

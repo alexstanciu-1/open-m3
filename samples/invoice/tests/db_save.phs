@@ -432,6 +432,40 @@ function authored_merge(mysqli $db, int $id, int $item_id, string $scenario): vo
 	echo (string)$new_id, "\n";
 }
 
+/** Exercise owned membership replacement through both save entry points. */
+function replace_items(mysqli $db, int $parent, int $child, string $scenario): void
+{
+	$app = new AuthoredApp();
+	$invoice = new AuthoredInvoice();
+	$invoice->Id = $parent;
+	$app->Invoices[] = $invoice;
+	if ($scenario === "empty") {
+		$invoice->set_Items([]);
+	}
+	else if ($scenario !== "omitted")
+	{
+		$keep = new AuthoredInvoiceItem();
+		$keep->Id = $child;
+		$keep->set_Quantity(7.5);
+		$new = new AuthoredInvoiceItem();
+		$new->Description = "Replacement addition";
+		$new->Quantity = 2.0;
+		$invoice->set_Items([$keep, $new]);
+		if ($scenario === "duplicate") {
+			$invoice->set_Items([$keep, $keep, $new]);
+		}
+		if ($scenario === "late") {
+			$bad = new AuthoredCustomer();
+			$bad->Id = 2147483647;
+			$invoice->Recipients[] = $bad;
+		}
+	}
+	q_transaction($db, function(OrmTransaction $tx) use ($app): void {
+		$tx->db_save($app, Orm::REPLACE);
+	});
+	Orm::db_save($db, $app, Orm::REPLACE);
+}
+
 function verify_occurrence_binders(): void
 {
 	$model = InvoiceWriteModel::get();
@@ -470,6 +504,10 @@ try {
 		return 0;
 	}
 	if (count($args) === 3 && $args[2] === "--identity-retry") { authored_item_retry($db); return 0; }
+	if (count($args) === 6 && $args[2] === "--replace") {
+		replace_items($db, (int)$args[3], (int)$args[4], $args[5]);
+		return 0;
+	}
 	if (count($args) === 6 && $args[2] === "--merge") {
 		authored_merge($db, (int)$args[3], (int)$args[4], $args[5]);
 		return 0;

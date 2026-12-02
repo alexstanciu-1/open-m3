@@ -33,6 +33,39 @@ def source_value(key, prop):
     return f"{converter}({value})"
 
 
+def bulk_item_binder(name, fields, guard):
+    """Emit the Connector/C columns in the same order as the scalar insert binder."""
+    code = [f"    public static function bulk(PendingAuthoredItems $pending, vector<int> $owners, {name}ResolvedScalars $fields): mysqli_batch {{",
+            "        $batch = new mysqli_batch();",
+            '        if (!$batch->add_ints($owners)) { throw new Exception("Invalid item owner batch"); }']
+    for key, prop in fields.items():
+        code.append(f"        $column_{key} vector<string> = [];")
+        if not prop.get("required"):
+            code.append(f"        $null_{key} vector<int> = [];")
+    code.extend(["        $start = count($pending->records) - count($owners);",
+                 "        for ($i = 0; $i < count($owners); $i += 1) {",
+                 "            $source = $pending->records[$start + $i];", "    " + guard])
+    for key, prop in fields.items():
+        cast = "(string)" if scalar_type(prop) in ("int", "integer", "float") else ""
+        code.append(f"            $value_{key} = $source->{key};")
+        if prop.get("required"):
+            code.append(f"            $column_{key}[] = {cast}$value_{key};")
+        else:
+            code.extend([f"            if ($value_{key} === null) {{",
+                         f"                resolved_text_binding($fields->{key}, null);",
+                         f'                $column_{key}[] = "";',
+                         f"                $null_{key}[] = $i;", "            } else {",
+                         f"                $column_{key}[] = {cast}$value_{key};", "            }"])
+    code.append("        }")
+    for slot, (key, prop) in enumerate(fields.items(), 1):
+        code.append(f'        if (!$batch->add_strings($column_{key})) {{ throw new Exception("Invalid item column {key}"); }}')
+        if not prop.get("required"):
+            code.extend([f"        foreach ($null_{key} as $row) {{",
+                         f'            if (!$batch->set_null({slot}, $row)) {{ throw new Exception("Invalid NULL row for {key}"); }}',
+                         "        }"])
+    return [*code, "        return $batch;", "    }"]
+
+
 def binders(namespace, invoice, models):
     owner = invoice["properties"]["Items"]["storage"]["oneToMany"]
     names = [invoice["name"], scalar_type(invoice["properties"]["Items"]),
@@ -71,6 +104,7 @@ def binders(namespace, invoice, models):
                                  f"            $batch->values[] = resolved_text_binding($fields->{k}, null);",
                                  "        } else {", f"            $batch->values[] = {cast}$value_{k};", "        }"])
             code.append("    }")
+            code.extend(bulk_item_binder(name, fields, guard))
         code.append(f"    public function copy_fields(Authored{name} $source): void {{")
         if owner_key:
             code.append(guard)

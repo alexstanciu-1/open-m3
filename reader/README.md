@@ -7,7 +7,8 @@ records its parameter names, the half-open byte range of its braced body, and th
 offset at which the reader resumed. Offsets refer to the original file.
 
 Prepare the runtime as described below, then build with Linux Clang/libc++, PHP 8.5 development headers and Embed SAPI, and a
-prepared Simple C++ checkout from `v0.2/develop-php` at `802514ac0` or later.
+prepared Simple C++ checkout from `v0.2/develop-php`. The invoice toolchain pin is
+`9f29ef0d03728d8856aa931ae0c57a13f4c85c86` (typed Connector/C batches, including the native 3.4.10 first-execution fix).
 Set `SCPP_ROOT` to that checkout. OpenM3 takes this dependency as a build argument.
 The build uses that checkout's default Clang runtime, generated headers and native facts.
 
@@ -30,7 +31,7 @@ The Simple C++ emitter uses the JSON runtime to read the model and its source
 spans. Prepare the compiler checkout once before building the reader:
 
 ```sh
-(cd "$SCPP_ROOT" && cmake --preset default -DSCPP_ENABLE_JSON=ON -DSCPP_ENABLE_FILESYSTEM=ON && cmake --build --preset default --target scpp_json scpp_filesystem)
+(cd "$SCPP_ROOT" && cmake --preset default -DSCPP_ENABLE_JSON=ON -DSCPP_ENABLE_FILESYSTEM=ON -DSCPP_ENABLE_MYSQLI=ON && cmake --build --preset default --target scpp_json scpp_filesystem scpp_mysqli)
 ```
 
 Generate the classes, compile with the invoice test entry, and run the native program:
@@ -123,6 +124,15 @@ customer objects with a persistent `Id` in `Recipients`. An optional new
 `DeliveryNote` shares the invoice's database key. The writer publishes each
 invoice's sequence ID on its original object when the outer transaction commits.
 A rolled-back graph can be retried on the same objects.
+
+The optional Items mode defaults to `Orm::MERGE`. For an existing authored
+invoice, call `$invoice->set_Items($items)` and pass `Orm::REPLACE` to
+`Orm::db_save($db, $app, Orm::REPLACE)` or `$tx->db_save($app, Orm::REPLACE)`.
+The supplied list defines membership for that invoice. Matching IDs retain
+their rows and receive only supplied field edits. New items receive IDs,
+and stored items absent from the list are deleted. Omitting Items preserves
+the collection. Use `set_Items([])` to explicitly clear it. This option
+currently applies only to the owned Items collection.
 
 Partial saves use `AppData` to record which fields, links and owned rows the
 caller intends to change. Assign the generated root to `$changes->graph` to

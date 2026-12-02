@@ -60,6 +60,12 @@ function lock_owned_items(mysqli $db, vector<string> $pairs): void
 function delete_item_batch(mysqli $db, vector<string> $pairs): void
 {
 	lock_owned_items($db, $pairs);
+	delete_locked_items($db, $pairs);
+}
+
+/** Delete owner and identity pairs already locked by the current transaction. */
+function delete_locked_items(mysqli $db, vector<string> $pairs): void
+{
 	$keys = implode(",", $pairs);
 	$model = InvoiceWriteModel::get();
 	$db->query("DELETE FROM " . mysql_identifier($model->item->table) . " WHERE ("
@@ -94,13 +100,17 @@ class ScalarColumnUpdate {
 	}
 }
 
-function edit_item_batch(SaveStatements $statements, vector<InvoiceItemEdit> $edits): void
+/** Reuse parent or membership locks only for edits validated by the authored graph path. */
+function edit_item_batch(SaveStatements $statements, vector<InvoiceItemEdit> $edits,
+	bool $parents_locked = false, bool $members_verified = false): void
 {
 	$db = $statements->db();
 	$model = InvoiceWriteModel::get();
-	$owners vector<string> = [];
-	foreach ($edits as $edit) { $owners[] = (string)$edit->invoice_id; }
-	lock_edit_invoices($db, $owners, "item edit");
+	if (!$parents_locked) {
+		$owners vector<string> = [];
+		foreach ($edits as $edit) { $owners[] = (string)$edit->invoice_id; }
+		lock_edit_invoices($db, $owners, "item edit");
+	}
 	$seen hash<bool,int> = [];
 	$deletes vector<string> = [];
 	$checks vector<string> = [];
@@ -113,8 +123,10 @@ function edit_item_batch(SaveStatements $statements, vector<InvoiceItemEdit> $ed
 		}
 		foreach ($edit->update as $patch) {
 			$pair = owned_item_pair($edit->invoice_id, $patch->id, $seen);
-			$checks[] = $pair;
-			if (count($checks) === 500) { lock_owned_items($db, $checks); $checks = []; }
+			if (!$members_verified) {
+				$checks[] = $pair;
+				if (count($checks) === 500) { lock_owned_items($db, $checks); $checks = []; }
+			}
 			foreach ($patch->fields as $field => $entry) {
 				$value = $entry->value;
 				if (!hash_contains($model->item->fields, $field) || $field === $model->item->owner_column || $field === "Id"
@@ -143,7 +155,9 @@ function edit_item_batch(SaveStatements $statements, vector<InvoiceItemEdit> $ed
 	$inserts->flush($statements);
 }
 
-function apply_item_edits(SaveStatements $statements, vector<InvoiceItemEdit> $edits): void
+/** Batch item edits while preserving validation for explicit edit commands. */
+function apply_item_edits(SaveStatements $statements, vector<InvoiceItemEdit> $edits,
+	bool $parents_locked = false, bool $members_verified = false): void
 {
 	$seen hash<bool,int> = [];
 	$batch vector<InvoiceItemEdit> = [];
@@ -152,7 +166,7 @@ function apply_item_edits(SaveStatements $statements, vector<InvoiceItemEdit> $e
 		if ($id < 1 || $id > 2147483647 || hash_contains($seen, $id)) { throw new Exception("Invalid or repeated invoice in item edits"); }
 		$seen[$id] = true;
 		$batch[] = $edit;
-		if (count($batch) === 500) { edit_item_batch($statements, $batch); $batch = []; }
+		if (count($batch) === 500) { edit_item_batch($statements, $batch, $parents_locked, $members_verified); $batch = []; }
 	}
-	if (count($batch) > 0) { edit_item_batch($statements, $batch); }
+	if (count($batch) > 0) { edit_item_batch($statements, $batch, $parents_locked, $members_verified); }
 }

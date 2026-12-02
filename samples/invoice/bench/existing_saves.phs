@@ -1,0 +1,59 @@
+use OpenM3\Model\AppRoot;
+use Omi\OpenM3\InvoiceProject\App as InvoiceApp;
+use Omi\OpenM3\InvoiceProject\Invoice;
+use Omi\OpenM3\InvoiceProject\InvoiceItem;
+
+/** The native benchmark probes measure only the real graph save. */
+function measured_save(mysqli $db, AppRoot $graph, string $mode): void
+{
+	Orm::db_save($db, $graph, $mode);
+}
+
+/** Construct equivalent patches over four of each invoice's five stored items. */
+function existing_graph(string $scenario, int $count): InvoiceApp
+{
+	$app = new InvoiceApp();
+	for ($owner = 1; $owner <= $count; $owner += 1)
+	{
+		$invoice = new Invoice();
+		$invoice->Id = $owner;
+		$items vector<InvoiceItem> = [];
+		for ($slot = 1; $slot <= 4; $slot += 1)
+		{
+			$item = new InvoiceItem();
+			$item->Id = 5 * ($owner - 1) + $slot;
+			if ($scenario === "mixed" && $slot === 2) {
+				$item->set_Description("Edited");
+			}
+			else {
+				$item->set_Quantity(2.0);
+			}
+			if ($scenario === "mixed" && $slot === 3) {
+				$item->set_UnitPrice(3.0);
+			}
+			$items[] = $item;
+		}
+		if ($scenario === "replace") {
+			$item = new InvoiceItem();
+			$item->Description = "Added";
+			$item->Quantity = 4.0;
+			$items[] = $item;
+		}
+		$invoice->set_Items($items);
+		$app->Invoices[] = $invoice;
+	}
+	return $app;
+}
+
+$args = cli_arguments();
+$db = new mysqli("localhost", "root", "", "invoice_bench", 0, $args[2]);
+$connection mysqli_result = $db->query("SELECT CONNECTION_ID()");
+$row = $connection->fetch_row();
+echo (string)$row[0], "\n";
+$graph = existing_graph($args[1], (int)$args[3]);
+$mode = Orm::MERGE;
+if ($args[1] === "replace") {
+	$mode = Orm::REPLACE;
+}
+measured_save($db, $graph, $mode);
+return 0;

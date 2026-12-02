@@ -411,6 +411,26 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         assert query(f"SELECT CustomerId FROM InvoiceRecipients WHERE InvoiceId={authored}") == ["1"]
         assert query(f"SELECT Text FROM InvoiceDeliveryNotes WHERE Id={authored}") == ["Authored note"]
         print("Verified authored merge, omission, explicit NULL, owned identity, replay and atomic failures.")
+        snapshot = invoice_rows()
+        def replace_items(child, scenario):
+            return subprocess.run([work / "native/program", socket, "--replace", authored, child, scenario],
+                                  cwd=work, capture_output=True, text=True)
+        for child, scenario, error in [(foreign, "wrong-owner", "incorrect owner"),
+                                       ("2147483647", "missing", "Missing item"),
+                                       (line, "duplicate", "repeated Id"), (line, "late", "Unknown Customer")]:
+            result = replace_items(child, scenario)
+            assert result.returncode and error in result.stdout, result
+            assert invoice_rows() == snapshot
+        replace_items(line, "omitted").check_returncode()
+        assert invoice_rows() == snapshot
+        replace_items(line, "replace").check_returncode()
+        assert query(f"SELECT Id,Quantity,UnitPrice FROM InvoiceItems WHERE InvoiceId={authored} AND Id={line}") == [
+            f"{line}\t7.5000\t19.9876"]
+        assert query(f"SELECT Description FROM InvoiceItems WHERE InvoiceId={authored} ORDER BY Id") == [
+            "Authored item", "Replacement addition"]
+        replace_items(line, "empty").check_returncode()
+        assert not query(f"SELECT Id FROM InvoiceItems WHERE InvoiceId={authored}")
+        print("Verified replacement retains matched IDs, inserts once on replay, clears only supplied Items and rolls back.")
         subprocess.run([work / "native/program", socket, "--delete-authored", authored], cwd=work, check=True)
         assert invoice_rows() == after and query(links_sql) == links_before and query(customers_sql) == customers_before
         print("Verified generated graph identity, duplicate rejection, retry, all relations and selective deletion.")

@@ -206,7 +206,7 @@ The server-only measurements below come from a separate pass on reused queries.
 
 ## Compiled query expressions
 
-The invoice provider pins Simple C++ to `8c9b1a5ad` on `v0.2/develop-php`.
+The invoice provider uses the shared [invoice toolchain pin](../../reader/README.md) on `v0.2/develop-php`.
 Point `SCPP_ROOT` at that checkout configured with JSON, filesystem and mysqli support.
 From the OpenM3 root, run:
 
