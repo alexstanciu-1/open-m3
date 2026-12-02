@@ -674,3 +674,35 @@ Both variants used Simple C++ `9f29ef0d03728d8856aa931ae0c57a13f4c85c86`, native
 | 501 | 6.183 | 4.651 | -24.3% |
 | 750 | 8.549 | 6.778 | -22.6% |
 | 6,000 | 51.355 | 46.697 | -7.9% |
+
+## InvoiceItems RETURNING with a streaming cursor
+
+OpenM3 `6fed003`, Simple C++ `5524a021e`, local MariaDB 10.11.14, Connector/C 3.3.17 and Clang 18.1.3 at `-O1`. Both binaries used the same runtime and graph writer. Only the result-consumption block in `AuthoredItemInserts::flush` differed. The candidate opened a cursor, checked every row against the expected owner, required increasing item IDs, checked clean EOF and the exact row count, and closed the cursor before statement reuse. [Benchmark driver](authored_item_insert.py) · [Cursor implementation](https://github.com/alexstanciu-1/simplecpp/commit/5524a021ed6f4f0e8c0f4edcd5fa3972d09e485a)
+
+One warm-up pair and 30 alternating measured pairs per size used a single durable transaction per save. The result timer starts after SQL execution, immediately before opening the cursor or buffering the result, and runs through row conversion, validation, ID collection and batch cleanup. It measures once per batch. Full-save timing also includes commit and publication. Times below are independent medians in milliseconds. Changes and bootstrap 95% intervals use the within-pair latency ratios.
+
+| Items | Buffered result ms | Cursor result ms | Paired result change | Buffered save ms | Cursor save ms | Paired save change (95% interval) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 0.0104 | 0.0099 | −3.4% | 3.26 | 3.33 | +0.3% [−1.8%, +8.2%] |
+| 3 | 0.0140 | 0.0157 | −9.7% | 4.21 | 4.35 | +7.0% [−1.3%, +20.9%] |
+| 30 | 0.0297 | 0.0295 | −5.3% | 11.58 | 11.21 | −0.9% [−8.3%, +4.3%] |
+| 501 | 0.2572 | 0.2440 | −5.6% | 16.36 | 16.45 | −2.8% [−6.9%, +6.5%] |
+| 750 | 0.3937 | 0.3532 | −8.2% | 27.05 | 24.30 | −2.7% [−7.0%, +6.0%] |
+| 6,000 | 2.9860 | 2.7855 | −7.5% | 166.49 | 170.84 | −1.4% [−5.3%, +2.1%] |
+
+A separate pass timed every mysqli call. Its median paired full-save changes in ascending size order were +6.5%, +2.6%, −6.5%, +8.1%, −0.8% and −2.5%. Each pass verified all 451,670 published item IDs and owners against stored rows, including warm-ups, with an auto-increment step of three. The 501-item case reused the statement for an ordinary single-row tail after a 500-row typed batch. The cursor candidate also passed the full writer rollback/retry and regenerated-model suite.
+
+Keep the buffered writer. At 6,000 items, result handling took about 1.8% of the buffered save and streaming saved about 0.20 ms on that step. The full-save intervals include both improvement and regression at every size in the batch-timed pass. These measurements cover the local socket configuration.
+
+### Buffered writer ORM overhead
+
+The per-call timing pass measures the first save on a fresh connection. ORM time is full save latency minus elapsed time inside mysqli calls, including transaction control, statement preparation, binding, execution and result fetching. Each percentage is the median of 30 per-save shares. The fixture creates invoices, items, delivery notes and recipient links to an existing customer.
+
+| Invoices | Items | Median full save ms | Median ORM ms | Median ORM share |
+|---:|---:|---:|---:|---:|
+| 1 | 1 | 3.380 | 0.222 | 6.6% |
+| 1 | 3 | 3.853 | 0.234 | 6.7% |
+| 10 | 30 | 15.216 | 0.442 | 2.8% |
+| 167 | 501 | 23.125 | 1.375 | 6.4% |
+| 250 | 750 | 27.188 | 1.706 | 6.3% |
+| 2,000 | 6,000 | 230.335 | 11.865 | 5.4% |
