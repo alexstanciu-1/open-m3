@@ -7,7 +7,7 @@ records its parameter names, the half-open byte range of its braced body, and th
 offset at which the reader resumed. Offsets refer to the original file.
 
 Prepare the runtime as described below, then build with Linux Clang/libc++, PHP 8.5 development headers and Embed SAPI, and a
-prepared Simple C++ checkout from `v0.2/develop-php` at `802514ac0` or later.
+prepared Simple C++ checkout at the revision in [simplecpp.rev](../simplecpp.rev).
 Set `SCPP_ROOT` to that checkout. OpenM3 takes this dependency as a build argument.
 The build uses that checkout's default Clang runtime, generated headers and native facts.
 

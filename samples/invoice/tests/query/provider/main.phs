@@ -32,7 +32,9 @@ $db = new mysqli("localhost", "root", "", "invoice_test", 0, $socket);
 OpenM3Query::use_connection($db);
 $id = 6 + 1;
 $rows = query { Invoices.{Number WHERE Id=$id} };
-$app = query { ROOT Invoices.{Number WHERE Id=$id} };
+$invoiceId = $rows[0]->Id ?? 0;
+$app = query { ROOT Invoices.{Number WHERE Id=$invoiceId} };
+if ($app->Invoices[0]->Id !== $invoiceId) { throw new Exception("Query-derived capture changed identity"); }
 echo $rows[0]->Number, " ", $app->Invoices[0]->Number, " ", jsLookup(11), "\n";
 if (prepared_count($db) !== 1) { throw new Exception("Expected PHP, ROOT and JS to share one statement"); }
 $second = new mysqli("localhost", "root", "", "invoice_test", 0, $socket);
@@ -102,6 +104,12 @@ if (count($again) !== 2 || count($again[0]->Items) !== 0 || count($a->Items) !==
 	$again[0] === $a || $again[0]->Customer === $c || prepared_count($second) !== $prepared) {
 	throw new Exception("Repeated graph shape leaked execution state or prepared another statement");
 }
+$skip = 1;
+$take = 1;
+$paged = query { Invoices.{Number, Items.{Description WHERE UnitPrice>$price}
+	WHERE Items.Quantity>$quantity ORDER BY Id DESC LIMIT $skip,$take} };
+if (count($paged) !== 1 || $paged[0]->Id !== 7 || count($paged[0]->Items) !== 1 ||
+	$paged[0]->Items[0]->Description !== "loaded") { throw new Exception("Graph page or capture order"); }
 $name = "Alice";
 $by_recipient = query { Invoices.{Number WHERE Recipients.Name=$name} };
 if (count($by_recipient) !== 1 || $by_recipient[0]->Number !== "Seven" ||
@@ -121,4 +129,22 @@ if (count($many) !== 503 || count($many[502]->Items) !== 1 || $many[502]->Custom
 }
 if (!$db->rollback()) { throw new Exception($db->error); }
 if (count(compiled_graph(10.0, 4.0)) !== 0 || graph_counter($db, "Com_stmt_execute") !== $executed + 6) { throw new Exception("Caller rollback or capture reuse failed"); }
+// A shared session may change policy between reads, including disabling autocommit.
+$db->query("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED");
+$isolated = compiled_graph(10.0, 3.0);
+$state mysqli_result = $db->query("SELECT @@in_transaction, @@tx_isolation");
+$flags = $state->fetch_row();
+if (count($isolated) !== 2 || (int)$flags[0] !== 0 || (string)$flags[1] !== "READ-COMMITTED") {
+	throw new Exception("Reader leaked its transaction or changed the session isolation");
+}
+$db->query("SET autocommit=0");
+$managed = compiled_graph(10.0, 3.0);
+$state = $db->query("SELECT @@in_transaction, @@autocommit");
+$flags = $state->fetch_row();
+if (count($managed) !== 2 || (int)$flags[0] !== 1 || (int)$flags[1] !== 0) {
+	throw new Exception("Reader ended a caller-managed transaction");
+}
+if (!$db->rollback()) { throw new Exception($db->error); }
+$db->query("SET autocommit=1");
+$db->query("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ");
 return 0;

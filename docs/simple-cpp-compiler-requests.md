@@ -55,3 +55,16 @@ rebuild. Verify that only the changed companion is recompiled among the two,
 the unchanged object's timestamp is preserved, and removing a site removes
 its companion from the link. Include a schema-input change that affects only
 one query and a no-op rebuild.
+
+## Expose connection transaction status without SQL
+
+Expose the connector's last server-reported in-transaction and autocommit flags
+on a live `mysqli` connection. The compiled graph reader checks both before
+starting its own snapshot. The native invoice reader already reads the flags
+from Connector/C. The Simple C++ reader issues a separate SELECT for them.
+The API should distinguish unknown status from a known idle connection so
+OpenM3 can fall back to SQL when needed. Test explicit BEGIN, COMMIT,
+ROLLBACK, autocommit changes and replacement of the connection, including
+changes made outside the ORM.
+
+[Native consumer](../samples/invoice/app/invoice_reader.hpp) · [Compiled graph reader](../modules/query/provider/graph_runtime.phs)

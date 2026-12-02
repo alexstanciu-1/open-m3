@@ -1,0 +1,8 @@
+{
+  name: "Hotel",
+  namespace: "HotelRead",
+  storage: { table: "Hotels" },
+  properties: {
+    FacilitiesLinks: { type: "HotelFacilityLink", "type.list": true, storage: { oneToMany: "Hotels" } }
+  }
+}

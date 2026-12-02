@@ -1,0 +1,12 @@
+$args = cli_arguments();
+$socket string = $args[1];
+$db = new mysqli("localhost", "root", "", "invoice_read", 0, $socket);
+OpenM3Query::use_connection($db);
+$invoices = query { INVOICE_SELECTOR };
+foreach ($invoices as $invoice) {
+	echo "invoice ", ($invoice->Id ?? 0), " ", $invoice->Number, "\n";
+	foreach ($invoice->Items as $item) {
+		echo "item ", ($item->Id ?? 0), " ", $item->Description, "\n";
+	}
+}
+return 0;
