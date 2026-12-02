@@ -65,6 +65,8 @@ class OpenM3GraphStep
 	public readonly string $types;
 	public readonly vector<int> $captures;
 	public readonly int $owner;
+	public readonly int $producer;
+	public readonly string $owner_model;
 	public readonly OpenM3GraphLayout $layout;
 	public readonly vector<OpenM3GraphAction> $actions;
 	public readonly vector<OpenM3GraphAction> $references;
@@ -74,13 +76,16 @@ class OpenM3GraphStep
 	/** CONSTRUCTOR */
 	/** Retain the SQL fragments, bind order and result layout for this step. */
 	public function __construct(string $prefix, string $suffix, string $types, vector<int> $captures, int $owner,
-		OpenM3GraphLayout $layout, vector<OpenM3GraphAction> $actions, vector<OpenM3GraphAction> $references, string $output_types)
+		OpenM3GraphLayout $layout, vector<OpenM3GraphAction> $actions, vector<OpenM3GraphAction> $references, string $output_types,
+		int $producer, string $owner_model)
 	{
 		$this->prefix = $prefix;
 		$this->suffix = $suffix;
 		$this->types = $types;
 		$this->captures = $captures;
 		$this->owner = $owner;
+		$this->producer = $producer;
+		$this->owner_model = $owner_model;
 		$this->layout = $layout;
 		$this->actions = $actions;
 		$this->references = $references;
@@ -106,13 +111,26 @@ class OpenM3GraphStep
 	}
 }
 
+/** Owner keys selected by one relationship occurrence during this execution. */
+class OpenM3GraphOwners {
+	public vector<int> $ids;
+	public hash<bool,int> $seen;
+}
+
 /** The batch owns its cursor until EOF or stack unwind, before the next SQL command. */
 function openm3_read_batch(OpenM3GraphStep $step, OpenM3QuerySession $session, OpenM3GraphExecution $run, int $index,
-	dynamic $values, vector<int> &$owners, int $start, int $size): void
+	dynamic $values, OpenM3GraphOwners $input, ?OpenM3GraphOwners $output, int $start, int $size): void
 {
-	$cursor = $step->cursor($session, $values, $owners, $start, $size);
+	$cursor = $step->cursor($session, $values, $input->ids, $start, $size);
 	while (openm3_advance($cursor)) {
-		if ($index === 0) { $owners[] = $cursor->get_int(0); }
+		if ($output !== null) {
+			$id = $cursor->get_int(0);
+			if ($index === 0) { $output->ids[] = $id; }
+			else if (!hash_contains($output->seen, $id)) {
+				$output->seen[$id] = true;
+				$output->ids[] = $id;
+			}
+		}
 		$run->consume($index, $step, $cursor);
 	}
 }
@@ -130,6 +148,7 @@ class OpenM3GraphPlan
 
 	/** PROPERTIES */
 	private readonly vector<OpenM3GraphStep> $steps;
+	private readonly vector<int> $producers;
 
 	/** CONSTRUCTOR */
 	/** Decode this shape on its first use. */
@@ -141,6 +160,8 @@ class OpenM3GraphPlan
 		$root json_node = json_document_root($doc);
 		$records json_node = json_node_at($root, 1);
 		$steps vector<OpenM3GraphStep> = [];
+		$needed hash<bool,int> = [];
+		$producers vector<int> = [];
 		for ($i = 0; $i < json_node_size($records); $i++) {
 			$row json_node = json_node_at($records, $i);
 			$prefix json_node = json_node_at($row, 0);
@@ -153,10 +174,23 @@ class OpenM3GraphPlan
 			$actions = graph_actions($list);
 			$nested json_node = json_node_at($row, 7);
 			$output json_node = json_node_at($row, 8);
+			$producer = 0;
+			$model = "";
+			if (json_node_size($row) > 9) {
+				$source json_node = json_node_at($row, 9);
+				$type json_node = json_node_at($row, 10);
+				$producer = json_node_int($source);
+				$model = json_node_string($type);
+			}
+			if ($i > 0 && !hash_contains($needed, $producer)) {
+				$needed[$producer] = true;
+				$producers[] = $producer;
+			}
 			$steps[] = new OpenM3GraphStep(json_node_string($prefix), json_node_string($suffix), json_node_string($types),
-				graph_integers($captures), json_node_int($owner), new OpenM3GraphLayout($slots), $actions, graph_actions($nested), json_node_string($output));
+				graph_integers($captures), json_node_int($owner), new OpenM3GraphLayout($slots), $actions, graph_actions($nested), json_node_string($output), $producer, $model);
 		}
 		$this->steps = $steps;
+		$this->producers = $producers;
 	}
 
 	/** METHODS */
@@ -180,16 +214,20 @@ class OpenM3GraphPlan
 			if ($db->errno !== 0) { throw new Exception($db->error); }
 		}
 		try {
-			$owners vector<int> = [];
+			$keys hash<OpenM3GraphOwners,int> = [];
+			foreach ($this->producers as $producer) { $keys[$producer] = new OpenM3GraphOwners(); }
+			$empty = new OpenM3GraphOwners();
 			foreach ($this->steps as $index => $step) {
 				$session = $active->graph_step($step->statement_key);
+				$output = hash_get_or_null($keys, $index);
 				if ($index === 0) {
-					openm3_read_batch($step, $session, $run, $index, $values, $owners, 0, 0);
+					openm3_read_batch($step, $session, $run, $index, $values, $empty, $output, 0, 0);
 				} else {
-					for ($start = 0; $start < count($owners); $start += 500) {
-						$size = count($owners) - $start;
+					$input = $keys[$step->producer];
+					for ($start = 0; $start < count($input->ids); $start += 500) {
+						$size = count($input->ids) - $start;
 						if ($size > 500) { $size = 500; }
-						openm3_read_batch($step, $session, $run, $index, $values, $owners, $start, $size);
+						openm3_read_batch($step, $session, $run, $index, $values, $input, $output, $start, $size);
 					}
 				}
 			}

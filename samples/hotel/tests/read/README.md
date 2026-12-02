@@ -35,3 +35,11 @@ from hotel 20. Both engines must match the independent expected rows as well
 as each other. Child membership is compared by link ID. An unallocated legacy
 collection represents zero memberships. OpenM3 additionally checks its
 `filtered` state. This fixture covers this selector slice using synthetic rows.
+
+The [room selector](rooms.qquery) exercises the archived
+[Properties.Rooms.Rates_Indexes path](../../../../v0.1/specs/planning/legacy_h2b_qmodelquery_notes.md#4-nested-collections).
+Both readers retain room 102 when its rate index fails the filter, retain
+property 9 without rooms, and attach rate plan 42 as the same object on rooms
+101 and 201. Room 7 belongs to an off-page property and deliberately collides
+with a selected property ID. A separate native read of 501 rooms checks the
+four statement executions and the memberships on either side of the batch boundary.

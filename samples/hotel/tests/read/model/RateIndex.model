@@ -1,0 +1,10 @@
+{
+  name: "RateIndex",
+  namespace: "HotelRead",
+  storage: { table: "RateIndexes" },
+  properties: {
+    RoomId: { type: "integer", required: true },
+    Index: { type: "integer", required: true },
+    Rate_Plan: { type: "RatePlan", "struct.weakref": true, storage: { reference: "PlanId" } }
+  }
+}

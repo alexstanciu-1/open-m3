@@ -139,6 +139,30 @@ $db->query("INSERT INTO Billing_Invoices (Id,Number,BuyerKey) SELECT seq+1000, '
 if ($db->errno !== 0) { throw new Exception($db->error); }
 $db->query("INSERT INTO InvoiceItems SELECT seq+1000,seq+1000,'batch',5,15 FROM seq_1_to_501");
 if ($db->errno !== 0) { throw new Exception($db->error); }
+$db->query("INSERT INTO Recipient_Links VALUES (11,1),(11,3)");
+if ($db->errno !== 0) {
+	throw new Exception($db->error);
+}
+$perOwner = query { Invoices.{Id,
+	Items.{Id WHERE UnitPrice>$price ORDER BY UnitPrice DESC LIMIT $take PER OWNER},
+	Recipients.{Id ORDER BY Name DESC LIMIT 1 PER OWNER}
+	WHERE Items.Quantity>$quantity ORDER BY Id
+} };
+if (count($perOwner) !== 503 || count($perOwner[0]->Items) !== 1 || $perOwner[0]->Items[0]->Id !== 2 ||
+	count($perOwner[1]->Items) !== 0 || count($perOwner[502]->Items) !== 1 ||
+	$perOwner[502]->Items[0]->Id !== 1501 || $perOwner[1]->orm_relation_state("Items") !== "filtered") {
+	throw new Exception("Per-owner item limit, partial state or batch boundary");
+}
+if (count($perOwner[0]->Recipients) !== 1 || count($perOwner[1]->Recipients) !== 1 ||
+	$perOwner[0]->Recipients[0]->Id !== 3 || $perOwner[0]->Recipients[0] !== $perOwner[1]->Recipients[0] ||
+	$perOwner[0]->orm_relation_state("Recipients") !== "filtered") {
+	throw new Exception("Per-owner junction limit or shared recipient identity");
+}
+$emptyItems = query { Invoices.{Id, Items.{Id LIMIT 0 PER OWNER} WHERE Id=$invoiceId} };
+if (count($emptyItems) !== 1 || count($emptyItems[0]->Items) !== 0 ||
+	$emptyItems[0]->orm_relation_state("Items") !== "filtered") {
+	throw new Exception("Zero-sized child page");
+}
 $executed = graph_counter($db, "Com_stmt_execute");
 $many = compiled_graph(10.0, 3.0);
 if (graph_counter($db, "Com_stmt_execute") !== $executed + 5) { throw new Exception("Expected one root and two batches per collection"); }

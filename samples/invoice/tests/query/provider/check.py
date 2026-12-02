@@ -67,7 +67,8 @@ def protocol(provider, app):
             ("LENGTH(Number,Number) AS N", "LENGTH", "requires one argument"),
             ("Items.{Description ORDER BY NoSuchField}", "NoSuchField", "Expected a mapped scalar"),
             ("Customer.{Name ORDER BY Id}", "Id", "requires a collection"),
-            ("Items.{Description ORDER BY Id LIMIT 2}", "LIMIT", "closing"),
+            ("Items.{Description ORDER BY Id LIMIT 2}", "}", "expected PER OWNER"),
+            ("Customer.{Name LIMIT 1 PER OWNER}", "1", "requires a collection"),
             ("MAGIC(Number) AS N", "MAGIC", "Unknown SQL function"),
         ]):
             path = f"invalid-{i}"

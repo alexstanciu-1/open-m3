@@ -1,0 +1,8 @@
+{
+  name: "Property",
+  namespace: "HotelRead",
+  storage: { table: "Properties" },
+  properties: {
+    Rooms: { type: "Room", "type.list": true, storage: { oneToMany: "PropertyId" } }
+  }
+}

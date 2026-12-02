@@ -1,0 +1,36 @@
+$properties = query { ROOM_SELECTOR };
+$firstPlan ?HotelRead\RatePlan = null;
+foreach ($properties as $property) {
+	echo "property ", ($property->Id ?? 0), "\n";
+	foreach ($property->Rooms as $room) {
+		echo "room ", ($room->Id ?? 0), "\n";
+		if ($room->orm_relation_state("Rates_Indexes") !== "filtered") { throw new Exception("Missing rate index selection"); }
+		foreach ($room->Rates_Indexes as $rate) {
+			$plan = $rate->Rate_Plan;
+			if ($plan === null) { throw new Exception("Missing rate plan"); }
+			if ($firstPlan === null) { $firstPlan = $plan; }
+			if ($plan !== $firstPlan) { throw new Exception("Expected shared rate plan"); }
+			echo "rate ", ($rate->Id ?? 0), " ", ($plan->Id ?? 0), " ", $plan->Name, "\n";
+		}
+	}
+}
+
+function room_statement_count(mysqli $db): int
+{
+	$result mysqli_result = $db->query("SHOW SESSION STATUS LIKE 'Com_stmt_execute'");
+	$row = $result->fetch_row();
+	$value string = $row[1];
+	return (int)$value;
+}
+
+$before = room_statement_count($db);
+$page = query { Properties.{Id, Rooms.{Id, Rates_Indexes.{Id}} WHERE Id=10} };
+if (room_statement_count($db) !== $before + 4) {
+	throw new Exception("Expected a root query, a room query and two rate-index batches");
+}
+if (count($page) !== 1 || count($page[0]->Rooms) !== 501 ||
+	count($page[0]->Rooms[0]->Rates_Indexes) !== 0 ||
+	$page[0]->Rooms[499]->Rates_Indexes[0]->Id !== 601 ||
+	$page[0]->Rooms[500]->Rates_Indexes[0]->Id !== 602) {
+	throw new Exception("Rate index membership across room batches");
+}

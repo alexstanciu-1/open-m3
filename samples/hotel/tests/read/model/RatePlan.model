@@ -1,0 +1,8 @@
+{
+  name: "RatePlan",
+  namespace: "HotelRead",
+  storage: { table: "RatePlans" },
+  properties: {
+    Name: { type: "string", required: true }
+  }
+}

@@ -1,0 +1,1 @@
+Properties.{Id, Rooms.{Id, Rates_Indexes.{Id, Rate_Plan.{Id, Name} WHERE Index>1}} ORDER BY Id LIMIT 1,3}
