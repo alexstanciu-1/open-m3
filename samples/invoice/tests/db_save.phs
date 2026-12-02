@@ -392,6 +392,69 @@ function authored_item_retry(mysqli $db): void
 	}
 	Orm::db_save($db, $app);
 }
+/** Save a partial existing root and a new root, optionally retrying the same graph after a late failure. */
+function save_selected_roots(mysqli $db, int $id, int $item_id, string $mode): void
+{
+	$app = new AuthoredApp();
+	$existing = new AuthoredInvoice();
+	$existing->Id = $id;
+	$existing->set_Number("Root edited");
+	$edit = new AuthoredInvoiceItem();
+	$edit->Id = $item_id;
+	$edit->set_Quantity(7.0);
+	$extra = new AuthoredInvoiceItem();
+	$extra->Description = "Existing addition";
+	$extra->Quantity = 4.0;
+	$existing->Items = [$edit, $extra];
+	$new = new AuthoredInvoice();
+	$new->Number = "Root created";
+	$new->CustomerName = "Selected root";
+	$new->TaxRate = 9.0;
+	$new->Recipients[] = new AuthoredCustomer();
+	$new->Customer = new AuthoredCustomer();
+	$new->DeliveryNote = new AuthoredDeliveryNote();
+	$app->Invoices = [$new, $existing];
+	$count = $mode === "retry" ? 500 : 2;
+	for ($i = 0; $i < $count; $i += 1)
+	{
+		$line = new AuthoredInvoiceItem();
+		$line->Description = "Root item " . (string)$i;
+		if ($mode !== "retry" || $i + 1 < $count) { $line->Quantity = 1.0; }
+		$new->Items[] = $line;
+	}
+	$selectors = InvoiceWriteModel::get()->selectors;
+	if ($mode === "excluded") {
+		Orm::db_save($db, $app, Orm::MERGE, $selectors->number_items);
+		return;
+	}
+	if ($mode === "retry")
+	{
+		try {
+			Orm::db_save($db, $app, Orm::MERGE, $selectors->invoice_items);
+			throw new Exception("Expected missing final item quantity");
+		}
+		catch (Exception $error) {
+			if ($error->get_message() !== "Missing App.Invoices.Items.Quantity") { throw $error; }
+		}
+		if ($new->Id !== null || $extra->Id !== null) { throw new Exception("Published rolled-back identity"); }
+		foreach ($new->Items as $line) {
+			if ($line->Id !== null) { throw new Exception("Published rolled-back item identity"); }
+		}
+		$rows mysqli_result = $db->query("SELECT (SELECT COUNT(*) FROM Invoices WHERE Id=$id AND Number='Root original')"
+			. " + (SELECT COUNT(*) FROM InvoiceItems WHERE Id=$item_id AND InvoiceId=$id AND Quantity=2)"
+			. " - (SELECT COUNT(*) FROM Invoices WHERE Number='Root created')"
+			. " - (SELECT COUNT(*) FROM InvoiceItems WHERE Description='Existing addition' OR Description LIKE 'Root item %')");
+		if ((int)$rows->fetch_row()[0] !== 2) { throw new Exception("Selected graph failed to roll back"); }
+		$last = $new->Items[$count - 1];
+		$last->Quantity = 1.0;
+	}
+	Orm::db_save($db, $app, Orm::MERGE, $selectors->invoice_items);
+	echo (string)$new->Id, "\n", (string)$extra->Id, "\n";
+	foreach ($new->Items as $line) {
+		echo (string)$line->Id, "\n";
+	}
+}
+
 /** Merge an identified item and unsaved siblings using one prepared selection. */
 function save_selected_mixed(mysqli $db, int $id, int $item_id, string $test): void
 {
@@ -727,6 +790,10 @@ try {
 	if ($db->connect_errno !== 0) { throw new Exception($db->connect_error); }
 	if (count($args) === 3 && $args[2] === "--two-routes") { verify_occurrence_binders(); return 0; }
 	$schema = invoice_delete_schema();
+	if (count($args) === 6 && $args[2] === "--selected-roots") {
+		save_selected_roots($db, (int)$args[3], (int)$args[4], $args[5]);
+		return 0;
+	}
 	if (count($args) === 6 && $args[2] === "--selected-mixed") {
 		save_selected_mixed($db, (int)$args[3], (int)$args[4], $args[5]);
 		return 0;

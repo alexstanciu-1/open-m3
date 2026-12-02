@@ -394,10 +394,14 @@ class PendingCustomers
 }
 
 /** Batch parent rows with their resolved reference keys before writing owned items. */
-function insert_invoice_graph(SaveStatements $statements, vector<InvoiceData> $invoices, hash<int,int> $ids, AuthoredItemInserts $authored_items, ?PendingCustomers $customers): void
+function insert_invoice_graph(SaveStatements $statements, vector<InvoiceData> $invoices, hash<int,int> $ids, AuthoredItemInserts $authored_items,
+	?PendingCustomers $customers, InvoiceSaveSelection $selection): void
 {
 	$model = InvoiceWriteModel::get();
 	$columns = $model->invoice_columns;
+	if (!$selection->unrestricted) {
+		$columns = InvoiceWriteFields::insert_columns($model->invoice, $selection);
+	}
 	$links = $customers !== null && $customers->has_links();
 	$trailing_types = "";
 	if ($links) {
@@ -409,13 +413,14 @@ function insert_invoice_graph(SaveStatements $statements, vector<InvoiceData> $i
 	foreach ($invoices as $invoice) {
 		$slot += 1;
 		$parents->values[] = $ids[$slot];
-		$invoice->bind_fields($model->invoice_scalars, $parents);
+		$invoice->bind_fields($model->invoice_scalars, $parents, $selection);
 		if ($links) {
 			$parents->values[] = $customers->target($slot);
 		}
 		$parents->finish_row($statements);
 	}
 	$parents->flush($statements);
+	if (!$selection->items) { return; }
 	$items = new InvoiceInsertBatch($model->item->table, $model->item_columns);
 	$slot = 0;
 	foreach ($invoices as $invoice) {
@@ -1069,10 +1074,9 @@ class OrmTransaction {
 					$id = $record->Id;
 					if ($id === null)
 					{
-						if (!$selection->unrestricted) { throw new Exception("Field-selected save requires an existing App.Invoices.Id"); }
-						$invoices[] = invoice_create_input($record);
+						$invoices[] = invoice_create_input($record, $selection);
 						$reference = $record->Customer;
-						if ($reference !== null)
+						if ($selection->unrestricted && $reference !== null)
 						{
 							if ($customers === null) {
 								$customers = PendingCustomers::begin($tx);
@@ -1122,8 +1126,8 @@ class OrmTransaction {
 					$batch->pending[] = $invoice;
 				}
 				$ids = allocate_invoice_ids($db, $count);
-				insert_invoice_graph($statements, $invoices, $ids, $authored_items, $customers);
-				insert_invoice_relations($statements, $invoices, $ids);
+				insert_invoice_graph($statements, $invoices, $ids, $authored_items, $customers, $selection);
+				if ($selection->unrestricted) { insert_invoice_relations($statements, $invoices, $ids); }
 				for ($slot = 1; $slot <= $count; $slot += 1) { $batch->allocated[] = $ids[$slot]; }
 			}
 			$authored_items->flush($statements);

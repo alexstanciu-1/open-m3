@@ -33,9 +33,9 @@ def source_value(key, prop):
     return f"{converter}({value})"
 
 
-def selected_item_field(slots, key):
+def selected_field(slots, key, *, item):
     word, bit = divmod(slots[key], 16)
-    return f"($selection->word(true, {word}) & {1 << bit}) !== 0"
+    return f"($selection->word({str(item).lower()}, {word}) & {1 << bit}) !== 0"
 
 
 def bulk_item_binder(name, fields, slots, guard):
@@ -44,7 +44,7 @@ def bulk_item_binder(name, fields, slots, guard):
             "        $batch = new mysqli_batch();",
             '        if (!$batch->add_ints($owners)) { throw new Exception("Invalid item owner batch"); }']
     for key, prop in fields.items():
-        code.extend([f"        $bind_{key} = {selected_item_field(slots, key)};",
+        code.extend([f"        $bind_{key} = {selected_field(slots, key, item=True)};",
                      f"        $column_{key} vector<string> = [];"])
         if not prop.get("required"):
             code.append(f"        $null_{key} vector<int> = [];")
@@ -93,21 +93,29 @@ def binders(namespace, invoice, models):
             nullable = "" if prop.get("required") else "?"
             code.append(f"    public {nullable}string ${k};")
         columns = ", ".join(f"mysql_identifier({k})" for k in ["$key", *map(literal, fields)])
+        slots = {key: i for i, key in enumerate(sorted(models[name]["properties"]))}
+        root = name == invoice["name"]
+        selection_arg = ", InvoiceSaveSelection $selection" if root else ""
         code.extend(["    public static function columns(string $key): vector<string> {",
                      f"        return [{columns}];", "    }",
-                     f"    public function bind_fields({name}ResolvedScalars $fields, InvoiceInsertBatch $batch): void {{"])
-        code.extend(f"        $batch->values[] = resolved_text_binding($fields->{k}, $this->{k});" for k in fields)
+                     f"    public function bind_fields({name}ResolvedScalars $fields, InvoiceInsertBatch $batch{selection_arg}): void {{"])
+        for key in fields:
+            bind = f"$batch->values[] = resolved_text_binding($fields->{key}, $this->{key});"
+            if root:
+                bind = f"if ({selected_field(slots, key, item=False)}) {{ {bind} }}"
+            code.append("        " + bind)
         code.append("    }")
-        slots = {key: i for i, key in enumerate(sorted(models[name]["properties"]))}
-        if owner_key:
-            code.extend(["    public static function insert_columns(WriterOccurrence $item, InvoiceSaveSelection $selection): vector<string> {",
-                         "        $columns vector<string> = [mysql_identifier($item->owner_column)];"])
+        if root or owner_key:
+            identity = "identity" if root else "owner_column"
+            code.extend(["    public static function insert_columns(WriterOccurrence $occurrence, InvoiceSaveSelection $selection): vector<string> {",
+                         f"        $columns vector<string> = [mysql_identifier($occurrence->{identity})];"])
             for key in fields:
-                code.extend([f"        if ({selected_item_field(slots, key)}) {{",
+                code.extend([f"        if ({selected_field(slots, key, item=not root)}) {{",
                              f"            $columns[] = mysql_identifier({literal(key)});",
                              "        } else {",
-                             f"            resolved_text_binding($item->fields[{literal(key)}], null);", "        }"])
+                             f"            resolved_text_binding($occurrence->fields[{literal(key)}], null);", "        }"])
             code.extend(["        return $columns;", "    }"])
+        if owner_key:
             location = "App.Invoices.Items." + owner_key
             guard = f"        if ($source->{owner_key} !== 0) {{ throw new Exception('Expected an unassigned owner at {location}'); }}"
             code.extend([f"    public static function check_owner(Authored{name} $source, int $owner): void {{",
@@ -115,7 +123,7 @@ def binders(namespace, invoice, models):
                          "    }", f"    public static function bind_authored(Authored{name} $source, {name}ResolvedScalars $fields, InvoiceInsertBatch $batch, InvoiceSaveSelection $selection): void {{", guard])
             for k, prop in fields.items():
                 cast = "(string)" if scalar_type(prop) in ("int", "integer", "float") else ""
-                code.append(f"        if ({selected_item_field(slots, k)}) {{")
+                code.append(f"        if ({selected_field(slots, k, item=True)}) {{")
                 if prop.get("required"):
                     code.append(f"            $batch->values[] = {cast}$source->{k};")
                 else:

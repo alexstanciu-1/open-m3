@@ -122,12 +122,14 @@ function invoice_integer_text(?int $value): ?string
 	return (string)$number;
 }
 
-function invoice_create_input(AuthoredInvoice $record): InvoiceData
+/** Adapt an authored create and include reference data when selected by the writer. */
+function invoice_create_input(AuthoredInvoice $record, InvoiceSaveSelection $selection): InvoiceData
 {
 	if ($record->Id !== null) { throw new Exception("Expected an unsaved App.Invoices record"); }
 	$invoice = new InvoiceData($record->Number, $record->CustomerName);
 	$invoice->source = $record;
 	$invoice->copy_fields($record);
+	if (!$selection->unrestricted) { return $invoice; }
 	foreach ($record->Recipients as $recipient) {
 		$id = $recipient->Id;
 		if ($id === null) { throw new Exception("Missing App.Invoices.Recipients.Id"); }

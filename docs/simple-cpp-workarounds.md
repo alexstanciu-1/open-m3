@@ -54,6 +54,12 @@ each generated delete table and assigns its junction key through that local.
 After an upstream fix, regenerate using the indexed assignment and rerun
 the customer and invoice delete tests.
 
+On `7fc9accb5`, the same diagnostic occurs for
+`$new->Items[$count - 1]->Quantity = 1.0` in
+`samples/invoice/tests/db_save.phs::save_selected_roots`. The retry uses a
+local handle to the same last item. Restore the direct assignment and rerun
+the selected-root retry case when indexed receivers become writable.
+
 ## Delete input with two typed vector shapes
 
 On `v0.2/develop-php` at `668d88ad8`, a parameter declared

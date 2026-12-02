@@ -177,8 +177,11 @@ item scalars. Omitted siblings survive merge. An existing invoice may mix identi
 For each new item the writer binds the selected scalar values, supplies the owner
 ID, and publishes the generated item ID after commit. Unselected optional columns
 use their storage defaults. A missing required value or an excluded required
-field fails the whole save with its occurrence path. New root invoices currently
-require the default selection.
+field fails the whole save with its occurrence path. Use `Invoice::{Number,CustomerName,Items.{*}}` to
+create an invoice and patch an existing invoice in one selected save. New roots
+bind their selected scalar values and receive sequence IDs. The writer attaches
+selected items using those IDs and publishes all generated IDs after commit.
+Unselected references, recipient links and delivery notes are skipped.
 
 Partial saves use `AppData` to record which fields, links and owned rows the
 caller intends to change. Assign the generated root to `$changes->graph` to

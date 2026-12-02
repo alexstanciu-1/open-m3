@@ -451,6 +451,29 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         query(f"DELETE FROM InvoiceItems WHERE InvoiceId={mixed_id}")
         query(f"DELETE FROM Invoices WHERE Id={mixed_id}")
         print("Verified selected item update and inserts, sibling preservation, storage default, IDs and rollback.")
+        for mode, count in [("commit", 2), ("retry", 500)]:
+            root, = query("INSERT INTO Invoices (Number,CustomerName) VALUES ('Root original','Existing') RETURNING Id")
+            edit, sibling = query(f"INSERT INTO InvoiceItems (InvoiceId,Description,Quantity) VALUES "
+                                  f"({root},'Edit',2),({root},'Sibling',3) RETURNING Id")
+            args = [work / "native/program", socket, "--selected-roots", root, edit]
+            before = invoice_rows()
+            invalid = subprocess.run([*args, "excluded"], cwd=work, capture_output=True, text=True)
+            assert invalid.returncode and "Missing App.Invoices.CustomerName" in invalid.stdout, invalid
+            assert invoice_rows() == before
+            new, extra, *children = subprocess.check_output([*args, mode], cwd=work, text=True).splitlines()
+            assert new != root and len(set(children + [extra])) == count + 1 and len(children) == count
+            assert query("SELECT Id,CustomerName,TaxRate,CustomerId FROM Invoices WHERE Number='Root created'") == [
+                f"{new}\tSelected root\tNULL\tNULL"]
+            assert query(f"SELECT Number,CustomerName FROM Invoices WHERE Id={root}") == ["Root edited\tExisting"]
+            assert query(f"SELECT Id,Description,Quantity FROM InvoiceItems WHERE InvoiceId={root} ORDER BY Id") == [
+                f"{edit}\tEdit\t7.0000", f"{sibling}\tSibling\t3.0000", f"{extra}\tExisting addition\t4.0000"]
+            assert query(f"SELECT Id,Description,Quantity FROM InvoiceItems WHERE InvoiceId={new} ORDER BY Id") == [
+                f"{key}\tRoot item {i}\t1.0000" for i, key in enumerate(children)]
+            assert query(f"SELECT COUNT(*) FROM InvoiceDeliveryNotes WHERE Id={new}") == ["0"]
+            assert query(f"SELECT COUNT(*) FROM InvoiceRecipients WHERE InvoiceId={new}") == ["0"]
+            query(f"DELETE FROM InvoiceItems WHERE InvoiceId IN ({root},{new})")
+            query(f"DELETE FROM Invoices WHERE Id IN ({root},{new})")
+        print("Verified selected new and existing roots, all item owners, rollback before ID publication and same-object retry.")
         before_merge = invoice_rows()
         for parent, child, mode, message in (
                 ("2147483647", line, "normal", "Unknown invoice"),
