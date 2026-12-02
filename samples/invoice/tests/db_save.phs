@@ -574,7 +574,7 @@ function authored_merge(mysqli $db, int $id, int $item_id, string $scenario): vo
 }
 
 /** Count write statements on this connection, including no-op duplicate-key inserts. */
-function recipient_write_count(mysqli $db): int
+function session_write_count(mysqli $db): int
 {
 	$result mysqli_result = $db->query("SHOW SESSION STATUS WHERE Variable_name IN ('Com_insert','Com_update','Com_delete')");
 	$total = 0;
@@ -623,7 +623,7 @@ function save_recipient_membership(mysqli $db, int $owner, int $keep, int $add, 
 		$note->Text = "reject-shared-customer-note";
 		$invoice->set_DeliveryNote($note);
 	}
-	$before = recipient_write_count($db);
+	$before = session_write_count($db);
 	if ($selected)
 	{
 		$invoice->set_Number("excluded");
@@ -657,7 +657,7 @@ function save_recipient_membership(mysqli $db, int $owner, int $keep, int $add, 
 	else {
 		Orm::db_save($db, $app, ["App.Invoices.Recipients"]);
 	}
-	echo (string)(recipient_write_count($db) - $before), "\n";
+	echo (string)(session_write_count($db) - $before), "\n";
 }
 
 /** Patch one invoice and optionally fail after its customer reference update. */
@@ -682,6 +682,32 @@ function edit_customer_reference(mysqli $db, int $owner, int $target, string $sc
 		$invoice->set_DeliveryNote($note);
 	}
 	Orm::db_save($db, $app);
+}
+
+/** Reach the same stored identity using independently authored customer objects. */
+function merge_customer_email(mysqli $db, int $owner, int $id, string $mode): void
+{
+	$app = new AuthoredApp();
+	$root = new AuthoredCustomer();
+	$root->Id = $id;
+	$root->set_Email($mode);
+	$nested = new AuthoredCustomer();
+	$nested->Id = $id;
+	$nested->set_Email($mode === "conflict" ? "different" : $mode);
+	$invoice = new AuthoredInvoice();
+	$invoice->Id = $owner;
+	$invoice->Customer = $nested;
+	if ($mode !== "nested") { $app->Customers[] = $root; }
+	if ($mode !== "root") { $app->Invoices[] = $invoice; }
+	if ($mode === "late")
+	{
+		$note = new AuthoredDeliveryNote();
+		$note->Text = "reject-shared-customer-note";
+		$invoice->set_DeliveryNote($note);
+	}
+	$before = session_write_count($db);
+	Orm::db_save($db, $app);
+	if (session_write_count($db) - $before !== 1) { throw new Exception("Expected exactly one customer write"); }
 }
 
 /** Reassign a reference or reject a changed customer identity after the first invoice batch. */
@@ -916,6 +942,10 @@ try {
 	}
 	if (count($args) === 7 && $args[2] === "--selected-customer") {
 		selected_customer_save($db, (int)$args[3], (int)$args[4], (int)$args[5], $args[6]);
+		return 0;
+	}
+	if (count($args) === 6 && $args[2] === "--merge-customer") {
+		merge_customer_email($db, (int)$args[3], (int)$args[4], $args[5]);
 		return 0;
 	}
 	if (count($args) === 6 && $args[2] === "--edit-customer") {

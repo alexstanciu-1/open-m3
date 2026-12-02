@@ -593,6 +593,23 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             assert actual_invoices - prior_invoices == {
                 f"Shared first\t{first}\t{customer}", f"Shared second\t{second}\t{customer}"}, actual_invoices
 
+            others_sql = f"SELECT * FROM {customers} WHERE Id <> {customer} ORDER BY Id"
+            other_customers = query(others_sql)
+            for mode in ("root", "nested", "both", "conflict", "late"):
+                result = subprocess.run([work / "native/program", socket, "--merge-customer", str(first),
+                                         str(customer), mode], text=True, capture_output=True)
+                if mode == "conflict":
+                    assert result.returncode and "Conflicting values at App.Invoices.Customer.Email" in result.stdout, result
+                elif mode == "late":
+                    assert result.returncode and "reject_shared_note" in result.stdout, result
+                else:
+                    assert result.returncode == 0, result
+                expected = "both" if mode in ("conflict", "late") else mode
+                assert query(f"SELECT Email FROM {customers} WHERE Id={customer}") == [expected]
+                assert set(query(invoice_rows_sql)) == actual_invoices
+                assert query(others_sql) == other_customers
+            print(f"Verified one shared Email update on {customers}, conflict rejection and late rollback.")
+
             # Exercise the same authored edit against both physical mappings.
             other, = query(f"SELECT MIN(Id) FROM {customers} WHERE Id <> {customer}")
             saved_customers = query(f"SELECT * FROM {customers} ORDER BY Id")

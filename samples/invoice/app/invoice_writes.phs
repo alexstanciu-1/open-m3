@@ -185,6 +185,11 @@ class AuthoredItemInserts {
 	}
 }
 
+/** Supplied values for one customer column, keyed by persisted row identity. */
+class CustomerColumnMerge {
+	public hash<ItemFieldValue,int> $rows;
+}
+
 /** Customer object slots and reference bindings private to one graph save. */
 class PendingCustomers
 {
@@ -196,8 +201,30 @@ class PendingCustomers
 	private hash<int,int> $new_links;
 	private hash<int,int> $existing_links;
 	private hash<bool,int> $lock_ids;
+	private hash<bool,int> $root_ids;
+	private hash<CustomerColumnMerge,string> $updates;
 
 	/** METHODS */
+	/** Validate at each occurrence before coalescing equal assignments to a stored row. */
+	public function merge_fields(AuthoredCustomer $customer, WriterOccurrence $route): void
+	{
+		$customer->orm_check_id($route->path . "." . $route->identity);
+		$id int = $customer->Id;
+		if ($id < 1 || $id > OrmIdentity::MAX_ID) { throw new Exception("Invalid Id at " . $route->path); }
+		foreach (CustomerWriteFields::supplied($customer) as $field => $entry)
+		{
+			$rule = $route->fields[$field];
+			resolved_text_binding($rule, $entry->value);
+			if (!hash_contains($this->updates, $field)) { $this->updates[$field] = new CustomerColumnMerge(); }
+			$group = $this->updates[$field];
+			if (hash_contains($group->rows, $id) && $group->rows[$id]->value !== $entry->value) {
+				throw new Exception("Conflicting values at " . $rule->path);
+			}
+			$group->rows[$id] = $entry;
+			if (!hash_contains($this->root_ids, $id)) { $this->lock_ids[$id] = true; }
+		}
+	}
+
 	/** Claim each distinct object once and remember every occurrence that must validate its fields. */
 	public function collect(AuthoredCustomer $customer, int $invoice_slot): void
 	{
@@ -206,15 +233,15 @@ class PendingCustomers
 		$id = $customer->Id;
 		if ($id !== null)
 		{
-			if ($invoice_slot === 0) {
-				throw new Exception("Updating existing App.Customers is unsupported");
-			}
 			if ($id < 1 || $id > OrmIdentity::MAX_ID) {
-				throw new Exception("Invalid Id at App.Invoices.Customer");
+				throw new Exception("Invalid Id at " . $path);
 			}
 			$key int = $id;
-			$this->existing_links[$invoice_slot] = $key;
-			$this->lock_ids[$key] = true;
+			if ($invoice_slot === 0) { $this->root_ids[$key] = true; }
+			else {
+				$this->existing_links[$invoice_slot] = $key;
+				if (!hash_contains($this->root_ids, $key)) { $this->lock_ids[$key] = true; }
+			}
 			return;
 		}
 
@@ -245,10 +272,24 @@ class PendingCustomers
 	}
 
 	/** Check existing references before a new customer can acquire a stale supplied ID. */
-	public function insert(SaveStatements $statements, vector<InvoiceData> $invoices, AppData $merge, AppData $data): void
+	public function write(SaveStatements $statements, vector<InvoiceData> $invoices, AppData $merge, AppData $data): void
 	{
 		$model = InvoiceWriteModel::get();
-		self::lock_targets($statements->db(), $model->customer_reference, $this->lock_ids);
+		$updating = count($this->updates) > 0;
+		self::lock_targets($statements->db(), $model->customers, $this->root_ids, $updating);
+		self::lock_targets($statements->db(), $model->customer_reference, $this->lock_ids, $updating);
+		foreach ($this->updates as $field => $group)
+		{
+			$update = new ScalarColumnUpdate();
+			foreach ($group->rows as $id => $entry)
+			{
+				$update->cases[] = "WHEN " . (string)$id . " THEN ?";
+				$update->pairs[] = (string)$id;
+				$update->values[] = $entry->value;
+				if (count($update->pairs) === 500) { $update->flush($statements->db(), $model->customers, $field); }
+			}
+			if (count($update->pairs) > 0) { $update->flush($statements->db(), $model->customers, $field); }
+		}
 		if (count($this->records) === 0) {
 			return;
 		}
@@ -355,28 +396,29 @@ class PendingCustomers
 
 	/** STATIC METHODS */
 	/** Lock distinct supplied IDs in bounded queries. */
-	public static function lock_targets(mysqli $db, WriterOccurrence $reference, hash<bool,int> $ids): void
+	public static function lock_targets(mysqli $db, WriterOccurrence $reference, hash<bool,int> $ids, bool $updating = false): void
 	{
 		$keys vector<string> = [];
 		foreach ($ids as $id => $present)
 		{
 			$keys[] = (string)$id;
 			if (count($keys) === 500) {
-				self::lock_batch($db, $reference, $keys);
+				self::lock_batch($db, $reference, $keys, $updating);
 				$keys = [];
 			}
 		}
 		if (count($keys) > 0) {
-			self::lock_batch($db, $reference, $keys);
+			self::lock_batch($db, $reference, $keys, $updating);
 		}
 	}
 
 	/** Validate one batch against the declared target table. */
-	private static function lock_batch(mysqli $db, WriterOccurrence $reference, vector<string> $keys): void
+	private static function lock_batch(mysqli $db, WriterOccurrence $reference, vector<string> $keys, bool $updating): void
 	{
 		$id = mysql_identifier($reference->identity);
 		$table = mysql_identifier($reference->table);
-		$result = $db->query("SELECT $id FROM $table WHERE $id IN (" . implode(",", $keys) . ") LOCK IN SHARE MODE");
+		$lock = $updating ? " FOR UPDATE" : " LOCK IN SHARE MODE";
+		$result = $db->query("SELECT $id FROM $table WHERE $id IN (" . implode(",", $keys) . ")" . $lock);
 		if ($db->errno !== 0) {
 			throw new Exception($db->error);
 		}
@@ -1083,15 +1125,21 @@ class OrmTransaction {
 				if ($customers !== null) {
 					foreach ($graph->Customers as $customer) {
 						$customers->collect($customer, 0);
+						if ($customer->Id !== null) { $customers->merge_fields($customer, InvoiceWriteModel::get()->customers); }
 					}
 				}
 				foreach ($graph->Invoices as $record) {
 					$record->orm_check_id("App.Invoices.Id");
 					$id = $record->Id;
+					$reference = $record->Customer;
+					if ($selection->unrestricted && $reference !== null && $reference->Id !== null)
+					{
+						if ($customers === null) { $customers = PendingCustomers::begin($tx); }
+						$customers->merge_fields($reference, InvoiceWriteModel::get()->customer_reference);
+					}
 					if ($id === null)
 					{
 						$invoices[] = invoice_create_input($record, $selection);
-						$reference = $record->Customer;
 						if ($selection->customer_id && $reference !== null)
 						{
 							if (!$selection->unrestricted && $reference->Id === null) {
@@ -1122,7 +1170,7 @@ class OrmTransaction {
 			}
 			if (count($batch_records) > 0) { merge_invoice_batch($statements, $batch_records, $merge, $replace_items, $replace_recipients, $selection); }
 			if ($customers !== null) {
-				$customers->insert($statements, $invoices, $merge, $data);
+				$customers->write($statements, $invoices, $merge, $data);
 			}
 			apply_item_edits($statements, $merge->ItemEdits, true, $replace_items);
 			// Validate every supplied identity before a new row could acquire that ID.

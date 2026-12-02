@@ -272,9 +272,9 @@ class CustomerWriteFields {
         $this->Email = $source->Email;
         $this->TaxId = $source->TaxId;
     }
-    public static function supplied(AuthoredCustomer $source, InvoiceSaveSelection $selection, bool $item): hash<ItemFieldValue,string> {
+    public static function supplied(AuthoredCustomer $source): hash<ItemFieldValue,string> {
         $fields hash<ItemFieldValue,string> = [];
-        $bits0 = $source->orm_bits(0) & $selection->word($item, 0);
+        $bits0 = $source->orm_bits(0);
         if (($bits0 & 2) !== 0) { $fields['Name'] = new ItemFieldValue($source->Name); }
         if (($bits0 & 1) !== 0) { $fields['Email'] = new ItemFieldValue($source->Email); }
         if (($bits0 & 4) !== 0) { $fields['TaxId'] = new ItemFieldValue($source->TaxId); }
