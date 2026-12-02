@@ -1,5 +1,6 @@
 use OpenM3\Model\AppRoot;
 use Omi\OpenM3\InvoiceProject\App as AuthoredApp;
+use Omi\OpenM3\InvoiceProject\Customer as AuthoredCustomer;
 use Omi\OpenM3\InvoiceProject\Invoice as AuthoredInvoice;
 use Omi\OpenM3\InvoiceProject\InvoiceItem as AuthoredInvoiceItem;
 
@@ -44,20 +45,23 @@ function resolved_text_binding(WriterField $field, ?string $value): dynamic
 
 // One buffer per table. Generated scalar binders append directly to its bindings.
 class InvoiceInsertBatch {
+	/** PROPERTIES */
 	private string $table;
 	private vector<string> $columns;
 	private string $row_types;
 	private int $rows = 0;
 	public dynamic $values;
 
-	public function __construct(string $table, vector<string> $columns)
+	/** CONSTRUCTOR */
+	public function __construct(string $table, vector<string> $columns, string $trailing_types = "")
 	{
 		$this->table = $table;
 		$this->columns = $columns;
-		$this->row_types = "i" . str_repeat("s", count($columns) - 1);
+		$this->row_types = "i" . str_repeat("s", count($columns) - 1 - strlen($trailing_types)) . $trailing_types;
 		$this->values = [];
 	}
 
+	/** METHODS */
 	public function finish_row(SaveStatements $statements): void
 	{
 		$this->rows += 1;
@@ -160,15 +164,234 @@ class AuthoredItemInserts {
 	}
 }
 
-function insert_invoice_graph(SaveStatements $statements, vector<InvoiceData> $invoices, hash<int,int> $ids, AuthoredItemInserts $authored_items): void
+/** Customer object slots and reference bindings private to one graph save. */
+class PendingCustomers
+{
+	/** PROPERTIES */
+	private vector<AuthoredCustomer> $records;
+	private vector<int> $ids;
+	private hash<bool,int> $roots;
+	private hash<bool,int> $references;
+	private hash<int,int> $new_links;
+	private hash<int,int> $existing_links;
+	private hash<bool,int> $lock_ids;
+
+	/** METHODS */
+	/** Claim each distinct object once and remember every occurrence that must validate its fields. */
+	public function collect(AuthoredCustomer $customer, int $invoice_slot): void
+	{
+		$id = $customer->Id;
+		if ($id !== null)
+		{
+			if ($invoice_slot === 0) {
+				throw new Exception("Updating existing App.Customers is unsupported");
+			}
+			if ($id < 1 || $id > 2147483647) {
+				throw new Exception("Invalid Id at App.Invoices.Customer");
+			}
+			$key int = $id;
+			$this->existing_links[$invoice_slot] = $key;
+			$this->lock_ids[$key] = true;
+			return;
+		}
+
+		$slot = count($this->records);
+		if ($customer->orm_claim_insert()) {
+			$this->records[] = $customer;
+		}
+		else
+		{
+			$slot = 0;
+			foreach ($this->records as $record) {
+				if ($record === $customer) {
+					break;
+				}
+				$slot += 1;
+			}
+			if ($slot === count($this->records)) {
+				throw new Exception("Customer already pending in another save");
+			}
+		}
+		if ($invoice_slot === 0) {
+			$this->roots[$slot] = true;
+		}
+		else {
+			$this->references[$slot] = true;
+			$this->new_links[$invoice_slot] = $slot;
+		}
+	}
+
+	/** Check existing references before a new customer can acquire a stale supplied ID. */
+	public function insert(SaveStatements $statements, vector<InvoiceData> $invoices, AppData $merge, AppData $data): void
+	{
+		$model = InvoiceWriteModel::get();
+		$this->lock_targets($statements->db(), $model->customer_reference, $this->lock_ids);
+		if (count($this->records) === 0) {
+			return;
+		}
+		$recipients hash<bool,int> = [];
+		foreach ($invoices as $invoice) {
+			foreach ($invoice->RecipientIds as $id) {
+				$recipients[$id] = true;
+			}
+		}
+		$commands vector<AppData> = [$merge, $data];
+		foreach ($commands as $changes) {
+			foreach ($changes->RecipientEdits as $edit) {
+				foreach ($edit->add as $id) {
+					$recipients[$id] = true;
+				}
+			}
+		}
+		$this->lock_targets($statements->db(), $model->recipients, $recipients);
+		$columns = CustomerWriteFields::columns($model->customers->identity);
+		$batch = new InvoiceInsertBatch($model->customers->table, $columns);
+		$rows = 0;
+		$slot = 0;
+		foreach ($this->records as $customer)
+		{
+			$fields = new CustomerWriteFields();
+			$fields->copy_fields($customer);
+			$batch->values[] = null;
+			if (hash_contains($this->references, $slot))
+			{
+				$fields->bind_fields($model->reference_scalars, $batch);
+				if (hash_contains($this->roots, $slot)) {
+					$validation = new InvoiceInsertBatch($model->customers->table, $columns);
+					$fields->bind_fields($model->customer_scalars, $validation);
+				}
+			}
+			else {
+				$fields->bind_fields($model->customer_scalars, $batch);
+			}
+			$slot += 1;
+			$rows += 1;
+			if ($rows === 500 || $slot === count($this->records))
+			{
+				$sql = insert_batch_sql($model->customers->table, $columns, $rows,
+					" RETURNING " . mysql_identifier($model->customers->identity));
+				$types = "i" . str_repeat("s", count($columns) - 1);
+				$stmt = $statements->execute_statement($sql, str_repeat($types, $rows), $batch->values, "Insert customers");
+				$result = $stmt->get_result();
+				if (!$result) {
+					throw new Exception("Missing generated customer identities");
+				}
+				$returned mysqli_result = $result;
+				if ($returned->num_rows !== $rows) {
+					throw new Exception("Incomplete generated customer identities");
+				}
+				$previous = 0;
+				for ($i = 0; $i < $rows; $i += 1)
+				{
+					$row = $returned->fetch_row();
+					$key int = $row[0];
+					if ($key <= $previous || $key > 2147483647) {
+						throw new Exception("Invalid generated customer identity");
+					}
+					$previous = $key;
+					$this->ids[] = $key;
+				}
+				$rows = 0;
+				$batch->values = [];
+			}
+		}
+	}
+
+	public function has_links(): bool
+	{
+		return count($this->new_links) > 0 || count($this->existing_links) > 0;
+	}
+
+	/** Resolve the target row for a new invoice in its input slot. */
+	public function target(int $invoice_slot): dynamic
+	{
+		if (hash_contains($this->new_links, $invoice_slot)) {
+			return $this->ids[$this->new_links[$invoice_slot]];
+		}
+		if (hash_contains($this->existing_links, $invoice_slot)) {
+			return $this->existing_links[$invoice_slot];
+		}
+		return null;
+	}
+
+	/** Publish generated IDs after commit and release the claims on either outcome. */
+	public function finish(bool $committed): void
+	{
+		$slot = 0;
+		foreach ($this->records as $customer)
+		{
+			if ($committed) {
+				$customer->orm_finish_insert($this->ids[$slot]);
+			}
+			else {
+				$customer->orm_finish_insert(null);
+			}
+			$slot += 1;
+		}
+	}
+
+	/** Lock distinct supplied IDs in bounded queries. */
+	private function lock_targets(mysqli $db, WriterOccurrence $reference, hash<bool,int> $ids): void
+	{
+		$keys vector<string> = [];
+		foreach ($ids as $id => $present)
+		{
+			$keys[] = (string)$id;
+			if (count($keys) === 500) {
+				$this->lock_batch($db, $reference, $keys);
+				$keys = [];
+			}
+		}
+		if (count($keys) > 0) {
+			$this->lock_batch($db, $reference, $keys);
+		}
+	}
+
+	/** Validate one batch against the declared target table. */
+	private function lock_batch(mysqli $db, WriterOccurrence $reference, vector<string> $keys): void
+	{
+		$id = mysql_identifier($reference->identity);
+		$table = mysql_identifier($reference->table);
+		$result = $db->query("SELECT $id FROM $table WHERE $id IN (" . implode(",", $keys) . ") LOCK IN SHARE MODE");
+		if ($db->errno !== 0) {
+			throw new Exception($db->error);
+		}
+		$rows mysqli_result = $result;
+		if ($rows->num_rows !== count($keys)) {
+			throw new Exception("Unknown Id at " . $reference->path);
+		}
+	}
+
+	/** STATIC METHODS */
+	/** Keep new customer identities private until the enclosing transaction completes. */
+	public static function begin(DatabaseTransaction $tx): PendingCustomers
+	{
+		$pending = new PendingCustomers();
+		$tx->on_finish(function(bool $committed) use ($pending): void { $pending->finish($committed); });
+		return $pending;
+	}
+}
+
+/** Batch parent rows with their resolved reference keys before writing owned items. */
+function insert_invoice_graph(SaveStatements $statements, vector<InvoiceData> $invoices, hash<int,int> $ids, AuthoredItemInserts $authored_items, ?PendingCustomers $customers): void
 {
 	$model = InvoiceWriteModel::get();
-	$parents = new InvoiceInsertBatch($model->invoice->table, $model->invoice_columns);
+	$columns = $model->invoice_columns;
+	$links = $customers !== null && $customers->has_links();
+	$trailing_types = "";
+	if ($links) {
+		$trailing_types = "i";
+		$columns[] = mysql_identifier($model->customer_reference->reference_column);
+	}
+	$parents = new InvoiceInsertBatch($model->invoice->table, $columns, $trailing_types);
 	$slot = 0;
 	foreach ($invoices as $invoice) {
 		$slot += 1;
 		$parents->values[] = $ids[$slot];
 		$invoice->bind_fields($model->invoice_scalars, $parents);
+		if ($links) {
+			$parents->values[] = $customers->target($slot);
+		}
 		$parents->finish_row($statements);
 	}
 	$parents->flush($statements);
@@ -643,14 +866,31 @@ class OrmTransaction {
 			$graph = $data->graph;
 			$existing vector<AuthoredInvoice> = [];
 			$seen hash<bool,int> = [];
+			$customers ?PendingCustomers = null;
 			if ($graph !== null) {
-				if (count($graph->Customers) !== 0) { throw new Exception("Customer creates are unsupported at App.Customers"); }
+				if (count($graph->Customers) > 0) {
+					$customers = PendingCustomers::begin($tx);
+				}
+				foreach ($graph->Customers as $customer) {
+					$customers->collect($customer, 0);
+				}
 				foreach ($graph->Invoices as $record) {
 					$id = $record->Id;
-					if ($record->orm_has("Customer") || ($id === null && $record->Customer !== null)) {
+					if ($id !== null && $record->orm_has("Customer")) {
 						throw new Exception("Writing the invoice customer reference is unsupported");
 					}
-					if ($id === null) { $invoices[] = invoice_create_input($record); }
+					if ($id === null)
+					{
+						$invoices[] = invoice_create_input($record);
+						$reference = $record->Customer;
+						if ($reference !== null)
+						{
+							if ($customers === null) {
+								$customers = PendingCustomers::begin($tx);
+							}
+							$customers->collect($reference, count($invoices));
+						}
+					}
 					else {
 						$key int = $id;
 						if ($key < 1 || $key > 2147483647 || hash_contains($seen, $key)) { throw new Exception("Invalid or repeated Id at App.Invoices"); }
@@ -669,6 +909,9 @@ class OrmTransaction {
 				}
 			}
 			if (count($batch_records) > 0) { merge_invoice_batch($statements, $batch_records, $merge, $items_mode === Orm::REPLACE); }
+			if ($customers !== null) {
+				$customers->insert($statements, $invoices, $merge, $data);
+			}
 			apply_item_edits($statements, $merge->ItemEdits, true, $items_mode === Orm::REPLACE);
 			// Validate every supplied identity before a new row could acquire that ID.
 			$authored_items = new AuthoredItemInserts($tx);
@@ -687,7 +930,7 @@ class OrmTransaction {
 					$batch->pending[] = $invoice;
 				}
 				$ids = allocate_invoice_ids($db, $count);
-				insert_invoice_graph($statements, $invoices, $ids, $authored_items);
+				insert_invoice_graph($statements, $invoices, $ids, $authored_items, $customers);
 				insert_invoice_relations($statements, $invoices, $ids);
 				for ($slot = 1; $slot <= $count; $slot += 1) { $batch->allocated[] = $ids[$slot]; }
 			}

@@ -1,6 +1,7 @@
 use Omi\OpenM3\InvoiceProject\Invoice as AuthoredInvoice;
 use Omi\OpenM3\InvoiceProject\InvoiceItem as AuthoredInvoiceItem;
 use Omi\OpenM3\InvoiceProject\DeliveryNote as AuthoredDeliveryNote;
+use Omi\OpenM3\InvoiceProject\Customer as AuthoredCustomer;
 class InvoiceResolvedScalars {
     public WriterField $Number;
     public WriterField $CustomerName;
@@ -165,6 +166,41 @@ class DeliveryNoteWriteFields {
     public static function supplied(AuthoredDeliveryNote $source): hash<ItemFieldValue,string> {
         $fields hash<ItemFieldValue,string> = [];
         if ($source->orm_has('Text')) { $fields['Text'] = new ItemFieldValue($source->Text); }
+        return $fields;
+    }
+}
+class CustomerResolvedScalars {
+    public WriterField $Name;
+    public WriterField $Email;
+    public WriterField $TaxId;
+    public function __construct(WriterOccurrence $occurrence) {
+        $this->Name = $occurrence->fields['Name'];
+        $this->Email = $occurrence->fields['Email'];
+        $this->TaxId = $occurrence->fields['TaxId'];
+    }
+}
+class CustomerWriteFields {
+    public string $Name;
+    public ?string $Email;
+    public ?string $TaxId;
+    public static function columns(string $key): vector<string> {
+        return [mysql_identifier($key), mysql_identifier('Name'), mysql_identifier('Email'), mysql_identifier('TaxId')];
+    }
+    public function bind_fields(CustomerResolvedScalars $fields, InvoiceInsertBatch $batch): void {
+        $batch->values[] = resolved_text_binding($fields->Name, $this->Name);
+        $batch->values[] = resolved_text_binding($fields->Email, $this->Email);
+        $batch->values[] = resolved_text_binding($fields->TaxId, $this->TaxId);
+    }
+    public function copy_fields(AuthoredCustomer $source): void {
+        $this->Name = $source->Name;
+        $this->Email = $source->Email;
+        $this->TaxId = $source->TaxId;
+    }
+    public static function supplied(AuthoredCustomer $source): hash<ItemFieldValue,string> {
+        $fields hash<ItemFieldValue,string> = [];
+        if ($source->orm_has('Name')) { $fields['Name'] = new ItemFieldValue($source->Name); }
+        if ($source->orm_has('Email')) { $fields['Email'] = new ItemFieldValue($source->Email); }
+        if ($source->orm_has('TaxId')) { $fields['TaxId'] = new ItemFieldValue($source->TaxId); }
         return $fields;
     }
 }

@@ -69,7 +69,7 @@ def bulk_item_binder(name, fields, guard):
 def binders(namespace, invoice, models):
     owner = invoice["properties"]["Items"]["storage"]["oneToMany"]
     names = [invoice["name"], scalar_type(invoice["properties"]["Items"]),
-             scalar_type(invoice["properties"]["DeliveryNote"])]
+             scalar_type(invoice["properties"]["DeliveryNote"]), scalar_type(invoice["properties"]["Customer"])]
     code = [f"use {namespace}\\{name} as Authored{name};" for name in names]
     for index, name in enumerate(names):
         owner_key = owner if index == 1 else None
@@ -134,7 +134,7 @@ def writer_files(metadata, rows):
         pk = cols[identity]
         if pk[1] != "INT":
             raise ValueError(f"Expected an integer primary key at {path}.{identity}")
-        args = ", ".join(map(literal, (path, table, identity, owner, junction, target, pk[5])))
+        args = ", ".join(map(literal, (path, table, identity, owner, junction, target, reference, pk[5])))
         specs = []
         for key, prop in m["properties"].items():
             kind = relation_kind(prop)

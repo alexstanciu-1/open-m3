@@ -432,6 +432,52 @@ function authored_merge(mysqli $db, int $id, int $item_id, string $scenario): vo
 	echo (string)$new_id, "\n";
 }
 
+/** Save two new invoices sharing one customer, with an optional failing delivery note. */
+function shared_customer_save(mysqli $db, string $scenario): void
+{
+	$app = new AuthoredApp();
+	$customer = new AuthoredCustomer();
+	$customer->Name = "Shared customer fixture";
+	$customer->Email = "shared@example.test";
+	if ($scenario !== "reference-only") {
+		$app->Customers[] = $customer;
+	}
+	foreach (["Shared first", "Shared second"] as $number)
+	{
+		$invoice = new AuthoredInvoice();
+		$invoice->Number = $number;
+		$invoice->CustomerName = "Shared";
+		$invoice->set_Customer($customer);
+		$app->Invoices[] = $invoice;
+	}
+	$first = $app->Invoices[0];
+	$second = $app->Invoices[1];
+	if ($scenario !== "reference-only")
+	{
+		$note = new AuthoredDeliveryNote();
+		$note->Text = "reject-shared-customer-note";
+		$second->DeliveryNote = $note;
+		try {
+			Orm::db_save($db, $app);
+			throw new Exception("Expected note constraint failure");
+		}
+		catch (Exception $error) {
+			if (!str_contains($error->get_message(), "reject_shared_note")) {
+				throw $error;
+			}
+		}
+		if ($customer->Id !== null || $first->Id !== null || $second->Id !== null) {
+			throw new Exception("Published an identity from a failed shared customer save");
+		}
+		if ($scenario === "fail") {
+			return;
+		}
+		$note->Text = "Valid on retry";
+	}
+	Orm::db_save($db, $app);
+	echo (string)$customer->Id, " ", (string)$first->Id, " ", (string)$second->Id, "\n";
+}
+
 /** Save a graph with one selected child and check the explicit replacement boundary. */
 function save_filtered_items(mysqli $db, int $parent, int $child, string $scenario): void
 {
@@ -524,6 +570,10 @@ try {
 	$schema = invoice_delete_schema();
 	if (count($args) === 3 && $args[2] === "--authored-graph") {
 		authored_invoice_save($db);
+		return 0;
+	}
+	if (count($args) === 4 && $args[2] === "--shared-customer") {
+		shared_customer_save($db, $args[3]);
 		return 0;
 	}
 	if (count($args) === 3 && $args[2] === "--identity-retry") { authored_item_retry($db); return 0; }
