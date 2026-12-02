@@ -8,6 +8,15 @@ function graph_property_slot(ModelDefinition $model, string $key): int
 	return $slot;
 }
 
+/** Connector destination selected from the model field's decoded type. */
+function provider_output_kind(string $type): string
+{
+	if ($type === "int" || $type === "integer") { return "i"; }
+	if ($type === "float") { return "d"; }
+	if ($type === "string" || $type === "date") { return "s"; }
+	throw new Exception("Unsupported cursor field type " . $type);
+}
+
 /** Build a typed row layout from the selected public scalar properties of one occurrence. */
 class GraphOutput {
 	/** PROPERTIES */
@@ -15,6 +24,7 @@ class GraphOutput {
 	public string $alias;
 	public vector<string> $fields;
 	public vector<string> $columns;
+	public string $output_types;
 
 	/** CONSTRUCTOR */
 	public function __construct(StorageOccurrence $occ, string $alias)
@@ -22,6 +32,7 @@ class GraphOutput {
 		$this->occ = $occ;
 		$this->alias = $alias;
 		$this->columns[] = $alias . "." . mysql_identifier($occ->identity);
+		$this->output_types = "i";
 	}
 
 	/** METHODS */
@@ -49,6 +60,7 @@ class GraphOutput {
 		foreach ($selected as $key => $unused) {
 			if ($key === $occ->identity) { continue; }
 			$this->columns[] = $alias . "." . mysql_identifier($key);
+			$this->output_types .= provider_output_kind($occ->model->properties[$key]->type);
 			$slot = graph_property_slot($occ->model, $key);
 			if ($occ->fields[$key]->required) { $slot = -1 - $slot; }
 			$this->fields[] = (string)$slot;
@@ -219,6 +231,7 @@ class ProviderGraph {
 				" = " . $output->alias . "." . mysql_identifier($local);
 			$nested[] = $this->action(graph_property_slot($output->occ->model, $key), count($output->columns), $target->fields, false);
 			foreach ($target->columns as $column) { $output->columns[] = $column; }
+			$output->output_types .= $target->output_types;
 		}
 		return $nested;
 	}
@@ -257,10 +270,9 @@ class ProviderGraph {
 		return $sql;
 	}
 
-	private function step(string $prefix, string $suffix, GraphFilter $filter, int $owner, vector<string> $fields, vector<string> $actions, vector<string> $references): string
+	private function step(string $prefix, string $suffix, GraphFilter $filter, int $owner, vector<string> $fields, vector<string> $actions, vector<string> $references, string $output_types): string
 	{
-		$tail = "]]";
-		if (count($references) > 0) { $tail = "],[" . implode(",", $references) . "]]"; }
+		$tail = "],[" . implode(",", $references) . "]," . json_encode($output_types) . "]";
 		return "[" . json_encode($prefix) . "," . json_encode($suffix) . "," . json_encode($filter->types) .
 			",[" . implode(",", $filter->indexes) . "]," . (string)$owner . ",[" . implode(",", $fields) . "],[" . implode(",", $actions) . $tail;
 	}
@@ -309,6 +321,7 @@ class ProviderGraph {
 					" = r." . mysql_identifier($local);
 				$offset = count($cols);
 				foreach ($output->columns as $col) { $cols[] = $col; }
+				$root->output_types .= $output->output_types;
 				$actions[] = $this->action($edge, $offset, $output->fields, false);
 			} else {
 				$actions[] = $this->action($edge, -1, [], $filter->sql !== "");
@@ -320,19 +333,19 @@ class ProviderGraph {
 				foreach ($child_cols as $slot => $col) {
 					if ($col === $owner) { $owner_slot = $slot; break; }
 				}
-				if ($owner_slot === count($child_cols)) { $child_cols[] = $owner; }
+				if ($owner_slot === count($child_cols)) { $child_cols[] = $owner; $output->output_types .= "i"; }
 				$prefix = "SELECT " . implode(", ", $child_cols) . " FROM " . $this->source($occ, $alias) . $child_joins . " WHERE " . $owner . " IN ";
 				$suffix = "";
 				if ($filter->sql !== "") { $suffix = " AND (" . $filter->sql . ")"; }
 				$suffix .= " ORDER BY " . $owner . ", " . $this->order_terms($child, $occ, $alias, $at);
-				$children[] = $this->step($prefix, $suffix, $filter, $owner_slot, [], [$this->action($edge, 0, $output->fields, false)], $references);
+				$children[] = $this->step($prefix, $suffix, $filter, $owner_slot, [], [$this->action($edge, 0, $output->fields, false)], $references, $output->output_types);
 			}
 		}
 		$filter = $this->predicate($node, $base, "r", $at);
 		$sql = "SELECT " . implode(", ", $cols) . " FROM " . $this->source($base, "r") . $joins;
 		if ($filter->sql !== "") { $sql .= " WHERE " . $filter->sql; }
 		$sql .= $this->page($node, $base, $filter, $at);
-		$steps vector<string> = [$this->step($sql, "", $filter, -1, $root->fields, $actions, [])];
+		$steps vector<string> = [$this->step($sql, "", $filter, -1, $root->fields, $actions, [], $root->output_types)];
 		foreach ($children as $step) { $steps[] = $step; }
 		$shape = "[" . json_encode($root_type . "." . $property) . ",[" . implode(",", $steps) . "]]";
 		$this->code = '$run = new OpenM3Read_' . $base->model->name . "();\n" .

@@ -26,6 +26,7 @@ with tempfile.TemporaryDirectory(prefix="om3-read-plan-") as directory:
                     *sorted((here.parents[1] / "src/model").glob("*.model"))], check=True)
     project = work / "openm3.module.json"
     manifest = json.loads(project.read_text())
+    manifest["reflection"] = True
     shutil.copy(repo / "modules/query/parser.phs", work)
     manifest["sources"].append("parser.phs")
     project.write_text(json.dumps(manifest))

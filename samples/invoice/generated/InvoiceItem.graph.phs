@@ -1,7 +1,10 @@
 class OpenM3Read_InvoiceItem {
   public hash<Omi\OpenM3\InvoiceProject\InvoiceItem,int> $objects;
-  public function load(dynamic $row, int $offset, OpenM3GraphLayout $layout): Omi\OpenM3\InvoiceProject\InvoiceItem {
-    $id = (int)$row[$offset];
+  public function __construct() {
+    $this->objects->reserve(16);
+  }
+  public function load(mysqli_cursor $row, int $offset, OpenM3GraphLayout $layout): Omi\OpenM3\InvoiceProject\InvoiceItem {
+    $id = $row->get_int($offset);
     $object = hash_get_or_null($this->objects, $id);
     if ($object === null) {
       $object = new Omi\OpenM3\InvoiceProject\InvoiceItem();
@@ -9,27 +12,28 @@ class OpenM3Read_InvoiceItem {
       $this->objects[$id] = $object;
     }
     foreach ($layout->slots as $i => $slot) {
-      $cell = $row[$offset + $i + 1];
+      $column = $offset + $i + 1;
+      $missing = $row->is_null($column);
       if ($slot < 0) {
         $slot = -1 - $slot;
-        if (is_null($cell)) { throw new Exception("SQL NULL for required graph field"); }
+        if ($missing) { throw new Exception("SQL NULL for required graph field"); }
       }
       switch ($slot) {
       case 0:
-        if (is_null($cell)) { throw new Exception("SQL NULL for InvoiceItem.Description"); }
-        else { $object->Description = (string)$cell; }
+        if ($missing) { throw new Exception("SQL NULL for InvoiceItem.Description"); }
+        else { $object->Description = $row->get_string($column); }
         break;
       case 1:
-        if (is_null($cell)) { throw new Exception("SQL NULL for InvoiceItem.InvoiceId"); }
-        else { $object->InvoiceId = (int)$cell; }
+        if ($missing) { throw new Exception("SQL NULL for InvoiceItem.InvoiceId"); }
+        else { $object->InvoiceId = $row->get_int($column); }
         break;
       case 2:
-        if (is_null($cell)) { $object->Quantity = null; }
-        else { $object->Quantity = (float)$cell; }
+        if ($missing) { $object->Quantity = null; }
+        else { $object->Quantity = $row->get_float($column); }
         break;
       case 3:
-        if (is_null($cell)) { $object->UnitPrice = null; }
-        else { $object->UnitPrice = (float)$cell; }
+        if ($missing) { $object->UnitPrice = null; }
+        else { $object->UnitPrice = $row->get_float($column); }
         break;
       default: throw new Exception("Invalid graph field slot");
       }

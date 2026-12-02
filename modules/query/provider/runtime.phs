@@ -5,6 +5,8 @@ class OpenM3QuerySession
 	private function<mysqli()> $connection;
 	private ?SaveStatement $last_statement;
 	private string $last_sql;
+	private string $last_kinds;
+	private mysqli_layout $last_layout;
 	private hash<OpenM3QuerySession,string> $graph_steps;
 
 	/** CONSTRUCTOR */
@@ -14,8 +16,8 @@ class OpenM3QuerySession
 	}
 
 	/** METHODS */
-	/** Bind fresh values and execute the cached statement before selecting a result decoder. */
-	public function execute(string $sql, string $types, dynamic $values): mysqli_stmt
+	/** Get the prepared handle for this SQL on the session connection. */
+	private function statement(string $sql): mysqli_stmt
 	{
 		$cached = $this->last_statement;
 		if ($cached === null || $this->last_sql !== $sql) {
@@ -30,7 +32,13 @@ class OpenM3QuerySession
 		}
 
 		$statement = $cached->handle;
-		$stmt = $statement();
+		return $statement();
+	}
+
+	/** Bind the current input values and evict the cached statement if execution fails. */
+	public function execute(string $sql, string $types, dynamic $values): mysqli_stmt
+	{
+		$stmt = $this->statement($sql);
 		if (!db_execute($stmt, $types, $values)) {
 			$this->last_statement = null;
 			throw new Exception($stmt->error);
@@ -69,6 +77,37 @@ class OpenM3QuerySession
 		return $cursor;
 	}
 
+	/** Reuse the output layout for repeated scalar-model reads. */
+	public function layout(string $kinds): mysqli_layout
+	{
+		if ($kinds !== $this->last_kinds) {
+			$this->last_layout = new mysqli_layout($kinds);
+			$this->last_kinds = $kinds;
+		}
+		return $this->last_layout;
+	}
+
+	public function typed_cursor(string $sql, string $types, dynamic $values, mysqli_layout $output): mysqli_cursor
+	{
+		$stmt = $this->execute($sql, $types, $values);
+		return $this->open_output($stmt, $output);
+	}
+
+	public function unbound_cursor(string $sql, mysqli_layout $output): mysqli_cursor
+	{
+		$stmt = $this->statement($sql);
+		if (!$stmt->execute()) { $this->discard_statement(); throw new Exception($stmt->error); }
+		return $this->open_output($stmt, $output);
+	}
+
+	private function open_output(mysqli_stmt $stmt, mysqli_layout $output): mysqli_cursor
+	{
+		$opened = $stmt->open_typed_cursor($output);
+		if ($opened === false) { throw new Exception($stmt->error); }
+		$cursor mysqli_cursor = $opened;
+		return $cursor;
+	}
+
 	/** Buffer the result for callers that consume dynamic rows. */
 	public function rows(string $sql, string $types, dynamic $values): mysqli_result
 	{
@@ -87,6 +126,13 @@ class OpenM3QuerySession
 function openm3_next_row(mysqli_cursor $cursor, dynamic &$row): bool
 {
 	$status = $cursor->next($row);
+	if ($status < 0) { throw new Exception($cursor->error); }
+	return $status === 1;
+}
+
+function openm3_advance(mysqli_cursor $cursor): bool
+{
+	$status = $cursor->advance();
 	if ($status < 0) { throw new Exception($cursor->error); }
 	return $status === 1;
 }

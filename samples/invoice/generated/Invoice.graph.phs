@@ -1,22 +1,25 @@
 class OpenM3Read_Invoice extends OpenM3GraphExecution {
   public hash<Omi\OpenM3\InvoiceProject\Invoice,int> $objects;
+  public function __construct() {
+    $this->objects->reserve(16);
+  }
   public vector<Omi\OpenM3\InvoiceProject\Invoice> $roots;
   private ?OpenM3Read_Customer $map_Customer;
   private ?OpenM3Read_DeliveryNote $map_DeliveryNote;
   private ?OpenM3Read_InvoiceItem $map_InvoiceItem;
-  private function owner(int $index, OpenM3GraphStep $step, dynamic $row): Omi\OpenM3\InvoiceProject\Invoice {
-    if ($index !== 0) { return $this->objects[(int)$row[$step->owner]]; }
+  private function owner(int $index, OpenM3GraphStep $step, mysqli_cursor $row): Omi\OpenM3\InvoiceProject\Invoice {
+    if ($index !== 0) { return $this->objects[$row->get_int($step->owner)]; }
     $owner = $this->load($row, 0, $step->layout);
     $this->roots[] = $owner;
     return $owner;
   }
-  public override function consume(int $index, OpenM3GraphStep $step, dynamic $row): void {
+  public override function consume(int $index, OpenM3GraphStep $step, mysqli_cursor $row): void {
     $owner = $this->owner($index, $step, $row);
     foreach ($step->actions as $action) {
       switch ($action->edge) {
       case 0:
         $owner->orm_load_relation("Customer", "complete");
-        if (is_null($row[$action->offset])) { break; }
+        if ($row->is_null($action->offset)) { break; }
         $read_Customer = $this->map_Customer;
         if ($read_Customer === null) {
           $read_Customer = new OpenM3Read_Customer();
@@ -26,7 +29,7 @@ class OpenM3Read_Invoice extends OpenM3GraphExecution {
         break;
       case 2:
         $owner->orm_load_relation("DeliveryNote", "complete");
-        if (is_null($row[$action->offset])) { break; }
+        if ($row->is_null($action->offset)) { break; }
         $read_DeliveryNote = $this->map_DeliveryNote;
         if ($read_DeliveryNote === null) {
           $read_DeliveryNote = new OpenM3Read_DeliveryNote();
@@ -66,8 +69,8 @@ class OpenM3Read_Invoice extends OpenM3GraphExecution {
       }
     }
   }
-  public function load(dynamic $row, int $offset, OpenM3GraphLayout $layout): Omi\OpenM3\InvoiceProject\Invoice {
-    $id = (int)$row[$offset];
+  public function load(mysqli_cursor $row, int $offset, OpenM3GraphLayout $layout): Omi\OpenM3\InvoiceProject\Invoice {
+    $id = $row->get_int($offset);
     $object = hash_get_or_null($this->objects, $id);
     if ($object === null) {
       $object = new Omi\OpenM3\InvoiceProject\Invoice();
@@ -75,31 +78,32 @@ class OpenM3Read_Invoice extends OpenM3GraphExecution {
       $this->objects[$id] = $object;
     }
     foreach ($layout->slots as $i => $slot) {
-      $cell = $row[$offset + $i + 1];
+      $column = $offset + $i + 1;
+      $missing = $row->is_null($column);
       if ($slot < 0) {
         $slot = -1 - $slot;
-        if (is_null($cell)) { throw new Exception("SQL NULL for required graph field"); }
+        if ($missing) { throw new Exception("SQL NULL for required graph field"); }
       }
       switch ($slot) {
       case 1:
-        if (is_null($cell)) { throw new Exception("SQL NULL for Invoice.CustomerName"); }
-        else { $object->CustomerName = (string)$cell; }
+        if ($missing) { throw new Exception("SQL NULL for Invoice.CustomerName"); }
+        else { $object->CustomerName = $row->get_string($column); }
         break;
       case 3:
-        if (is_null($cell)) { $object->DueDate = null; }
-        else { $object->DueDate = (string)$cell; }
+        if ($missing) { $object->DueDate = null; }
+        else { $object->DueDate = $row->get_string($column); }
         break;
       case 4:
-        if (is_null($cell)) { $object->IssueDate = null; }
-        else { $object->IssueDate = (string)$cell; }
+        if ($missing) { $object->IssueDate = null; }
+        else { $object->IssueDate = $row->get_string($column); }
         break;
       case 6:
-        if (is_null($cell)) { throw new Exception("SQL NULL for Invoice.Number"); }
-        else { $object->Number = (string)$cell; }
+        if ($missing) { throw new Exception("SQL NULL for Invoice.Number"); }
+        else { $object->Number = $row->get_string($column); }
         break;
       case 8:
-        if (is_null($cell)) { $object->TaxRate = null; }
-        else { $object->TaxRate = (float)$cell; }
+        if ($missing) { $object->TaxRate = null; }
+        else { $object->TaxRate = $row->get_float($column); }
         break;
       default: throw new Exception("Invalid graph field slot");
       }

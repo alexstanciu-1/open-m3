@@ -89,11 +89,12 @@ class ProviderPlan {
 			}
 			if ($type === "date") { $type = "string"; }
 			if ($type === "integer") { $type = "int"; }
-			$cell = '$row[' . (string)$index . ']';
-			$assign = '$item->' . $key . ' = (' . $type . ')' . $cell . ';';
-			if ($optional) { $assign = "if (!is_null(" . $cell . ")) { " . $assign . " }"; }
+			$this->kinds .= provider_output_kind($type);
+			$missing = '$cursor->is_null(' . (string)$index . ')';
+			$assign = '$item->' . $key . ' = $cursor->get_' . $type . '(' . (string)$index . ');';
+			if ($optional) { $assign = "if (!" . $missing . ") { " . $assign . " }"; }
 			else {
-				$assign = "if (is_null(" . $cell . ")) { throw new Exception(" .
+				$assign = "if (" . $missing . ") { throw new Exception(" .
 					provider_literal("SQL NULL for $route.$key") . "); }\n" . $assign;
 			}
 			$this->hydrate .= $assign . "\n";
@@ -265,10 +266,14 @@ class ProviderPlan {
 				'$item->Id = $id;' . "\n" . '$item->Number = $number;' . "\n" .
 				'$root->' . $this->property . '[] = $item;' . "\n" . 'return $root;';
 		}
+		$call = '$session->typed_cursor(' . provider_literal($this->sql) . ", " . provider_literal($this->bindings) . ', $values, ';
+		if ($this->bindings === "") {
+			$code = "";
+			$call = '$session->unbound_cursor(' . provider_literal($this->sql) . ', ';
+		}
 		return $code . '$root = new ' . $this->root_type . "();\n" .
 			'$session = OpenM3Query::active_session();' . "\n" .
-			'$cursor = $session->cursor(' . provider_literal($this->sql) . ", " . provider_literal($this->bindings) . ', $values);' . "\n" .
-			'$row dynamic = null;' . "\n" . 'while (openm3_next_row($cursor, $row)) {' . "\n" .
+			'$cursor = ' . $call . '$session->layout(' . provider_literal($this->kinds) . '));' . "\n" . 'while (openm3_advance($cursor)) {' . "\n" .
 			'$item = new ' . $this->item_type . "();\n" .
 			$this->hydrate . '$root->' . $this->property . '[] = $item;' . "\n}\n" . 'return $root;';
 	}

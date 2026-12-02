@@ -1,6 +1,6 @@
 /** Execution-local row consumer implemented by the generated model adapter. */
 abstract class OpenM3GraphExecution {
-	public abstract function consume(int $index, OpenM3GraphStep $step, dynamic $row): void;
+	public abstract function consume(int $index, OpenM3GraphStep $step, mysqli_cursor $row): void;
 }
 
 /** Decode the small integer vectors in the provider's compiled plan literal. */
@@ -69,11 +69,12 @@ class OpenM3GraphStep
 	public readonly vector<OpenM3GraphAction> $actions;
 	public readonly vector<OpenM3GraphAction> $references;
 	public readonly string $statement_key;
+	public readonly mysqli_layout $output;
 
 	/** CONSTRUCTOR */
 	/** Retain the SQL fragments, bind order and result layout for this step. */
 	public function __construct(string $prefix, string $suffix, string $types, vector<int> $captures, int $owner,
-		OpenM3GraphLayout $layout, vector<OpenM3GraphAction> $actions, vector<OpenM3GraphAction> $references)
+		OpenM3GraphLayout $layout, vector<OpenM3GraphAction> $actions, vector<OpenM3GraphAction> $references, string $output_types)
 	{
 		$this->prefix = $prefix;
 		$this->suffix = $suffix;
@@ -84,12 +85,16 @@ class OpenM3GraphStep
 		$this->actions = $actions;
 		$this->references = $references;
 		$this->statement_key = $prefix . $suffix;
+		$this->output = new mysqli_layout($output_types);
 	}
 
 	/** METHODS */
 	/** Bind batch owner keys before the step-specific captures. */
 	public function cursor(OpenM3QuerySession $session, dynamic $values, const vector<int> &$owners, int $start, int $size): mysqli_cursor
 	{
+		if ($size === 0 && $this->types === "") {
+			return $session->unbound_cursor($this->prefix . $this->suffix, $this->output);
+		}
 		$sql = $this->prefix;
 		$args dynamic = [];
 		if ($size > 0) {
@@ -97,7 +102,7 @@ class OpenM3GraphStep
 			for ($i = $start; $i < $start + $size; $i++) { $args[] = $owners[$i]; }
 		}
 		foreach ($this->captures as $index) { $args[] = $values[$index]; }
-		return $session->cursor($sql . $this->suffix, str_repeat("i", $size) . $this->types, $args);
+		return $session->typed_cursor($sql . $this->suffix, str_repeat("i", $size) . $this->types, $args, $this->output);
 	}
 }
 
@@ -106,10 +111,9 @@ function openm3_read_batch(OpenM3GraphStep $step, OpenM3QuerySession $session, O
 	dynamic $values, vector<int> &$owners, int $start, int $size): void
 {
 	$cursor = $step->cursor($session, $values, $owners, $start, $size);
-	$row dynamic = null;
-	while (openm3_next_row($cursor, $row)) {
-		if ($index === 0) { $owners[] = (int)$row[0]; }
-		$run->consume($index, $step, $row);
+	while (openm3_advance($cursor)) {
+		if ($index === 0) { $owners[] = $cursor->get_int(0); }
+		$run->consume($index, $step, $cursor);
 	}
 }
 
@@ -147,13 +151,10 @@ class OpenM3GraphPlan
 			$slots json_node = json_node_at($row, 5);
 			$list json_node = json_node_at($row, 6);
 			$actions = graph_actions($list);
-			$references vector<OpenM3GraphAction> = [];
-			if (json_node_size($row) > 7) {
-				$nested json_node = json_node_at($row, 7);
-				$references = graph_actions($nested);
-			}
+			$nested json_node = json_node_at($row, 7);
+			$output json_node = json_node_at($row, 8);
 			$steps[] = new OpenM3GraphStep(json_node_string($prefix), json_node_string($suffix), json_node_string($types),
-				graph_integers($captures), json_node_int($owner), new OpenM3GraphLayout($slots), $actions, $references);
+				graph_integers($captures), json_node_int($owner), new OpenM3GraphLayout($slots), $actions, graph_actions($nested), json_node_string($output));
 		}
 		$this->steps = $steps;
 	}
