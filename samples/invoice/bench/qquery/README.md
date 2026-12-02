@@ -380,3 +380,51 @@ positions and keep both vectors alive and stable for the index lifetime.
 ```sh
 python3 -B samples/invoice/bench/qquery/deferred_index.py "$SCPP_ROOT" "$MODEL_READER" "$QUERY_PROVIDER"
 ```
+
+### Detached position indexes for parent attachment
+
+The [parent lookup benchmark](parent_positions.py) reads 100 invoices and
+1,782 items through two cached SQL statements on the same connection. It checks
+the entire ordered graph, including the empty item list on the 100th
+invoice in both datasets. The sparse fixture spaces parent IDs by 4,096
+while preserving each item's ID, payload, filter and membership.
+
+The stock control uses the production graph executor. The three matched builds
+use the same two-step loop, owner binds and item identity map. The map control
+uses the generated invoice adapter's eager ID-to-object map. The hash and
+direct builds collect the unique parent IDs locally alongside the ordered
+invoice objects, then attach by position without constructing the parent map.
+This experiment uses the reader's existing 64-bit cursor IDs. The direct table
+has a 2 MiB budget and needs 400 bytes on the dense page and 1,622,020 bytes
+on the sparse page. Both variants keep `find(id) ?? -1` together. The benchmark
+checks that the compiler emitted exactly one native `find_position` call site.
+
+Timing uses 10 warmups and 45 timed pages per process, with each variant in
+each run position six times over 24 trials. Separate instrumented builds time
+the row loop bodies after cursor advance and include position-index construction.
+Total read measurements use ordinary builds without these timers.
+
+```sh
+python3 -B samples/invoice/bench/qquery/parent_positions.py "$SCPP_ROOT" "$MODEL_READER" "$QUERY_PROVIDER"
+```
+
+Measured locally on Simple C++ `4a07064f0` and MariaDB 10.11.14 over a Unix
+socket. Times are median milliseconds per page. Wins compare uninstrumented
+total time against the matched map loop in the same trial.
+
+| ID stride | Parent lookup | Hydration ms | Total ms | Wins / 24 |
+|---:|---|---:|---:|---:|
+| 1 | stock | 0.594 | 4.208 | 10 |
+| 1 | map | 0.600 | 3.584 | — |
+| 1 | hash | 0.608 | 3.605 | 14 |
+| 1 | direct | 0.596 | 3.570 | 13 |
+| 4,096 | stock | 0.627 | 2.786 | 12 |
+| 4,096 | map | 0.605 | 2.781 | — |
+| 4,096 | hash | 0.653 | 2.813 | 9 |
+| 4,096 | direct | 0.812 | 3.033 | 1 |
+
+Keep the production map for this shape. Dense totals varied substantially
+across runs and neither position strategy won consistently. With sparse IDs
+direct addressing initializes 405,505 slots for 100 parents and won one total
+trial. Hash positions avoid the range-sized allocation but showed no repeatable
+end-to-end benefit here.

@@ -21,16 +21,16 @@ def replace_once(text, old, new):
     return text.replace(old, new)
 
 
-def seed(socket):
+def seed(socket, stride=1):
     ddl = (invoice / "fixture.sql").read_text().split("INSERT INTO Invoices")[0]
-    sql(socket, ddl + """
-        INSERT INTO Invoices SELECT seq,1,CONCAT('INV-',seq) FROM seq_1_to_120;
-        INSERT INTO InvoiceItems SELECT i.Id*100+n.seq,i.Id,CONCAT('line-',i.Id,'-',n.seq),
-            IF(i.Id=100 OR MOD(n.seq,4)=0,5,20) FROM Invoices i CROSS JOIN seq_1_to_24 n;
+    sql(socket, ddl + f"""
+        INSERT INTO Invoices SELECT 1+(seq-1)*{stride},1,CONCAT('INV-',seq) FROM seq_1_to_120;
+        INSERT INTO InvoiceItems SELECT i.seq*100+n.seq,1+(i.seq-1)*{stride},CONCAT('line-',i.seq,'-',n.seq),
+            IF(i.seq=100 OR MOD(n.seq,4)=0,5,20) FROM seq_1_to_120 i CROSS JOIN seq_1_to_24 n;
     """)
     expected = []
     for i in range(1, 101):
-        expected.append(f"invoice {i} INV-{i}")
+        expected.append(f"invoice {1+(i-1)*stride} INV-{i}")
         for n in range(1, 25):
             if i != 100 and n % 4:
                 expected.append(f"item {i*100+n} line-{i}-{n}")

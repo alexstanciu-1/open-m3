@@ -275,3 +275,14 @@ null state and the complete SQL range. Required uint32 fields use the native
 width. When the runtime publishes the nullable specialization, restore
 `?uint32` in both emitter paths and retest generated classes, native row
 decoding, ID publication on commit and rollback/retry at the uint32 boundary.
+
+## Reading an ID vector's length before building its position index
+
+On `47ffff815`, reading `$size = count($ids);` before
+`$positions = index_positions($ids, index_strategy::hash);` reports
+“Position index requires confined lookup and stable ID storage” at the
+earlier read. Observing the length of the owned local leaves its storage
+stable. In the benchmark's `page_loop`, count rows as they are appended
+in all three variants. Retest the original length read and remove the
+counter when the compiler recognizes it as a stable observation.
+[Parent attachment benchmark](../samples/invoice/bench/qquery/parent_positions.py)
