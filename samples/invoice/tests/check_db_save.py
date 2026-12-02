@@ -32,6 +32,17 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         if build.returncode:
             raise RuntimeError(build.stderr or build.stdout)
 
+    if len(sys.argv) > 4:
+        route_models = work / "route-models"
+        shutil.copytree(sample / "src/model", route_models)
+        root = route_models / "app.model"
+        root.write_text(root.read_text().replace("    Invoices: {", """    OtherInvoices: {
+      type: "Invoice", "type.list": true, "struct.sub": true,
+      properties: { Items: { properties: { Quantity: { required: false } } } }
+    },
+    Invoices: {"""))
+        subprocess.run([sys.executable, sample / "refresh_writer.py", Path(sys.argv[4]).resolve(), compiler,
+                        "--models", route_models, "--output", app / "samples/invoice/generated"], check=True)
     compile_writer()
     ddl = subprocess.check_output([invoice, r"Omi\OpenM3\InvoiceProject", "--sql"], cwd=sample, text=True)
     with temporary_db(work) as socket:
@@ -68,6 +79,9 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
                                        capture_output=True, text=True)
             assert duplicate.returncode and "1062" in duplicate.stderr, duplicate.stderr
         print("Verified shared recipients, optional delivery notes, uniqueness, missing-customer rollback and zero foreign keys.")
+
+        if len(sys.argv) > 4:
+            subprocess.run([work / "native/program", socket, "--two-routes"], cwd=work, check=True)
 
         def invoice_rows():
             return {table: query(f"SELECT * FROM {table} ORDER BY Id")

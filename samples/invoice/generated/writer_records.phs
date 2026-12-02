@@ -1,0 +1,38 @@
+function writer_namespace(): string { return 'Omi\\OpenM3\\InvoiceProject'; }
+function writer_occurrence(string $path): WriterOccurrence {
+    if ($path === 'App.Customers') { return new WriterOccurrence('App.Customers', 'Customers', 'Id', '', '', '', '', true, 'Name|string|VARCHAR(255)|scalar|1;Email|string|VARCHAR(255)|scalar|0;TaxId|string|VARCHAR(255)|scalar|0'); }
+    if ($path === 'App.Invoices') { return new WriterOccurrence('App.Invoices', 'Invoices', 'Id', '', '', '', 'Invoice_Id_seq', false, 'Number|string|VARCHAR(255)|scalar|1;CustomerName|string|VARCHAR(255)|scalar|1;IssueDate|date|DATE|scalar|0;DueDate|date|DATE|scalar|0;TaxRate|float|DECIMAL(20,4)|scalar|0;Items|InvoiceItem||list|0;Recipients|Customer||list|0;Customer|Customer||reference|0;DeliveryNote|DeliveryNote||part|0'); }
+    if ($path === 'App.Invoices.Items') { return new WriterOccurrence('App.Invoices.Items', 'InvoiceItems', 'Id', 'InvoiceId', '', '', '', true, 'InvoiceId|integer|INT|scalar|1;Description|string|VARCHAR(255)|scalar|1;Quantity|float|DECIMAL(20,4)|scalar|1;UnitPrice|float|DECIMAL(20,4)|scalar|0'); }
+    if ($path === 'App.Invoices.Recipients') { return new WriterOccurrence('App.Invoices.Recipients', 'Customers', 'Id', 'InvoiceId', 'InvoiceRecipients', 'CustomerId', '', true, 'Name|string|VARCHAR(255)|scalar|1;Email|string|VARCHAR(255)|scalar|0;TaxId|string|VARCHAR(255)|scalar|0'); }
+    if ($path === 'App.Invoices.Customer') { return new WriterOccurrence('App.Invoices.Customer', 'Customers', 'Id', '', '', '', '', true, 'Name|string|VARCHAR(255)|scalar|1;Email|string|VARCHAR(255)|scalar|0;TaxId|string|VARCHAR(255)|scalar|0'); }
+    if ($path === 'App.Invoices.DeliveryNote') { return new WriterOccurrence('App.Invoices.DeliveryNote', 'InvoiceDeliveryNotes', 'Id', 'Id', '', '', '', false, 'Text|string|VARCHAR(255)|scalar|1'); }
+    throw new Exception("Unknown writer occurrence $path");
+}
+function invoice_delete_schema(): Schema {
+    $schema = new Schema();
+    $table_0 = new SchemaTable('Customer', []);
+    $schema->tables['Customers'] = $table_0;
+    $schema->roots['Customers'] = 'Customers';
+    $table_1 = new SchemaTable('Invoice', []);
+    $schema->tables['Invoices'] = $table_1;
+    $schema->roots['Invoices'] = 'Invoices';
+    $table_2 = new SchemaTable('InvoiceItem', []);
+    $schema->tables['InvoiceItems'] = $table_2;
+    $relation = new SchemaRelation('App.Invoices.Items', 'Invoices', 'Id');
+    $table_2->relations['InvoiceId'] = $relation;
+    $table_3 = new SchemaTable('App.Invoices.Recipients', []);
+    $schema->tables['InvoiceRecipients'] = $table_3;
+    $table_3->pair_key = ['InvoiceId', 'CustomerId'];
+    $relation = new SchemaRelation('App.Invoices.Recipients', 'Invoices', 'Id');
+    $table_3->relations['InvoiceId'] = $relation;
+    $relation = new SchemaRelation('App.Invoices.Recipients', 'Customers', 'Id');
+    $table_3->relations['CustomerId'] = $relation;
+    $relation = new SchemaRelation('App.Invoices.Customer', 'Customers', 'Id');
+    $relation->reference_only = true;
+    $table_1->relations['CustomerId'] = $relation;
+    $table_4 = new SchemaTable('DeliveryNote', []);
+    $schema->tables['InvoiceDeliveryNotes'] = $table_4;
+    $relation = new SchemaRelation('App.Invoices.DeliveryNote', 'Invoices', 'Id');
+    $table_4->relations['Id'] = $relation;
+    return $schema;
+}

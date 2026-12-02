@@ -12,14 +12,6 @@ class WriteGroup {
 	}
 }
 
-function integer_primary_key(SchemaTable $table): string
-{
-	foreach ($table->columns as $key => $column) {
-		if ($column->primary && $column->sql_type === "INT") { return $key; }
-	}
-	throw new Exception("Expected an integer primary key on " . $table->model_name);
-}
-
 function write_id(json_node $object, string $path, string $key): int
 {
 	$node = json_node_member($object, $key);
@@ -32,10 +24,11 @@ function write_id(json_node $object, string $path, string $key): int
 	return $id;
 }
 
-function write_value(json_node $value, ModelProperty $field, bool $required, string $path): string
+/** Validate and format one scalar for an offline binding row. */
+function write_value(json_node $value, WriterField $field, string $path): string
 {
 	$kind string = json_node_kind($value);
-	if ($kind === "null" && !$required && !$field->storage_notnull) { return "null"; }
+	if ($kind === "null" && !$field->required) { return "null"; }
 	if ($kind === "string" && ($field->type === "string" || $field->type === "date")) {
 		$text string = json_node_string($value);
 		return json_encode($text);
@@ -49,24 +42,25 @@ function write_value(json_node $value, ModelProperty $field, bool $required, str
 }
 
 // A plan-local slot captures the generated key from this particular INSERT result.
-function plan_parent_insert(json_node $parent, ModelDefinition $model, hash<ResolvedProperty,string> $fields_by_name, string $path, string $primary_key, string $allocated,
+/** Plan the parent insert and return its identity binding for the children. */
+function plan_parent_insert(json_node $parent, WriterOccurrence $model, string $path, string $primary_key, string $allocated,
 	hash<WriteGroup,string> &$parent_groups, vector<string> &$out): string
 {
 	$fields vector<string> = [];
 	$slots vector<string> = [];
 	$values vector<string> = [];
-	foreach ($model->properties as $key => $field) {
-		if ($field->reference_column !== "" && json_node_has($parent, $key)) { throw new Exception("Writing reference $path.$key is unsupported"); }
-		if ($field->reference_column !== "" || $field->is_list || $field->shared_key !== "") { continue; }
+	foreach ($model->fields as $key => $field) {
+		if ($field->kind === "reference" && json_node_has($parent, $key)) { throw new Exception("Writing reference $path.$key is unsupported"); }
+		if ($field->kind !== "scalar") { continue; }
 		$member = json_node_member($parent, $key);
 		if (!isset($member)) {
-			if ($fields_by_name[$key]->required || $field->storage_notnull) { throw new Exception("Missing $path.$key"); }
+			if ($field->required) { throw new Exception("Missing $path.$key"); }
 			continue;
 		}
 		$node json_node = $member;
 		$fields[] = $key;
 		$slots[] = "?";
-		$values[] = write_value($node, $field, $fields_by_name[$key]->required, "$path.$key");
+		$values[] = write_value($node, $field, "$path.$key");
 	}
 	if ($allocated !== "") {
 		$row vector<string> = [$allocated];
@@ -84,7 +78,8 @@ function plan_parent_insert(json_node $parent, ModelDefinition $model, hash<Reso
 	return "{\"from_insert_id\":" . $slot . "}";
 }
 
-function collect_item(json_node $item, string $path, string $parent_bind, ModelDefinition $model, hash<ResolvedProperty,string> $fields_by_name,
+/** Validate one child and group its supplied fields for a batched write. */
+function collect_item(json_node $item, string $path, string $parent_bind, WriterOccurrence $model,
 	string $owner, string $primary_key, hash<WriteGroup,string> &$groups, hash<bool,int> &$seen): void
 {
 	if (json_node_kind($item) !== "object") { throw new Exception("Expected object at $path"); }
@@ -92,7 +87,7 @@ function collect_item(json_node $item, string $path, string $parent_bind, ModelD
 	for ($i = 0; $i < $count; $i += 1) {
 		$key string = json_node_key($item, $i);
 		if ($key === $owner) { throw new Exception("Owner comes from the parent at $path.$key"); }
-		if ($key !== $primary_key && !hash_contains($model->properties, $key)) {
+		if ($key !== $primary_key && !hash_contains($model->fields, $key)) {
 			throw new Exception("Unknown field at $path.$key");
 		}
 	}
@@ -106,16 +101,16 @@ function collect_item(json_node $item, string $path, string $parent_bind, ModelD
 	}
 	$binds[] = $parent_bind;
 	$fields vector<string> = [];
-	foreach ($model->properties as $key => $field) {
+	foreach ($model->fields as $key => $field) {
 		if ($key === $owner || $key === $primary_key) { continue; }
 		$member = json_node_member($item, $key);
 		if (!isset($member)) {
-			if (!$patch && ($fields_by_name[$key]->required || $field->storage_notnull)) { throw new Exception("Missing $path.$key"); }
+			if (!$patch && ($field->required)) { throw new Exception("Missing $path.$key"); }
 			continue;
 		}
 		$value json_node = $member;
 		$fields[] = $key;
-		$binds[] = write_value($value, $field, $fields_by_name[$key]->required, "$path.$key");
+		$binds[] = write_value($value, $field, "$path.$key");
 	}
 	if ($patch && count($fields) === 0) { return; }
 	add_write_row($groups, $patch, $fields, $binds);
@@ -132,7 +127,8 @@ function add_write_row(hash<WriteGroup,string> &$groups, bool $patch, vector<str
 	$group->rows[] = "[" . implode(", ", $binds) . "]";
 }
 
-function render_group(WriteGroup $group, StorageOccurrence $mapping, string $owner, string $primary_key, vector<string> &$out): void
+/** Render a batch of items with the same operation and supplied fields. */
+function render_group(WriteGroup $group, WriterOccurrence $mapping, string $owner, string $primary_key, vector<string> &$out): void
 {
 	$table = mysql_identifier($mapping->table);
 	$owner_col = mysql_identifier($owner);
@@ -143,9 +139,9 @@ function render_group(WriteGroup $group, StorageOccurrence $mapping, string $own
 	foreach ($group->fields as $key) {
 		$col = mysql_identifier($key);
 		$columns[] = $col;
-		$field = $mapping->fields[$key]->declaration;
+		$field = $mapping->fields[$key];
 		$cast = "CHAR";
-		if ($field->type === "float") { $cast = $mapping->storage->columns[$key]->sql_type; }
+		if ($field->type === "float") { $cast = $field->sql_type; }
 		$select[] = "CAST(? AS $cast) AS " . $col;
 		$assignments[] = "t." . $col . " = incoming." . $col;
 	}
@@ -259,12 +255,12 @@ function invoice_write_plan(InvoiceWriteModel $mapping, string $file,
 	bool $sequence, string $result_file): string
 {
 	$item_mapping = $mapping->item;
-	$model = $item_mapping->model;
-	$primary_key = integer_primary_key($item_mapping->storage);
+	$model = $item_mapping;
+	$primary_key = $item_mapping->identity;
 	$owner = $item_mapping->owner_column;
 	$invoice = $mapping->invoice;
 	$parent_name = $invoice->table;
-	$parent_key = integer_primary_key($invoice->storage);
+	$parent_key = $invoice->identity;
 	$doc = read_json_document($file);
 	$root json_node = json_document_root($doc);
 	$parents = json_node_member($root, "Invoices");
@@ -273,11 +269,10 @@ function invoice_write_plan(InvoiceWriteModel $mapping, string $file,
 	if (json_node_kind($invoices) !== "array") { throw new Exception("Expected array at App.Invoices"); }
 	$groups hash<WriteGroup,string> = [];
 	$seen hash<bool,int> = [];
-	$parent_table = $invoice->storage;
-	$parent_model = $invoice->model;
-	$required_items = $item_mapping->fields;
-	$required_parents = $invoice->fields;
-	$sequence_name = $parent_table->columns[$parent_key]->sequence;
+
+	$parent_model = $invoice;
+
+	$sequence_name = $invoice->sequence;
 	if ($sequence && $sequence_name === "") { throw new Exception("No sequence declared for $parent_name.$parent_key"); }
 	$sequence = $sequence_name !== "";
 	$out vector<string> = [];
@@ -318,19 +313,19 @@ function invoice_write_plan(InvoiceWriteModel $mapping, string $file,
 		$keys int = json_node_size($parent);
 		for ($k = 0; $k < $keys; $k += 1) {
 			$name string = json_node_key($parent, $k);
-			if ($name !== $parent_key && $name !== "Items" && $name !== "Recipients" && $name !== "DeliveryNote" && ($existing || !hash_contains($parent_model->properties, $name))) { throw new Exception("Unsupported parent field $location.$name"); }
+			if ($name !== $parent_key && $name !== "Items" && $name !== "Recipients" && $name !== "DeliveryNote" && ($existing || !hash_contains($parent_model->fields, $name))) { throw new Exception("Unsupported parent field $location.$name"); }
 		}
 		$bind = "";
 		if ($existing) {
 			$id = write_id($parent, $location, $parent_key);
 			$bind = (string)$id;
-			foreach ($parent_model->properties as $field => $property) {
-				if ((!$property->is_list && $property->shared_key === "") || !json_node_has($parent, $field)) { continue; }
+			foreach ($parent_model->fields as $field => $property) {
+				if (($property->kind !== "list" && $property->kind !== "part") || !json_node_has($parent, $field)) { continue; }
 				$input json_node = json_node_member($parent, $field);
 				if (json_node_size($input) > 0) { $owners[$id] = true; }
 			}
 		} else {
-			if (!$sequence && !$parent_table->columns[$parent_key]->auto_increment) {
+			if (!$sequence && !$invoice->auto_increment) {
 				throw new Exception("Expected a generated Id at $location");
 			}
 			$allocated = "";
@@ -339,7 +334,7 @@ function invoice_write_plan(InvoiceWriteModel $mapping, string $file,
 				if ($result_file === "") { $allocated = "{\"input_slot\":" . (string)$slot . "}"; }
 				else { $allocated = (string)$allocations[$slot]; }
 			}
-			$bind = plan_parent_insert($parent, $parent_model, $required_parents, $location, $parent_key, $allocated, $parent_groups, $out);
+			$bind = plan_parent_insert($parent, $parent_model, $location, $parent_key, $allocated, $parent_groups, $out);
 		}
 		plan_invoice_relations($parent, $location, $bind, $links, $notes, $customers);
 		$children = json_node_member($parent, "Items");
@@ -350,7 +345,7 @@ function invoice_write_plan(InvoiceWriteModel $mapping, string $file,
 		for ($j = 0; $j < $n; $j += 1) {
 			$item json_node = json_node_at($items, $j);
 			if (!$existing && json_node_has($item, $primary_key)) { throw new Exception("Existing item under new parent at $location.Items"); }
-			collect_item($item, $location . ".Items[" . (string)$j . "]", $bind, $model, $required_items, $owner, $primary_key, $groups, $seen);
+			collect_item($item, $location . ".Items[" . (string)$j . "]", $bind, $model, $owner, $primary_key, $groups, $seen);
 		}
 	}
 	plan_reference_locks($parent_name, $owners, $out);

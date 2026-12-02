@@ -79,7 +79,8 @@ class ScalarColumnUpdate {
 		$this->values = [];
 	}
 
-	public function flush(mysqli $db, StorageOccurrence $occurrence, string $field): void
+	/** Apply the buffered values to the selected rows and clear the batch. */
+	public function flush(mysqli $db, WriterOccurrence $occurrence, string $field): void
 	{
 		$column = mysql_identifier($field);
 		$keys = mysql_identifier($occurrence->identity);
@@ -117,7 +118,7 @@ function edit_item_batch(SaveStatements $statements, vector<InvoiceItemEdit> $ed
 			foreach ($patch->fields as $field => $entry) {
 				$value = $entry->value;
 				if (!hash_contains($model->item->fields, $field) || $field === $model->item->owner_column || $field === "Id"
-					|| $model->item->fields[$field]->declaration->is_list || $model->item->fields[$field]->declaration->shared_key !== "") {
+					|| $model->item->fields[$field]->kind !== "scalar") {
 					throw new Exception("Invalid field at App.Invoices.Items.$field");
 				}
 				if (!hash_contains($updates, $field)) { $updates[$field] = new ScalarColumnUpdate(); }

@@ -109,8 +109,8 @@ directory and compares its output with the JSON-backed invoice sample.
 
 ## Saving the generated invoice graph
 
-The invoice writer compiles the PHP-flavor classes, schema metadata and scalar
-binders into the sample. After editing an authored model, refresh the checked-in
+Writer regeneration reads the authored definitions, resolves occurrence rules with the model reader,
+and emits typed scalar binders and prepared writer records. After editing an authored model, refresh the checked-in
 inputs and rebuild the invoice application. Use `--check` to verify regeneration.
 
 ```sh
@@ -134,7 +134,7 @@ Inside `q_transaction`, use `$tx->db_save($app)` or
 `$tx->db_delete_records($invoices)`. The static equivalent for deleting generated
 invoice objects is `Orm::db_delete_records($db, $invoices)`. The ORM locks weak
 references, batches rows by table and owns the delete order. Its write metadata
-and the offline write planner both come from compiled reflection. The sample
+and the offline write planner both use the same prepared occurrence records. The sample
 still defines the supported root collections and edit operations.
 
 Run the MariaDB suite with the optional model reader to include regeneration with
@@ -147,7 +147,7 @@ python3 samples/invoice/tests/check_db_save.py "$SCPP_ROOT" "$TOOLCHAIN_JSON" "$
 
 For an ORM application, `--storage` also emits `openm3_storage.hpp`. The table,
 column, and relationship records come from the same Simple C++ `StorageMapping`
-used by the invoice writer. A column has one reflected destination across
+used at build time to prepare writer occurrences. A column has one reflected destination across
 routes. Each occurrence stores only the slots whose required flag differs
-from the declaration. Regenerate the native header and the writer's compiled
-reflection inputs together after changing a model.
+from the declaration. Regenerate the native header and the writer's prepared
+records together after changing a model.

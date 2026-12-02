@@ -1,0 +1,146 @@
+"""Generate invoice scalar binders and prepared writer records from the authored schema."""
+
+
+def literal(value):
+    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def scalar_type(prop):
+    return prop.get("type", prop.get("type.name"))
+
+
+def relation_kind(prop):
+    storage = prop.get("storage", {})
+    if storage.get("reference"):
+        return "reference"
+    if storage.get("oneToOne"):
+        return "part"
+    if prop.get("type.list"):
+        return "list"
+    return "scalar"
+
+
+def source_value(key, prop):
+    value = f"$source->{key}"
+    kind = scalar_type(prop)
+    if kind in ("string", "date"):
+        return value
+    if kind not in ("int", "integer", "float"):
+        raise ValueError(f"Unknown writer scalar {kind} at {key}")
+    if prop.get("required"):
+        return "(string)" + value
+    converter = "invoice_decimal_text" if kind == "float" else "invoice_integer_text"
+    return f"{converter}({value})"
+
+
+def binders(namespace, invoice, models):
+    owner = invoice["properties"]["Items"]["storage"]["oneToMany"]
+    names = [invoice["name"], scalar_type(invoice["properties"]["Items"]),
+             scalar_type(invoice["properties"]["DeliveryNote"])]
+    code = [f"use {namespace}\\{name} as Authored{name};" for name in names]
+    for index, name in enumerate(names):
+        owner_key = owner if index == 1 else None
+        fields = {k: p for k, p in models[name]["properties"].items()
+                  if k not in ("Id", owner_key) and relation_kind(p) == "scalar"}
+        code.append(f"class {name}ResolvedScalars {{")
+        code.extend(f"    public WriterField ${k};" for k in fields)
+        code.append("    public function __construct(WriterOccurrence $occurrence) {")
+        code.extend(f"        $this->{k} = $occurrence->fields[{literal(k)}];" for k in fields)
+        code.extend(["    }", "}", f"class {name}WriteFields {{"])
+        for k, prop in fields.items():
+            nullable = "" if prop.get("required") else "?"
+            code.append(f"    public {nullable}string ${k};")
+        columns = ", ".join(f"mysql_identifier({k})" for k in ["$key", *map(literal, fields)])
+        code.extend(["    public static function columns(string $key): vector<string> {",
+                     f"        return [{columns}];", "    }",
+                     f"    public function bind_fields({name}ResolvedScalars $fields, InvoiceInsertBatch $batch): void {{"])
+        code.extend(f"        $batch->values[] = resolved_text_binding($fields->{k}, $this->{k});" for k in fields)
+        code.append("    }")
+        if owner_key:
+            location = "App.Invoices.Items." + owner_key
+            guard = f"        if ($source->{owner_key} !== 0) {{ throw new Exception('Expected an unassigned owner at {location}'); }}"
+            code.extend([f"    public static function check_owner(Authored{name} $source, int $owner): void {{",
+                         f"        if ($source->{owner_key} !== 0 && $source->{owner_key} !== $owner) {{ throw new Exception('Incorrect owner at {location}'); }}",
+                         "    }", f"    public static function bind_authored(Authored{name} $source, {name}ResolvedScalars $fields, InvoiceInsertBatch $batch): void {{", guard])
+            for k, prop in fields.items():
+                cast = "(string)" if scalar_type(prop) in ("int", "integer", "float") else ""
+                if prop.get("required"):
+                    code.append(f"        $batch->values[] = {cast}$source->{k};")
+                else:
+                    code.extend([f"        $value_{k} = $source->{k};", f"        if ($value_{k} === null) {{",
+                                 f"            $batch->values[] = resolved_text_binding($fields->{k}, null);",
+                                 "        } else {", f"            $batch->values[] = {cast}$value_{k};", "        }"])
+            code.append("    }")
+        code.append(f"    public function copy_fields(Authored{name} $source): void {{")
+        if owner_key:
+            code.append(guard)
+        code.extend(f"        $this->{k} = {source_value(k, p)};" for k, p in fields.items())
+        code.extend(["    }", f"    public static function supplied(Authored{name} $source): hash<ItemFieldValue,string> {{",
+                     "        $fields hash<ItemFieldValue,string> = [];"])
+        for k, prop in fields.items():
+            code.append(f"        if ($source->orm_has({literal(k)})) {{ $fields[{literal(k)}] = new ItemFieldValue({source_value(k, prop)}); }}")
+        code.extend(["        return $fields;", "    }", "}"])
+    return "\n".join(code) + "\n"
+
+
+def writer_files(metadata, rows):
+    models = {m["name"]: m for m in metadata.values()}
+    entry, = [m for m in models.values() if m.get("orm.entry")]
+    invoice = models[scalar_type(entry["properties"]["Invoices"])]
+    by_table = {m["storage"]["table"]: m for m in models.values() if m.get("storage", {}).get("table")}
+    code = ["function writer_namespace(): string { return " + literal(entry["namespace"]) + "; }",
+            "function writer_occurrence(string $path): WriterOccurrence {"]
+    delete = ["function invoice_delete_schema(): Schema {", "    $schema = new Schema();"]
+    tables = {}
+    edges = set()
+    owners = {r[0]: r[1] for r in rows}
+    for path, table, identity, owner, junction, target, reference, columns in sorted(rows, key=lambda r: r[0].count(".")):
+        m = by_table[table]
+        cols = {col[0]: col for col in columns}
+        pk = cols[identity]
+        if pk[1] != "INT":
+            raise ValueError(f"Expected an integer primary key at {path}.{identity}")
+        args = ", ".join(map(literal, (path, table, identity, owner, junction, target, pk[5])))
+        specs = []
+        for key, prop in m["properties"].items():
+            kind = relation_kind(prop)
+            col = cols.get(key)
+            required = bool(col and (col[7] or col[3]))
+            sql = col[1] if col else ""
+            values = (key, scalar_type(prop), sql, kind, str(int(required)))
+            if any("|" in v or ";" in v for v in values):
+                raise ValueError(f"Unsupported field descriptor at {path}.{key}")
+            specs.append("|".join(values))
+        code.append(f"    if ($path === {literal(path)}) {{ return new WriterOccurrence({args}, {str(pk[4]).lower()}, {literal(';'.join(specs))}); }}")
+        physical = [(table, m["name"])]
+        if junction:
+            physical.append((junction, path))
+        for name, model in physical:
+            if name in tables:
+                continue
+            tables[name] = f"$table_{len(tables)}"
+            delete.append(f"    {tables[name]} = new SchemaTable({literal(model)}, []);")
+            delete.append(f"    $schema->tables[{literal(name)}] = {tables[name]};")
+        parent, key = path.rsplit(".", 1)
+        if parent == entry["name"]:
+            delete.append(f"    $schema->roots[{literal(key)}] = {literal(table)};")
+            continue
+        parent_table = owners[parent]
+        relations = [(table, owner, parent_table, False)]
+        if junction:
+            relations = [(junction, owner, parent_table, False), (junction, target, table, False)]
+            delete.append(f"    {tables[junction]}->pair_key = [{literal(owner)}, {literal(target)}];")
+        elif reference:
+            relations = [(parent_table, reference, table, True)]
+        for child, column, parent_name, weak in relations:
+            if (child, column) in edges:
+                continue
+            edges.add((child, column))
+            delete.append(f"    $relation = new SchemaRelation({literal(path)}, {literal(parent_name)}, 'Id');")
+            if weak:
+                delete.append("    $relation->reference_only = true;")
+            delete.append(f"    {tables[child]}->relations[{literal(column)}] = $relation;")
+    code.extend(['    throw new Exception("Unknown writer occurrence $path");', "}"])
+    delete.extend(["    return $schema;", "}"])
+    return {"writer_records.phs": "\n".join(code + delete) + "\n",
+            "write_fields.phs": binders(entry["namespace"], invoice, models)}

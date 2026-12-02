@@ -12,7 +12,7 @@ function execute_create_batch(SaveStatements $statements, string $table, vector<
 
 function allocate_invoice_ids(mysqli $db, int $count): hash<int,int>
 {
-	$sequence = InvoiceWriteModel::get()->invoice->model->id_sequence;
+	$sequence = InvoiceWriteModel::get()->invoice->sequence;
 	if ($sequence === "") { throw new Exception("Missing Id sequence at App.Invoices"); }
 	$result = $db->query(allocation_sql($sequence, $count));
 	if ($db->errno !== 0) { throw new Exception("Allocate invoice IDs: " . $db->error); }
@@ -31,10 +31,11 @@ function allocate_invoice_ids(mysqli $db, int $count): hash<int,int>
 	return $ids;
 }
 
-function resolved_text_binding(ResolvedProperty $field, ?string $value): dynamic
+/** Validate a supplied value against the rule for its model path. */
+function resolved_text_binding(WriterField $field, ?string $value): dynamic
 {
 	if (!isset($value)) {
-		if ($field->required || $field->declaration->storage_notnull) { throw new Exception("Missing " . $field->path); }
+		if ($field->required) { throw new Exception("Missing " . $field->path); }
 		return null;
 	}
 	$text string = $value;
@@ -538,7 +539,7 @@ class OrmTransaction {
 				if ($id === null) { throw new Exception("Unsaved invoice at App.Invoices"); }
 				$ids[] = $id;
 			}
-			delete_graph_rows($db, InvoiceWriteModel::get()->schema, "Invoices", $ids);
+			delete_graph_rows($db, invoice_delete_schema(), "Invoices", $ids);
 		});
 	}
 

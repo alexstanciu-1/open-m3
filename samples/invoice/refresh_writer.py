@@ -1,8 +1,6 @@
-"""Regenerate the invoice writer inputs from the authored models and compiler reflection."""
+"""Generate typed invoice writers directly from authored model definitions."""
 import argparse
-import json
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 
@@ -15,18 +13,19 @@ parser.add_argument("--models", type=Path, default=sample / "src/model")
 parser.add_argument("--output", type=Path, default=sample / "generated")
 parser.add_argument("--check", action="store_true")
 args = parser.parse_args()
+sys.path.insert(0, str(repo / "reader"))
+from generate import generate, storage_rows
+from graph_models import graph_models
+from write_projection import writer_files
+
 with tempfile.TemporaryDirectory() as directory:
     build = Path(directory)
-    subprocess.run([sys.executable, repo / "reader/generate.py", args.reader, args.compiler,
-                    build, "--storage", *sorted(args.models.glob("*.model"))], check=True)
-    adapter = build / "export-models"
-    subprocess.run(["clang++", "-std=c++23", "-I", build, sample / "offline/reflected_models.cpp",
-                    "-o", adapter], check=True)
-    files = {p: (build / p).read_bytes() for p in json.loads(
-        (build / "openm3.module.json").read_bytes())["sources"] if p not in {"openm3.entry.phs", "openm3.app_root.phs", "openm3.attributes.phs"}}
-    files.update((p.name, p.read_bytes()) for p in build.glob("*.graph.phs"))
-    files["reflected_models.phs"] = subprocess.check_output([adapter])
-    files["write_fields.phs"] = subprocess.check_output([adapter, "--write-fields"])
+    generated, metadata = generate(args.reader, args.compiler, build, sorted(args.models.glob("*.model")), "php")
+    rows = storage_rows(args.reader, metadata)
+    identities = {r[1]: r[2] for r in rows}
+    files = {p.name: p.read_bytes() for p in generated if not p.name.startswith("openm3.")}
+    files.update((name, text.encode()) for name, text in graph_models(metadata, identities))
+    files.update((name, text.encode()) for name, text in writer_files(metadata, rows).items())
     for name, content in files.items():
         dest = args.output / name
         if args.check:

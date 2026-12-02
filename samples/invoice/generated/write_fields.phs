@@ -2,12 +2,12 @@ use Omi\OpenM3\InvoiceProject\Invoice as AuthoredInvoice;
 use Omi\OpenM3\InvoiceProject\InvoiceItem as AuthoredInvoiceItem;
 use Omi\OpenM3\InvoiceProject\DeliveryNote as AuthoredDeliveryNote;
 class InvoiceResolvedScalars {
-    public ResolvedProperty $Number;
-    public ResolvedProperty $CustomerName;
-    public ResolvedProperty $IssueDate;
-    public ResolvedProperty $DueDate;
-    public ResolvedProperty $TaxRate;
-    public function __construct(StorageOccurrence $occurrence) {
+    public WriterField $Number;
+    public WriterField $CustomerName;
+    public WriterField $IssueDate;
+    public WriterField $DueDate;
+    public WriterField $TaxRate;
+    public function __construct(WriterOccurrence $occurrence) {
         $this->Number = $occurrence->fields['Number'];
         $this->CustomerName = $occurrence->fields['CustomerName'];
         $this->IssueDate = $occurrence->fields['IssueDate'];
@@ -49,10 +49,10 @@ class InvoiceWriteFields {
     }
 }
 class InvoiceItemResolvedScalars {
-    public ResolvedProperty $Description;
-    public ResolvedProperty $Quantity;
-    public ResolvedProperty $UnitPrice;
-    public function __construct(StorageOccurrence $occurrence) {
+    public WriterField $Description;
+    public WriterField $Quantity;
+    public WriterField $UnitPrice;
+    public function __construct(WriterOccurrence $occurrence) {
         $this->Description = $occurrence->fields['Description'];
         $this->Quantity = $occurrence->fields['Quantity'];
         $this->UnitPrice = $occurrence->fields['UnitPrice'];
@@ -104,8 +104,8 @@ class InvoiceItemWriteFields {
     }
 }
 class DeliveryNoteResolvedScalars {
-    public ResolvedProperty $Text;
-    public function __construct(StorageOccurrence $occurrence) {
+    public WriterField $Text;
+    public function __construct(WriterOccurrence $occurrence) {
         $this->Text = $occurrence->fields['Text'];
     }
 }

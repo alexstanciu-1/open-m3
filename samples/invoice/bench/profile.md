@@ -297,3 +297,41 @@ end to end at the paired median. Only 8 of 20 complete saves finished sooner.
 Wire bytes matched for both variants in every large trial (3,575,312 for
 parents and 4,726,844 for the graph). Keep the existing writer because the
 candidate did not demonstrate a complete-graph latency improvement.
+
+## Invoice writer generated from authored models
+
+Compared main at `bc48db6` with occurrence records and typed binders generated
+directly from the invoice definitions. Both used Simple C++ `8c9b1a5ad` and
+the same Clang -O1 configuration. Six alternating clean production builds per
+variant used separate fresh output directories. Each build was followed by adding
+one nullable Invoice scalar, regenerating and rebuilding in place.
+
+| Build measure (median) | Reflection writer | Model-driven writer |
+|---|---:|---:|
+| Regenerate writer | 1.644 s | 0.308 s |
+| Clean app build and link | 14.232 s | 15.114 s |
+| Regenerate and clean build, timed together | 15.827 s | 15.479 s |
+| Regenerate and rebuild after scalar edit | 10.248 s | 8.234 s |
+| Unique generated translation units and headers | 2,222,365 B | 2,135,582 B |
+| Translation units | 33 | 32 |
+| Executable | 1,961,232 B | 1,942,248 B |
+
+On local MariaDB each pair alternated variant order. Each variant used a new
+process and connection and started with empty invoice tables and one customer.
+The timer covered the complete save, including its transaction and commit. Each
+invoice had three items, one recipient and a delivery note. Each trial had 31,
+5 or 4 saves for batches of 1, 2,000 or 20,000 invoices respectively.
+Steady latency is the median after the first save in each trial. The table
+reports median candidate/baseline ratios within pairs and bootstrap 95%
+intervals. A fixed additional block of 200 single-invoice pairs followed
+the original 100 to check the steady-state margin.
+
+| Invoices/save | Pairs | First save change (95% interval) | Steady save change (95% interval) |
+|---|---:|---:|---:|
+| 1 | 300 | −3.19% [−5.64%, −0.29%] | +0.92% [−1.04%, +2.11%] |
+| 2,000 | 60 | −0.78% [−2.33%, +1.58%] | +0.63% [−1.82%, +1.72%] |
+| 20,000 | 28 | −0.69% [−4.04%, +0.49%] | −2.61% [−3.80%, +0.54%] |
+
+The single-invoice steady interval crosses the 2% regression threshold. The
+database checks verified invoice counts, owners, quantities, recipient and note
+after each trial. The performance experiment covers graph inserts.

@@ -50,7 +50,7 @@ def publish_metadata(directory, models):
             artifact.replace(directory / artifact.name)
 
 
-def storage_header(reader, metadata, output):
+def storage_rows(reader, metadata):
     entry, = (m for m in metadata.values() if m.get("orm.entry"))
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
@@ -58,14 +58,18 @@ def storage_header(reader, metadata, output):
         manifest = directory / "inputs"
         manifest.write_text(json.dumps([str(directory / (name + ".json")) for name in metadata]))
         result = subprocess.check_output([reader, "--storage", entry["name"], entry["namespace"], manifest])
-    rows = sorted(json.loads(result), key=lambda row: row[0].count("."))
+    return sorted(json.loads(result), key=lambda row: row[0].count("."))
+
+
+def storage_header(reader, metadata, output):
+    rows = storage_rows(reader, metadata)
     lines = [Path(__file__).with_name("storage.hpp.in").read_text()]
     ids = {row[0]: i for i, row in enumerate(rows)}
     occurrences = []
     table_ids = {}
     for i, (path, table, identity, owner, junction, target, reference, columns) in enumerate(rows):
         prefix, name = path.rsplit(".", 1)
-        parent = -1 if prefix == entry["name"] else ids[prefix]
+        parent = ids[prefix] if "." in prefix else -1
         model = 'entry_model' if parent == -1 else f'*edge_{parent}.target'
         lines.append(f'inline constexpr auto& edge_{i} = member({model}, {json.dumps(name, ensure_ascii=False)});')
         # A table and its native field slots are shared by every route to that model.

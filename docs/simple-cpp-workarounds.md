@@ -47,6 +47,13 @@ reference instead. Retest the indexed assignment with the native save test
 and remove the local references once the compiler accepts it and the stored
 note still belongs to the expected invoice.
 
+The writer generator also reproduced this on `8c9b1a5ad`: assigning
+`$schema->tables[$key]->pair_key` reports the same writable-storage error.
+`samples/invoice/write_projection.py::writer_files` retains a named local for
+each generated delete table and assigns its junction key through that local.
+After an upstream fix, regenerate using the indexed assignment and rerun
+the customer and invoice delete tests.
+
 ## Delete input with two typed vector shapes
 
 On `v0.2/develop-php` at `668d88ad8`, a parameter declared
@@ -126,7 +133,7 @@ On v0.2 revision `2f4c1b4fd`, passing a writable field such as
 `$item->bind_fields($model->item, $this->bindings)` to a `dynamic &$values`
 parameter reports “Reference argument requires stable variable storage: a named
 local or parameter”. The intended operation appends to the same batch buffer.
-`samples/invoice/offline/reflected_models.cpp::write_projection` generates a
+`samples/invoice/write_projection.py::binders` generates a
 binder taking an `InvoiceInsertBatch` handle. It appends to the handle's values
 field in `samples/invoice/app/invoice_writes.phs::InvoiceInsertBatch`.
 When field references are supported, retest passing the buffer directly through
