@@ -10,7 +10,7 @@ import tempfile
 
 import page
 
-PHASES = ("object", "identity", "fields", "parent", "items", "empty")
+PHASES = ("object", "lookup", "insert", "fields", "parent", "items", "empty")
 ROWS = (100, 1782)
 
 HEADER = r"""
@@ -18,9 +18,9 @@ HEADER = r"""
 #include <chrono>
 #include <cstdio>
 namespace invoice_profile {
-enum Phase { object, identity, fields, parent, items, empty };
+enum Phase { object, lookup, insert, fields, parent, items, empty };
 struct Counter { long long ns{}, calls{}; };
-inline Counter counters[2][6];
+inline Counter counters[2][empty + 1];
 inline unsigned visits[2]{};
 inline int step;
 inline bool sampled;
@@ -88,9 +88,9 @@ def instrument(work):
                 return "{ " + timer(phase) + source + " }\n"
             probed = ("long long start = ::invoice_profile::now();\n" + lookup +
                       "if (!(" + missing + ")) std::abort();\n" +
-                      "auto& id = ::invoice_profile::counters[::invoice_profile::step][::invoice_profile::identity];\n"
+                      "auto& id = ::invoice_profile::counters[::invoice_profile::step][::invoice_profile::lookup];\n"
                       "id.ns += ::invoice_profile::now()-start; ++id.calls;\n" +
-                      timed("object", create) + timed("fields", set_id) + timed("identity", insert) +
+                      timed("object", create) + timed("fields", set_id) + timed("insert", insert) +
                       timed("fields", fields) + ret)
             return match[1] + "if (::invoice_profile::sampled) {\n" + probed + "\n}\n" + body + match[3]
         code = re.sub(pattern, loader, code, flags=re.M | re.S)
@@ -123,7 +123,7 @@ def measure(program, socket, reads, mode):
         for index, n in enumerate(ROWS):
             phases = {name: (next(values), next(values)) for name in PHASES}
             samples = (reads * n + 30) // 31
-            assert [v[1] for v in phases.values()] == [samples, 2*samples, 2*samples,
+            assert [v[1] for v in phases.values()] == [samples, samples, samples, 2*samples,
                     samples*index, samples*index, samples], phases
             empty = phases["empty"][0] / samples
             for name in PHASES[:-1]:
