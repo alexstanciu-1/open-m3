@@ -203,3 +203,43 @@ The server-only measurements below come from a separate pass on reused queries.
 |---|---|---:|---:|---:|---:|
 | Consecutive IDs | MariaDB server | 0.578 | 2.013 | 0.588 | 2.112 |
 | Sparse IDs | MariaDB server | 0.598 | 2.823 | 0.671 | 6.778 |
+
+## Compiled query expressions
+
+Build the standalone protocol-v1 executable with a Simple C++ checkout configured
+for JSON and filesystem support. The invoice application also needs mysqli.
+From the OpenM3 root, run:
+
+```sh
+python3 modules/query/provider/build.py "$SCPP_ROOT" /tmp/openm3-provider
+export SCPP_EXPRESSION_PROVIDERS='{"openm3.orm":{"executable":"/tmp/openm3-provider/openm3-query-provider"}}'
+```
+
+The invoice module registers `query` and its model and storage inputs. Set the
+environment for builds using that module, including staged writer tests.
+The executable reads the registered runtime model JSON in the application
+directory, finds its single entry and builds OpenM3's storage mapping.
+Each compiler invocation gets fresh source snapshots, query handles and plans.
+
+Select the application's connection with `OpenM3Query::use_connection($db)`.
+A PHP expression such as `query { Invoices.{Number WHERE Id=$id} }` returns
+the invoice collection. JS uses `Id=id`. Prefix the query with `ROOT` to
+receive the application graph. The provider emits a prepared scalar collection
+read with typed field assignments. It supports mapped root collections,
+scalar projections, captured scalar comparisons, grouped conditions, null
+tests and scalar ordering. Nested projections, list binds, literal operands
+and pagination currently produce build diagnostics.
+
+The pinned compiler `25af154fd` rejects qualified model names in its generated
+PHP return declaration. The native regression uses the real invoice namespace.
+Run the protocol and compiler error checks on the pin, then run the full
+regression when testing qualified companion support:
+
+```sh
+python3 -B samples/invoice/tests/query/provider/check.py "$SCPP_ROOT" /tmp/openm3-provider/openm3-query-provider --diagnostics-only
+python3 -B samples/invoice/tests/query/provider/check.py "$SCPP_ROOT" /tmp/openm3-provider/openm3-query-provider
+```
+
+The full test changes the mapped invoice table, checks incremental publication,
+and executes PHP, JS and whole-root expressions against a disposable MariaDB.
+See the [compiler reproducer](../../docs/simple-cpp-workarounds.md#qualified-orm-entry-type-in-an-expression-companion).

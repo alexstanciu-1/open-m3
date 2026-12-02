@@ -1,0 +1,9 @@
+$args = cli_arguments();
+$socket string = $args[1];
+$db = new mysqli("localhost", "root", "", "invoice_test", 0, $socket);
+OpenM3Query::use_connection($db);
+$id = 6 + 1;
+$rows = query { Invoices.{Number WHERE Id=$id} };
+$app = query { ROOT Invoices.{Number WHERE Id=$id} };
+echo $rows[0]->Number, " ", $app->Invoices[0]->Number, " ", jsLookup(11), "\n";
+return 0;

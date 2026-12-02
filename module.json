@@ -26,7 +26,8 @@
     "modules/model/app_root.phs",
     "reader/attributes.phs",
     "samples/invoice/generated/write_fields.phs",
-    "samples/invoice/generated/reflected_models.phs"
+    "samples/invoice/generated/reflected_models.phs",
+    "modules/query/provider/runtime.phs"
   ],
   "general_api": true,
   "dependencies": {
@@ -37,5 +38,19 @@
       "path": "modules/orm"
     }
   },
-  "entry": "samples/invoice/main.phs"
+  "entry": "samples/invoice/main.phs",
+  "expression_providers": {
+    "query": {
+      "provider": "openm3.orm",
+      "inputs": [
+        "samples/invoice/model/app.json",
+        "samples/invoice/model/customer.json",
+        "samples/invoice/model/delivery_note.json",
+        "samples/invoice/model/invoice.json",
+        "samples/invoice/model/invoice_item.json",
+        "modules/orm/schema.phs",
+        "modules/orm/storage_mapping.phs"
+      ]
+    }
+  }
 }

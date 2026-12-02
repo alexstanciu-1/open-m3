@@ -1,0 +1,21 @@
+{
+  "name": "query-provider",
+  "entry": "modules/query/provider/session.phs",
+  "sources": [
+    "modules/query/provider/session.phs",
+    "modules/query/provider/plan.phs",
+    "modules/query/parser.phs",
+    "modules/model/definitions.phs",
+    "modules/model/json_reader.phs",
+    "modules/model/path_resolution.phs",
+    "modules/orm/schema.phs",
+    "modules/orm/storage_mapping.phs",
+    "modules/orm/mariadb/ddl.phs"
+  ],
+  "general_api": true,
+  "dependencies": {
+    "model": {
+      "path": "modules/model"
+    }
+  }
+}

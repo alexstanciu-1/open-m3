@@ -36,7 +36,8 @@ def build(work, entry=None):
     manifest_path = (sample / "module.json").resolve()
     manifest = json.loads(manifest_path.read_bytes())
     app = work / "app"
-    for path in [*manifest["sources"], *(d["path"] + "/module.json" for d in manifest["dependencies"].values())]:
+    for path in [*manifest["sources"], *manifest["expression_providers"]["query"]["inputs"],
+                 *(d["path"] + "/module.json" for d in manifest["dependencies"].values())]:
         target = app / path
         target.parent.mkdir(parents=True, exist_ok=True)
         source = (entry or Path(__file__).with_suffix(".phs")) if path == manifest["entry"] else manifest_path.parent / path

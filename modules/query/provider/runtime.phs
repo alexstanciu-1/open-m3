@@ -1,0 +1,26 @@
+/** Supplies the application's connection to compiled query expressions. */
+class OpenM3Query {
+	private static function<mysqli()> $connection;
+
+	public static function use_connection(mysqli $db): void
+	{
+		self::$connection = fn() => $db;
+	}
+
+	/** Execute the planned statement on the connection selected by the application. */
+	public static function rows(string $sql, string $types, dynamic $values): mysqli_result
+	{
+		$get = self::$connection;
+		if (!isset($get)) { throw new Exception("Set the OpenM3 query connection before reading"); }
+		$db = $get();
+		$prepared = $db->prepare($sql);
+		if (!$prepared) { throw new Exception($db->error); }
+		$stmt mysqli_stmt = $prepared;
+		if (!db_execute($stmt, $types, $values)) { throw new Exception($stmt->error); }
+		$result = $stmt->get_result();
+		if (!$result) { throw new Exception($stmt->error); }
+		$rows mysqli_result = $result;
+		$stmt->close();
+		return $rows;
+	}
+}

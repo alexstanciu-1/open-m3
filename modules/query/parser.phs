@@ -89,6 +89,9 @@ class ParsedQuery {
 	public string $source;
 	public QuerySelection $root;
 	public int $bind_count;
+	public bool $whole_root;
+	public int $resume;
+	public vector<QuerySpan> $captures;
 
 	public function __construct(string $source, QuerySelection $root, int $bind_count)
 	{
@@ -132,6 +135,8 @@ class QueryParser {
 	private int $end;
 	private QueryToken $token = QueryToken::eof;
 	private int $bind_count;
+	private string $host_flavor;
+	private vector<QuerySpan> $captures;
 
 	private function byte(int $offset): int
 	{
@@ -206,7 +211,13 @@ class QueryParser {
 			$this->token = QueryToken::open_block;
 		} else if ($c === ord("}")) {
 			$this->token = QueryToken::close_block;
-		} else if ($c === ord("?")) {
+		} else if ($c === 36 && $this->host_flavor === "php" && query_letter($this->byte($this->end))) {
+			$this->end++;
+			while (query_letter($this->byte($this->end)) || query_digit($this->byte($this->end))) {
+				$this->end++;
+			}
+			$this->token = QueryToken::bind;
+		} else if ($c === ord("?") && $this->host_flavor === "") {
 			$this->token = QueryToken::bind;
 		} else { $this->fail("unexpected character"); }
 	}
@@ -248,6 +259,22 @@ class QueryParser {
 		return true;
 	}
 
+	private function at_bind(): bool
+	{
+		return ($this->token === QueryToken::bind) || (($this->host_flavor === "js") && ($this->token === QueryToken::name));
+	}
+
+	/** Keep capture spans in exactly the same order as positional inputs. */
+	private function record_bind(): int
+	{
+		if ($this->host_flavor !== "") {
+			$this->captures[] = $this->span();
+		}
+		$index = $this->bind_count;
+		$this->bind_count++;
+		return $index;
+	}
+
 	private function comparison(int $start): QueryComparison
 	{
 		$path vector<QuerySpan> = [];
@@ -282,13 +309,12 @@ class QueryParser {
 				$this->advance();
 				if ($this->token !== QueryToken::left_paren) { $this->fail("expected IN (?)"); }
 				$this->advance();
-				if ($this->token !== QueryToken::bind) { $this->fail("expected a list bind"); }
+				if (!$this->at_bind()) { $this->fail("expected a list bind"); }
 			} else { $this->fail("expected a comparison operator"); }
 		}
 		$bind_index = -1;
-		if ($this->token === QueryToken::bind) {
-			$bind_index = $this->bind_count;
-			$this->bind_count++;
+		if ($this->at_bind()) {
+			$bind_index = $this->record_bind();
 		} else if ($this->token !== QueryToken::number && $this->token !== QueryToken::string_value) {
 			$this->fail("expected a number or positional bind");
 		}
@@ -334,7 +360,7 @@ class QueryParser {
 	private function page_value(): QueryPageValue
 	{
 		$index = -1;
-		if ($this->token === QueryToken::bind) { $index = $this->bind_count; $this->bind_count++; }
+		if ($this->at_bind()) { $index = $this->record_bind(); }
 		else {
 			if ($this->token !== QueryToken::number) { $this->fail("expected an unsigned page size or bind"); }
 			for ($i = $this->start; $i < $this->end; $i++) {
@@ -405,10 +431,39 @@ class QueryParser {
 		return $node;
 	}
 
+	public function position(): int
+	{
+		return $this->start;
+	}
+
+	/** Parse one expression against original source bytes and stop before the next host token. */
+	public function fragment(string $source, int $opening, string $flavor): ParsedQuery
+	{
+		$this->source = $source;
+		$this->length = strlen($source);
+		$this->host_flavor = $flavor;
+		$this->end = $opening;
+		$this->bind_count = 0;
+		$this->captures = [];
+		$this->advance();
+		if ($this->start !== $opening || $this->token !== QueryToken::open_block) { $this->fail("expected '{'"); }
+		$this->advance();
+		$whole = $this->word("root");
+		if ($whole) { $this->advance(); }
+		$root = $this->selection(1, true);
+		if ($this->token !== QueryToken::close_block) { $this->fail("expected outer '}'"); }
+		$tree = new ParsedQuery($source, $root, $this->bind_count);
+		$tree->resume = $this->end;
+		$tree->whole_root = $whole;
+		$tree->captures = $this->captures;
+		return $tree;
+	}
+
 	public function parse(string $source): ParsedQuery
 	{
 		$this->source = $source;
 		$this->length = strlen($source);
+		$this->host_flavor = "";
 		$this->end = 0;
 		$this->bind_count = 0;
 		$this->advance();

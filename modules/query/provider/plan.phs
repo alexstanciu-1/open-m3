@@ -1,0 +1,146 @@
+function provider_text(string $source, QuerySpan $span): string
+{
+	return string_byte_slice($source, $span->start, $span->end - $span->start);
+}
+
+function provider_literal(string $value): string
+{
+	return "'" . str_replace("'", "\\'", str_replace("\\", "\\\\", $value)) . "'";
+}
+
+/** A scalar collection read compiled against one occurrence in the application's storage mapping. */
+class ProviderPlan {
+	/** PROPERTIES */
+	public string $source_path;
+	public ParsedQuery $tree;
+	public string $property;
+	public string $root_type;
+	public string $item_type;
+	public string $sql;
+	public string $bindings;
+	public string $hydrate;
+	public vector<string> $capture_types;
+
+	/** CONSTRUCTOR */
+	public function __construct(ParsedQuery $tree)
+	{
+		$this->tree = $tree;
+	}
+
+	/** METHODS */
+	/** Resolve the result columns and predicate operands before the compiler supplies the host types. */
+	public function prepare(string $path, StorageMapping $mapping, ModelDefinition $entry, int &$at): void
+	{
+		$this->source_path = $path;
+		$tree = $this->tree;
+		$selection = $tree->root;
+		$at = $selection->name->start;
+		$this->property = provider_text($tree->source, $selection->name);
+		$route = $entry->name . "." . $this->property;
+		if (!hash_contains($mapping->occurrences, $route)) { throw new Exception("Unknown root collection $route"); }
+		$occ = $mapping->occurrences[$route];
+		if (!$entry->properties[$this->property]->is_list) { throw new Exception("Expected a root collection at $route"); }
+		$this->root_type = $entry->model_namespace . "\\" . $entry->name;
+		$this->item_type = $occ->model->model_namespace . "\\" . $occ->model->name;
+		$fields vector<string> = [$occ->identity];
+		foreach ($selection->children as $child) {
+			$at = $child->name->start;
+			$key = provider_text($tree->source, $child->name);
+			if (!hash_contains($occ->storage->columns, $key)) { throw new Exception("Expected a mapped scalar at $route.$key"); }
+			if (count($child->children) > 0) { throw new Exception("Cannot traverse scalar $route.$key"); }
+			if ($key !== $occ->identity) { $fields[] = $key; }
+		}
+		$columns vector<string> = [];
+		foreach ($fields as $index => $key) {
+			$columns[] = mysql_identifier($key);
+			$type = "int";
+			$optional = false;
+			if (hash_contains($occ->model->properties, $key)) {
+				$field = $occ->model->properties[$key];
+				$type = $field->type;
+				$optional = !$field->required;
+			}
+			if ($type === "date") { $type = "string"; }
+			if ($type === "integer") { $type = "int"; }
+			$cell = '$row[' . (string)$index . ']';
+			$assign = '$item->' . $key . ' = (' . $type . ')' . $cell . ';';
+			if ($optional) { $assign = "if (!is_null(" . $cell . ")) { " . $assign . " }"; }
+			else {
+				$assign = "if (is_null(" . $cell . ")) { throw new Exception(" .
+					provider_literal("SQL NULL for $route.$key") . "); }\n" . $assign;
+			}
+			$this->hydrate .= $assign . "\n";
+		}
+		$this->sql = "SELECT " . implode(", ", $columns) . " FROM " . mysql_identifier($occ->table);
+		foreach ($selection->conditions as $i => $condition) {
+			$part = $condition->path[0];
+			$at = $part->start;
+			$key = provider_text($tree->source, $part);
+			if (count($condition->path) !== 1 || !hash_contains($occ->storage->columns, $key)) {
+				throw new Exception("Expected a mapped predicate column at $route.$key");
+			}
+			if ($i === 0) { $this->sql .= " WHERE "; }
+			else if ($condition->joins_or) { $this->sql .= " OR "; }
+			else { $this->sql .= " AND "; }
+			$this->sql .= str_repeat("(", $condition->opens) . mysql_identifier($key);
+			$at = $condition->operand->start;
+			if ($condition->op === QueryOperator::is_null) { $this->sql .= " IS NULL"; }
+			else if ($condition->op === QueryOperator::is_not_null) { $this->sql .= " IS NOT NULL"; }
+			else {
+				if ($condition->bind_index < 0 || $condition->op === QueryOperator::in_list || $condition->op === QueryOperator::not_in) {
+					throw new Exception("Compiled comparisons require a scalar capture");
+				}
+				$op = provider_text($tree->source, $condition->operator_span);
+				if ($condition->op === QueryOperator::not_like) { $op = "NOT LIKE"; }
+				$this->sql .= " " . $op . " ?";
+				$kind = $occ->storage->columns[$key]->sql_type;
+				$bind = "s";
+				if ($kind === "INT") { $bind = "i"; }
+				if ($kind === "DECIMAL(20,4)") { $bind = "d"; }
+				$this->capture_types[] = $bind;
+				$this->bindings .= $bind;
+			}
+			$this->sql .= str_repeat(")", $condition->closes);
+		}
+		$order vector<string> = [];
+		foreach ($selection->ordering as $term) {
+			$at = $term->name->start;
+			$key = provider_text($tree->source, $term->name);
+			if (!hash_contains($occ->storage->columns, $key)) { throw new Exception("Unknown ordering column $route.$key"); }
+			$expr = mysql_identifier($key);
+			if ($term->descending) { $expr .= " DESC"; }
+			$order[] = $expr;
+		}
+		$order[] = mysql_identifier($occ->identity);
+		$this->sql .= " ORDER BY " . implode(", ", $order);
+		if ($selection->limit !== null) {
+			$at = $selection->limit->value->start;
+			throw new Exception("Pagination in compiled query expressions is not supported");
+		}
+	}
+
+	/** Emit a typed root graph using the parameter names assigned by the compiler. */
+	public function body(json_node $parameters, int &$at): string
+	{
+		if (json_node_size($parameters) !== count($this->capture_types)) { throw new Exception("Capture count mismatch"); }
+		$code = '$values dynamic = [];' . "\n";
+		foreach ($this->capture_types as $index => $expected) {
+			$at = $this->tree->captures[$index]->start;
+			$p json_node = json_node_at($parameters, $index);
+			$name = request_string($p, "name");
+			$type = request_string($p, "type");
+			$capture = provider_text($this->tree->source, $this->tree->captures[$index]);
+			if (string_byte_at($capture, 0) === 36) { $capture = substr($capture, 1); }
+			if ($capture !== request_string($p, "capture") || !provider_identifier($name)) { throw new Exception("Capture signature mismatch"); }
+			if ($expected === "i" && $type !== "int64" && $type !== "int") { throw new Exception("Expected integer capture for $capture, got $type"); }
+			if ($expected === "s" && $type !== "string") { throw new Exception("Expected string capture for $capture, got $type"); }
+			if ($expected === "d" && $type !== "float64" && $type !== "float") { throw new Exception("Expected float capture for $capture, got $type"); }
+			$code .= '$values[] = $' . $name . ";\n";
+		}
+		return $code . '$root = new ' . $this->root_type . "();\n" .
+			'$rows = OpenM3Query::rows(' . provider_literal($this->sql) . ", " . provider_literal($this->bindings) . ', $values);' . "\n" .
+			'for ($i = 0; $i < $rows->num_rows; $i++) {' . "\n" .
+			'$row = $rows->fetch_row();' . "\n" . '$item = new ' . $this->item_type . "();\n" .
+			$this->hydrate . '$root->' . $this->property . '[] = $item;' . "\n}\n" . 'return $root;';
+	}
+}

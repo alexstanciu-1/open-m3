@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
     app.mkdir()
     entry = (sample / "module.json").resolve()
     manifest = json.loads(entry.read_text())
-    for source in manifest["sources"]:
+    for source in [*manifest["sources"], *manifest["expression_providers"]["query"]["inputs"]]:
         origin = Path(__file__).with_name("db_save.phs") if source == manifest["entry"] else entry.parent / source
         (app / source).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(origin, app / source)

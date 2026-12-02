@@ -1,0 +1,141 @@
+/** Retain the query parser's original byte position when reporting a grammar failure. */
+function provider_fragment(string $source, int &$at, string $flavor): ParsedQuery
+{
+	$parser = new QueryParser();
+	try {
+		return $parser->fragment($source, $at, $flavor);
+	} catch (Exception $failure) {
+		$at = $parser->position();
+		throw new Exception($failure->get_message());
+	}
+}
+
+function request_string(json_node $object, string $key): string
+{
+	$member json_node = json_node_member($object, $key);
+	return json_node_string($member);
+}
+
+/** Only emit host-language identifiers made of the query grammar’s identifier bytes. */
+function provider_identifier(string $value): bool
+{
+	if (!query_letter(string_byte_at($value, 0))) { return false; }
+	for ($i = 1; $i < strlen($value); $i++) {
+		$c = string_byte_at($value, $i);
+		if (!query_letter($c) && !query_digit($c)) { return false; }
+	}
+	return true;
+}
+
+/** One compiler pipe owns its source snapshots, model mapping and parsed handles. */
+class QueryProviderSession {
+	private hash<string,string> $sources;
+	private hash<string,string> $flavors;
+	private hash<ProviderPlan,string> $plans;
+	private ?StorageMapping $mapping;
+	private ?ModelDefinition $entry;
+
+	/** Resolve the registered model inputs once in the application module's working directory. */
+	private function load_schema(): void
+	{
+		if ($this->mapping !== null) { return; }
+		$manifest = read_json_document("module.json");
+		$root json_node = json_document_root($manifest);
+		$providers json_node = json_node_member($root, "expression_providers");
+		$query json_node = json_node_member($providers, "query");
+		$inputs json_node = json_node_member($query, "inputs");
+		$types hash<ModelDefinition,string> = [];
+		$entry_name = "";
+		for ($i = 0; $i < json_node_size($inputs); $i++) {
+			$node json_node = json_node_at($inputs, $i);
+			$file string = json_node_string($node);
+			if (!str_ends_with($file, ".json")) { continue; }
+			$doc = read_json_document($file);
+			$model_root json_node = json_document_root($doc);
+			$model = model_from_document($doc, $file, request_string($model_root, "namespace"));
+			foreach (explode("\\", $model->model_namespace) as $segment) {
+				if (!provider_identifier($segment)) { throw new Exception("Invalid model namespace in $file"); }
+			}
+			if (!provider_identifier($model->name)) { throw new Exception("Invalid model name in $file"); }
+			if (hash_contains($types, $model->name)) { throw new Exception("Duplicate model in $file"); }
+			$types[$model->name] = $model;
+			if (optional_flag($model_root, "orm.entry", $file)) {
+				if ($entry_name !== "") { throw new Exception("Multiple ORM entry models"); }
+				$entry_name = $model->name;
+			}
+		}
+		if ($entry_name === "") { throw new Exception("Missing ORM entry model in query inputs"); }
+		$this->entry = $types[$entry_name];
+		$this->mapping = new StorageMapping($types, $entry_name);
+	}
+
+	/** Frame each protocol reply and preserve the original source position on failure. */
+	public function respond(string $line): string
+	{
+		$error ?json_parse_error = null;
+		$doc json_document = json_document_parse($line, $error);
+		$request json_node = json_document_root($doc);
+		$id_node json_node = json_node_member($request, "id");
+		$v_node json_node = json_node_member($request, "version");
+		$id int = json_node_int($id_node);
+		$version int = json_node_int($v_node);
+		$prefix = '{"version":' . (string)$version . ',"id":' . (string)$id;
+		$at = -1;
+		try {
+			if ($version !== 1) { throw new Exception("Unsupported protocol version"); }
+			$op = request_string($request, "op");
+			$path = request_string($request, "source");
+			if ($op === "source") {
+				$flavor = request_string($request, "flavor");
+				if ($flavor !== "php" && $flavor !== "js") { throw new Exception("Unsupported query source flavor"); }
+				if (hash_contains($this->sources, $path)) { throw new Exception("Duplicate source snapshot"); }
+				$this->sources[$path] = request_string($request, "text");
+				$this->flavors[$path] = $flavor;
+				return $prefix . "}";
+			}
+			if (!hash_contains($this->sources, $path)) { throw new Exception("Unknown source"); }
+			if ($op === "parse") {
+				$n json_node = json_node_member($request, "opening");
+				$at = json_node_int($n);
+				$source = $this->sources[$path];
+				if ($at < 0 || $at >= strlen($source)) { throw new Exception("Opening outside source"); }
+				$tree = provider_fragment($source, $at, $this->flavors[$path]);
+				$this->load_schema();
+				$plan = new ProviderPlan($tree);
+				$plan->prepare($path, $this->mapping, $this->entry, $at);
+				$handle = "query-" . (string)count($this->plans);
+				$this->plans[$handle] = $plan;
+				$offsets vector<string> = [];
+				foreach ($tree->captures as $span) { $offsets[] = (string)$span->start; }
+				$result string = json_encode($plan->property);
+				if ($tree->whole_root) { $result = "null"; }
+				return $prefix . ',"handle":' . json_encode($handle) . ',"end":' . (string)$tree->resume .
+					',"captures":[' . implode(",", $offsets) . '],"root_type":' . json_encode($plan->root_type) .
+					',"result_property":' . $result . "}";
+			}
+			if ($op !== "generate") { throw new Exception("Unknown provider operation"); }
+			$handle = request_string($request, "handle");
+			if (!hash_contains($this->plans, $handle)) { throw new Exception("Unknown query handle"); }
+			$plan = $this->plans[$handle];
+			if ($plan->source_path !== $path || request_string($request, "return_type") !== $plan->root_type ||
+				request_string($request, "body_flavor") !== "php") { throw new Exception("Query handle mismatch"); }
+			$projection json_node = json_node_member($request, "result_property");
+			if ($plan->tree->whole_root) {
+				if (json_node_kind($projection) !== "null") { throw new Exception("Expected whole-root projection"); }
+			} else if (json_node_string($projection) !== $plan->property) { throw new Exception("Query projection mismatch"); }
+			$params json_node = json_node_member($request, "parameters");
+			if (json_node_kind($params) !== "array") { throw new Exception("Expected a parameter list"); }
+			return $prefix . ',"body":' . json_encode($plan->body($params, $at)) . "}";
+		} catch (Exception $failure) {
+			$where = "";
+			if ($at >= 0) { $where = ',"offset":' . (string)$at; }
+			return $prefix . ',"error":{"message":' . json_encode($failure->get_message()) . $where . "}}";
+		}
+	}
+}
+
+function open_query_provider(): function<string(string)>
+{
+	$session = new QueryProviderSession();
+	return fn(string $line) => $session->respond($line);
+}
