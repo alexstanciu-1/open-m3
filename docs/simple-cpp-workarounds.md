@@ -157,16 +157,10 @@ object retains its handle in a typed closure until native fields compile.
 
 ## Qualified ORM entry type in an expression companion
 
-At `25af154fd`, `QueryProviderSession::respond` in
-`modules/query/provider/session.phs` returns the invoice entry model's qualified
-name `Omi\OpenM3\InvoiceProject\App`. Protocol v1 accepts it. The compiler emits
-a global PHP companion declaration ending in `): Omi\OpenM3\InvoiceProject\App {`.
-Its PHP type parser consumes only `Omi` and reports `Expected {` at the first
-backslash. The expected behavior is an ordinary function returning the named
-invoice model, followed by a compiler-owned projection for collection queries.
-
-OpenM3 keeps the real root identity. There is no application workaround in
-the provider. A diagnostic-only change in a temporary compiler checkout that
-consumed a qualified PHP type path let the complete test pass. Once upstream
-supports the declaration, run the [invoice companion regression](../samples/invoice/tests/query/provider/check.py)
-without `--diagnostics-only` on the unmodified compiler and retire this entry.
+Resolved in [Simple C++ `8c9b1a5ad`](https://github.com/alexstanciu-1/simplecpp/commit/8c9b1a5ad).
+At `25af154fd`, a generated PHP return declaration ending in
+`): Omi\OpenM3\InvoiceProject\App {` failed with `Expected {` at the first
+backslash. The compiler now parses the full model path. The original
+`QueryProviderSession::respond` result works directly for both the projected
+collection and the whole root. The [invoice regression](../samples/invoice/tests/query/provider/check.py)
+exercises both paths against MariaDB.

@@ -206,8 +206,8 @@ The server-only measurements below come from a separate pass on reused queries.
 
 ## Compiled query expressions
 
-Build the standalone protocol-v1 executable with a Simple C++ checkout configured
-for JSON and filesystem support. The invoice application also needs mysqli.
+The invoice provider pins Simple C++ to `8c9b1a5ad` on `v0.2/develop-php`.
+Point `SCPP_ROOT` at that checkout configured with JSON, filesystem and mysqli support.
 From the OpenM3 root, run:
 
 ```sh
@@ -230,16 +230,15 @@ scalar projections, captured scalar comparisons, grouped conditions, null
 tests and scalar ordering. Nested projections, list binds, literal operands
 and pagination currently produce build diagnostics.
 
-The pinned compiler `25af154fd` rejects qualified model names in its generated
-PHP return declaration. The native regression uses the real invoice namespace.
-Run the protocol and compiler error checks on the pin, then run the full
-regression when testing qualified companion support:
+For both host flavors, the provider returns `Omi\OpenM3\InvoiceProject\App`
+as the root type. The compiler projects `Invoices` when `result_property` is
+`"Invoices"` and returns the whole graph when it is `null`. Run the full
+invoice regression on the pinned compiler:
 
 ```sh
-python3 -B samples/invoice/tests/query/provider/check.py "$SCPP_ROOT" /tmp/openm3-provider/openm3-query-provider --diagnostics-only
 python3 -B samples/invoice/tests/query/provider/check.py "$SCPP_ROOT" /tmp/openm3-provider/openm3-query-provider
 ```
 
-The full test changes the mapped invoice table, checks incremental publication,
-and executes PHP, JS and whole-root expressions against a disposable MariaDB.
-See the [compiler reproducer](../../docs/simple-cpp-workarounds.md#qualified-orm-entry-type-in-an-expression-companion).
+The test checks source diagnostics, changes the mapped invoice table, checks
+incremental publication, and executes PHP, JS and whole-root expressions against
+a disposable MariaDB.
