@@ -45,6 +45,17 @@ class OpenM3GraphAction {
 	}
 }
 
+/** Decode a shared row attachment layout once per plan. */
+function graph_actions(json_node $list): vector<OpenM3GraphAction>
+{
+	$actions vector<OpenM3GraphAction> = [];
+	for ($j = 0; $j < json_node_size($list); $j++) {
+		$action json_node = json_node_at($list, $j);
+		$actions[] = new OpenM3GraphAction($action);
+	}
+	return $actions;
+}
+
 /** A root or child SQL step with capture positions in original source order. */
 class OpenM3GraphStep
 {
@@ -56,12 +67,13 @@ class OpenM3GraphStep
 	public readonly int $owner;
 	public readonly OpenM3GraphLayout $layout;
 	public readonly vector<OpenM3GraphAction> $actions;
+	public readonly vector<OpenM3GraphAction> $references;
 	public readonly string $statement_key;
 
 	/** CONSTRUCTOR */
 	/** Retain the SQL fragments, bind order and result layout for this step. */
 	public function __construct(string $prefix, string $suffix, string $types, vector<int> $captures, int $owner,
-		OpenM3GraphLayout $layout, vector<OpenM3GraphAction> $actions)
+		OpenM3GraphLayout $layout, vector<OpenM3GraphAction> $actions, vector<OpenM3GraphAction> $references)
 	{
 		$this->prefix = $prefix;
 		$this->suffix = $suffix;
@@ -70,6 +82,7 @@ class OpenM3GraphStep
 		$this->owner = $owner;
 		$this->layout = $layout;
 		$this->actions = $actions;
+		$this->references = $references;
 		$this->statement_key = $prefix . $suffix;
 	}
 
@@ -121,13 +134,14 @@ class OpenM3GraphPlan
 			$owner json_node = json_node_at($row, 4);
 			$slots json_node = json_node_at($row, 5);
 			$list json_node = json_node_at($row, 6);
-			$actions vector<OpenM3GraphAction> = [];
-			for ($j = 0; $j < json_node_size($list); $j++) {
-				$action json_node = json_node_at($list, $j);
-				$actions[] = new OpenM3GraphAction($action);
+			$actions = graph_actions($list);
+			$references vector<OpenM3GraphAction> = [];
+			if (json_node_size($row) > 7) {
+				$nested json_node = json_node_at($row, 7);
+				$references = graph_actions($nested);
 			}
 			$steps[] = new OpenM3GraphStep(json_node_string($prefix), json_node_string($suffix), json_node_string($types),
-				graph_integers($captures), json_node_int($owner), new OpenM3GraphLayout($slots), $actions);
+				graph_integers($captures), json_node_int($owner), new OpenM3GraphLayout($slots), $actions, $references);
 		}
 		$this->steps = $steps;
 	}
@@ -147,9 +161,9 @@ class OpenM3GraphPlan
 			$own = (int)$row[0] === 0 && (int)$row[1] === 1;
 		}
 		if ($own) {
-			$db->query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
-			if ($db->errno !== 0) { throw new Exception($db->error); }
-			$db->query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY");
+			// A MariaDB anonymous block returns one OK packet for both commands.
+			$db->query("BEGIN NOT ATOMIC SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; " .
+				"START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY; END");
 			if ($db->errno !== 0) { throw new Exception($db->error); }
 		}
 		try {

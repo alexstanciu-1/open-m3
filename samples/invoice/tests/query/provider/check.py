@@ -110,7 +110,7 @@ def main():
                                   capture_output=True, text=True, env=env)
 
         for declaration, field, location, message in [
-            ('$id = "wrong";', "Number", "$id}", "Expected integer capture"),
+            ('$seed = 7; $first = query { Invoices.{Number WHERE Id=$seed} }; $id = $first[0]->Number;', "Number", "$id}", "Expected integer capture"),
             ("$id = 7;", "Missing", "Missing", "mapped scalar"),
         ]:
             line = "$rows = query { Invoices.{" + field + " WHERE Id=$id} };"

@@ -1,6 +1,6 @@
 # Omi-frame ORM capabilities and OpenM3 coverage
 
-Source audit, 2 December 2026. The baseline is the ordinary PHP Omi-frame writer and reader at `f10fa3f72`. OpenM3 means `e092629` plus this worktree. Owned-item replacement and the Connector/C item-insert path are uncommitted. The evidence is implementation and regression fixtures. This audit did not rerun database tests.
+Source audit, 2 December 2026. The baseline is the ordinary PHP Omi-frame writer and reader at `f10fa3f72`. Writer evidence is OpenM3 `d18a924`, including owned-item replacement and the Connector/C item-insert path. The evidence is implementation and regression fixtures. This audit did not rerun database tests.
 
 🟢 Implemented for the named scope · 🟡 Partial or invoice-specific · 🔴 No equivalent found. The rows cover persistence behaviors. Application integrations and intentional design choices are identified separately.
 
@@ -13,7 +13,7 @@ Source audit, 2 December 2026. The baseline is the ordinary PHP Omi-frame writer
 | 🟢 | Default merge by ID for invoices and items | [Transform flags][flags] default to merge. The [writer][write] resolves identity, creates a new row or updates a matching one. | One static save can mix new and existing authored records. A stale supplied ID fails the transaction. [Writer][mw] |
 | 🟡 | Save any model from its definition | [Recursive transforms][write] walk the selected properties of registered models using cached storage metadata. | Prepared occurrence records and typed scalar binders come from the invoice model definitions at build time. Traversal still dispatches invoices, items, recipients and notes explicitly. Customer creation is rejected. [Dispatch][mw] |
 | 🟡 | Supplied fields, save selectors and change history | [Model methods][model] expose `wasSet`, `wasChanged`, old values and save selectors. The writer intersects selected and supplied fields. | Generated setters distinguish omission, null and a supplied value. Direct scalar assignments on an existing record do not select an update. General save selectors and old-value history are missing. [Generated invoice][gen] |
-| 🟡 | Per-object and per-member transform states | [Model and collection flags][flags] select create, update, delete or merge. Explicit collection replacement removes omitted members. | Default merge preserves omitted siblings. Worktree `Orm::REPLACE` reconciles supplied owned Items by ID and owner. Matching rows keep their IDs, new members insert, omitted members are deleted, and `set_Items([])` clears the list. Omitted Items remain untouched. Recipients still use merge or explicit link edits. Per-member create-only/update-only policies and general collection replacement are missing. [Edit commands][edits] |
+| 🟡 | Per-object and per-member transform states | [Model and collection flags][flags] select create, update, delete or merge. Explicit collection replacement removes omitted members. | Default merge preserves omitted siblings. `Orm::REPLACE` reconciles supplied owned Items by ID and owner. Matching rows keep their IDs, new members insert, omitted members are deleted, and `set_Items([])` clears the list. Omitted Items remain untouched. Recipients still use merge or explicit link edits. Per-member create-only/update-only policies and general collection replacement are missing. [Edit commands][edits] |
 | 🟢 | Batch graph work inside one transaction | [Transaction-list writer][batch] coordinates object operations and groups database work. | Batches parents, children and links by operation. The graph commits together, including ID allocation. [Writer][mw] · [DB tests][tests] |
 | 🟡 | Generated IDs, shared new objects and back-references | [Back-reference handling][back] defers bindings until IDs exist. The writer also tracks repeated objects during traversal. | Publishes invoice and item IDs after commit and supports retry. Two invoices can link one existing customer. They cannot create and share one new customer in that save. [Writer][mw] |
 | 🟡 | Collection membership and one-to-one updates | [Collection transforms][write] track link-row or item identity. [One-to-one handling][inverse] maintains inverse references. | Owned items, recipient links and shared-key delivery notes are writable. General inverse-property maintenance and standalone link-row identities are missing. [Writer][mw] |
@@ -32,13 +32,52 @@ Source audit, 2 December 2026. The baseline is the ordinary PHP Omi-frame writer
 | 🔴 | Polymorphism, inheritance and heterogeneous properties | [Type cache][meta] records accepted concrete types, discriminator bindings and value/reference columns. The [query planner][query] selects concrete branches. | One concrete target per mapped relation. No persisted discriminator, scalar/reference union or polymorphic collection writer. |
 | 🔴 | Scalar collections and alternate storage views | [Property setup][prop] and [type cache][meta] encode collection value columns, dimension-specific bindings, excluded properties and caption metadata. | Invoice captions exist in model input. Scalar collection persistence, dimension-aware writes, generic storage exclusion and query caption expansion are missing. [Detailed audit][audit] |
 
-## Querying and population
+## QQuery reads and population
 
-| State | Capability | How Omi implemented it | What OpenM3 can do |
-|---|---|---|---|
-| 🟢 | Select and filter an invoice graph | [Query planner][query] resolves nested selectors and binds, builds joins or follow-up queries and orders/pages results. | The native planner supports nested selection, scoped predicates, AND/OR, nullable and list filters, root ordering and pagination. The compiled graph provider separately supports one selected relationship level, with no graph grouping, user ordering or pagination. [Grammar][grammar] · [Executor][reader] |
-| 🟡 | Advanced query expressions | [Query builder][query] handles grouping, HAVING, inner selects and stored-type discrimination. | Compiled single-table projections support scalar functions, aggregates, local GROUP BY, one aggregate HAVING comparison and ordering by selected labels. Relationship aggregates, inner selects and stored-type discrimination remain gaps. [Grammar][grammar] |
-| 🟡 | Hydrate, reuse and populate existing objects | [Result assembler][hydrate] assigns fields, attaches collections and reuses objects through a data block. [Model methods][model] expose `populate`. | The invoice executor shares customer objects by ID and records projection/membership information. The compiled graph reader reuses identities within an execution and records filtered/complete/unloaded relationships. Generic populate into an existing graph, lazy property loading and identity reuse across independent reads are missing. [Generated hydration][graph] [Executor][reader] |
+Read-side audit, 2 December 2026. The baseline is the archived Omi-frame submodule
+`f10fa3f72`. OpenM3 evidence is the checkout at `bc48db6` plus the current
+invoice provider regressions. Two OpenM3 entry points matter here: compiled PHP/JS
+`query { ... }` and the native string-query planner with its invoice executor.
+A clause recognized by the shared parser can still be rejected by either planner.
+
+In Omi, `QQuery` calls `QModelQuery::BindQuery`. It expands binds, resolves
+selectors against the type/storage cache, builds SQL and follow-up collection
+queries, then assigns rows through `QSqlParserQuery`. That final step determines
+object identity, collection membership and where a computed value lands.
+[Public API][qapi] · [Bind and plan][query] · [Execute and populate][hydrate]
+
+| Coverage | QQuery capability | OpenM3 today and remaining boundary |
+|---|---|---|
+| 🟢 | Select model scalars and identity | Compiled PHP and JS return the selected root collection or, with `ROOT`, its application model. Invoice identity is hydrated even when omitted. Unknown fields and incompatible captures report query-source locations. [Invoice regression][provider-test] |
+| 🟢 | Combine a reference, owned children and junction children | The invoice graph joins the optional Customer and independently batches Items and Recipients by owner. An invoice can qualify on one item and load a different item. Selecting the same customer through both routes enriches the same object. The regression covers a missing reference, empty collections and 503 owners. [Graph planner][graph] · [Invoice regression][provider-test] |
+| 🟡 | Recursive selectors, dotted paths and wildcards | Compiled graphs expand mapped scalar `*` and select multiple sibling relations. A selected collection can also project singular fields on a related model, as in Hotels.FacilitiesLinks.Facility.Name. Nested collections and arbitrary recursion remain gaps. The native planner walks paths recursively, but the invoice executor dispatches a fixed set of model edges. Omi also expands `$CaptionProperties` from type metadata. [Legacy expansion][expand] · [Native planner][nativeplan] · [Graph planner][graph] |
+| 🟡 | Scalar predicates and binds | Comparisons, AND/OR with parentheses, LIKE and null tests have implementations. Compiled sites check scalar capture types. Graph comparisons can use literals. Flat compiled comparisons require a scalar capture on the right, except null tests. Native string queries support positional binds, literals and list-valued `IN (?)` / `NOT IN (?)`, including empty lists. Compiled list captures are missing. [Compiled planner][compiled] · [Native execution tests][native-test] |
+| 🟡 | Relationship predicates and scoped child filters | Compiled graphs support local and single-edge scalar paths. A root predicate on Items or Recipients emits a correlated EXISTS. A WHERE inside Items filters the returned collection and records partial membership even when empty. Filtered singular selections and deeper predicate paths remain gaps in the compiled path. The native invoice reader separately supports a filtered DeliveryNote. [Graph planner][graph] · [Native execution tests][native-test] |
+| 🟡 | SQL expressions, aliases and aggregates | The compiled projection cursor implements `LENGTH`, `CONCAT`, `COUNT(*)` and `COUNT(field)`, selected aliases, grouping, aggregate HAVING and ordering by selected aliases. The provider checks grouped fields and duplicate aliases. Its result has typed columns accessed by slot. Wider SQL expressions, additional aggregates and computed aliases on hydrated graph objects remain open. [Expression lowering][expr] · [Projection tests][provider-test] |
+| 🟡 | Sort and page roots | Flat compiled model reads can order by mapped scalars, and projection reads by selected aliases. The native invoice reader can order and page root invoices before fetching children, with a deterministic identity tie-breaker. Compiled graphs can now sort and page roots before expanding collections. Flat compiled model and projection pagination remain gaps. Child ORDER BY/LIMIT and collection totals equivalent to Omi’s `setQueryCount` are also gaps. `COUNT(*)` in a projection is a different result contract. [Legacy counts][hydrate] · [Native execution tests][native-test] · [Graph planner][graph] |
+| 🔴 | Named conditional query fragments and caller-selected direction | Omi expands `??Tag[...]` according to bind presence and admits `?@` for validated ASC/DESC inside fragments. OpenM3 captures values for a fixed shape. There is no equivalent optional-clause or sort-direction bind. [Legacy bind expansion][binds] |
+| 🔴 | Explicit predicate routing and inner SELECT | Omi handles modifiers such as `WHERE [target=OfferPrices]` and has a dedicated inner-SELECT handler. OpenM3’s implicit EXISTS covers a specific qualification case. It does not expose a caller-authored subquery or an independently targeted clause. [Predicate routing][routing] · [Inner SELECT][inner] |
+| 🔴 | Query by concrete type or storage dimension | Omi resolves `IS_A`, typed path branches, `Type__` and dimension-sensitive storage bindings. OpenM3 maps one concrete target per relationship occurrence. Polymorphic SQL branches, discriminator decoding and scalar collections require additional mapping and executor support. [Identifier resolution][query] · [Metadata audit][audit] |
+| 🟡 | Object identity, membership identity and population | OpenM3 shares object identities within a graph execution and records loaded/filtered relationships. Omi can also accept an existing object or collection and a caller-supplied data block, populate without duplicating existing members, and distinguish a junction row ID from its target ID. OpenM3’s recipient pair key covers the invoice fixture. General link-row identity, populate-in-place and identity reuse across separate reads remain gaps. [Legacy population][hydrate] · [Model methods][model] |
+| 🟡 | Query entry points, result iteration and selector restrictions | Omi provides property/item/by-ID/first helpers, a paged `QQueryEach`, a selectable storage and a filter selector. Compiled OpenM3 supports collection/root projection and connection selection. Its buffered projection cursor and internal 500-owner batches serve different purposes from paging arbitrary roots through a callback. There is no general existing-object query origin or caller-supplied selector mask. Legacy security switches exist, but some enforcement paths in this archive are commented out. [Public API][qapi] · [Paged iteration][each] · [Legacy planner][query] |
+| 🔴 | Mutation syntax through the query language | Omi dispatches INSERT, UPDATE and DELETE clauses. OpenM3’s compiled query provider is a read interface. Its transactional graph writer and delete API are separate capabilities described above. [Legacy planner][query] |
+
+### Invoice checks and the next parity test
+
+The compiled invoice regression exercises both
+`Invoices.{CustomerName, COUNT(*) AS InvoiceCount GROUP BY CustomerName HAVING COUNT(*)>$minimum}`
+and a model graph with Customer, Recipients and filtered Items. In this audit,
+direct provider probes also confirmed rejection of `SUM(Id)`, a compiled list
+bind, child ordering/paging, a filtered singular
+selection, and mixing a computed alias with Items in a hydrated graph.
+[Positive execution cases][provider-test] · [Compiled planner][compiled] · [Graph planner][graph]
+
+The Hotel read fixture executes the same selector through archived QQuery and
+compiled OpenM3 on one seeded database. Its root page contains Hotels 20, 30
+and 40. Two separate links point to the same Pool object, and the independent
+Popular filter leaves Hotel 40 with zero links. This exercises collection to
+singular traversal, identity sharing and root pagination. Wider Hotel selectors
+with further collections still need separate coverage. [Executable comparison](../samples/hotel/tests/read/README.md)
 
 ## ORM integration and maintenance
 
@@ -50,13 +89,13 @@ Source audit, 2 December 2026. The baseline is the ordinary PHP Omi-frame writer
 
 ## Writer priorities and acceptance cases
 
-1. **Protect filtered collections during replacement.** The reader marks filtered Items. The writer schedules reconciliation when Items is supplied or nonempty, without consulting that mark. A nonempty filtered list passed to explicit `REPLACE` can therefore delete unseen siblings. This is a source-derived OpenM3 correctness risk. Seed three items, read one through a filter, edit its Quantity and verify default merge keeps all three. Require explicit complete membership before that filtered graph can remove siblings. Keep intentional `set_Items([])` working. [Reader membership][graph] · [Replacement decision][replace] · [Reconciliation][reconcile]
+1. **Protect filtered collections during replacement.** The reader marks filtered Items. The writer schedules reconciliation when Items is supplied or nonempty, without consulting that mark. A nonempty filtered list passed to explicit `REPLACE` can therefore delete unseen siblings. This is a source-derived OpenM3 correctness risk. Seed three items, read one through a filter, edit its Quantity and verify default merge keeps all three. Require explicit complete membership before that filtered graph can remove siblings. Keep intentional `set_Items([])` working. [Reader membership][writer-hydration] · [Replacement decision][replace] · [Reconciliation][reconcile]
 2. **Drive writes from relationship occurrences.** First save a new customer referenced by two invoices in one graph. Verify one customer row, both references, post-commit IDs and rollback on a failing child. Then exercise the same implementation through a second occurrence with different field rules. The two-route Quantity fixture already provides the validation case. [Writer generator][projection] · [Dispatch][mw] · [Occurrence regressions][tests]
 3. **Generalize collection intent.** Apply replacement to a weak collection. Keep matching recipient links, remove only omitted links for that invoice and preserve all customers. Then allow a save selector or per-member operation to restrict an edit. Omi exposes both transform states and collection row IDs. The invoice writer currently offers explicit edit commands for this case. [Transform flags][flags] · [Omi collection identity][linkid] · [OpenM3 edits][edits]
 
 **Design decisions.** Keep merge by primary ID as the default. Business-key matching would require explicit model metadata. Keep ORM-controlled references, no database foreign keys or triggers, non-dropping schema sync and whole-group rollback for same-connection nested transactions. Optional Omi savepoints, application hooks and role policy are separate product choices.
 
-**Release boundary.** The ordinary batched SQL path already writes invoice items. The uncommitted Connector/C bulk path is a transport optimization. The upstream fix at `9f29ef0d` passed the dev002 first-batch, rollback/retry and six-size save checks with native Connector/C 3.4.10. The compatibility hold is cleared. [Reproducer and tested fix][bulk]
+**Release boundary.** The ordinary batched SQL path already writes invoice items. The Connector/C bulk path is a transport optimization. The upstream fix at `9f29ef0d` passed the dev002 first-batch, rollback/retry and six-size save checks with native Connector/C 3.4.10. The compatibility hold is cleared. [Reproducer and tested fix][bulk]
 
 [flags]: https://github.com/alexstanciu-1/omi-frame/blob/f10fa3f72b6be055293914442098cee0f6e57589/src/model/QIModel.php#L31
 [write]: https://github.com/alexstanciu-1/omi-frame/blob/f10fa3f72b6be055293914442098cee0f6e57589/src/orm/query/sql/QSqlTable.class.php#L331
@@ -91,8 +130,21 @@ Source audit, 2 December 2026. The baseline is the ordinary PHP Omi-frame writer
 [projection]: ../samples/invoice/write_projection.py
 [loader]: ../samples/invoice/app/load_models.phs
 [readplan]: ../modules/orm/read/plan.hpp
-[graph]: ../samples/invoice/generated/Invoice.graph.phs#L40
+[writer-hydration]: ../samples/invoice/generated/Invoice.graph.phs#L40
 [replace]: ../samples/invoice/app/invoice_writes.phs#L336
 [reconcile]: ../samples/invoice/app/invoice_writes.phs#L268
 [bulk]: ../prototypes/mysqli_batch_5025/README.md
 [linkid]: https://github.com/alexstanciu-1/omi-frame/blob/f10fa3f72b6be055293914442098cee0f6e57589/src/model/QModelArray.php#L703
+[qapi]: https://github.com/alexstanciu-1/omi-frame/blob/f10fa3f72b6be055293914442098cee0f6e57589/src/functions/base.php#L103
+[each]: https://github.com/alexstanciu-1/omi-frame/blob/f10fa3f72b6be055293914442098cee0f6e57589/src/functions/base.php#L3232
+[expand]: https://github.com/alexstanciu-1/omi-frame/blob/f10fa3f72b6be055293914442098cee0f6e57589/src/orm/query/model/QModelQuery.php#L947
+[binds]: https://github.com/alexstanciu-1/omi-frame/blob/f10fa3f72b6be055293914442098cee0f6e57589/src/orm/query/model/QModelQuery.php#L795
+[routing]: https://github.com/alexstanciu-1/omi-frame/blob/f10fa3f72b6be055293914442098cee0f6e57589/src/orm/query/model/QModelQuery.php#L1975
+[inner]: https://github.com/alexstanciu-1/omi-frame/blob/f10fa3f72b6be055293914442098cee0f6e57589/src/orm/query/model/QModelQuery.php#L2076
+[provider-test]: ../samples/invoice/tests/query/provider/main.phs
+[compiled]: ../modules/query/provider/plan.phs
+[expr]: ../modules/query/provider/expression.phs
+[graph]: ../modules/query/provider/graph.phs
+[nativeplan]: ../modules/orm/read/plan.hpp
+[native-test]: ../samples/invoice/tests/query/invoice_reader.cpp
+[hotel-bench]: ../samples/invoice/bench/search_session/README.md

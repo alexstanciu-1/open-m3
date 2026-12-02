@@ -1,9 +1,19 @@
 """Generate one identity map and scalar decoder per stored application model."""
 
 
-def execution_members(name, qualified, relations):
+def map_for(root, target, indent):
+    if target == root:
+        return [], "$this"
+    reader = f"$read_{target}"
+    lines = [f"{reader} = $this->map_{target};", f"if ({reader} === null) {{",
+             f"  {reader} = new OpenM3Read_{target}();", f"  $this->map_{target} = {reader};", "}"]
+    return [indent + line for line in lines], reader
+
+
+def execution_members(name, qualified, relations, nested, qualified_types):
     code = [f"  public vector<{qualified}> $roots;"]
-    targets = sorted({target for _, _, target, _ in relations if target != name})
+    targets = sorted(({t for _, _, t, _ in relations} |
+                      {t for refs in nested.values() for _, _, t in refs}) - {name})
     for target in targets:
         code.append(f"  private ?OpenM3Read_{target} $map_{target};")
     code += [f"  private function owner(int $index, OpenM3GraphStep $step, dynamic $row): {qualified} {{",
@@ -25,22 +35,38 @@ def execution_members(name, qualified, relations):
             else:
                 code += [f'        $owner->orm_load_relation("{prop}", "complete");',
                          "        if (is_null($row[$action->offset])) { break; }"]
-            reader = "$this"
-            if target != name:
-                reader = f"$read_{target}"
-                code += [f"        {reader} = $this->map_{target};", f"        if ({reader} === null) {{",
-                         f"          {reader} = new OpenM3Read_{target}();",
-                         f"          $this->map_{target} = {reader};", "        }"]
+            lines, reader = map_for(name, target, "        ")
+            code.extend(lines)
+            load = f"{reader}->load($row, $action->offset, $action->layout)"
             dest = f"$owner->{prop}" + ("[]" if many else "")
-            code += [f"        {dest} = {reader}->load($row, $action->offset, $action->layout);", "        break;"]
+            if many and nested.get(target):
+                code += [f"        $child_{prop} = {load};",
+                         f"        $this->references_{target}($child_{prop}, $step, $row);",
+                         f"        {dest} = $child_{prop};"]
+            else:
+                code.append(f"        {dest} = {load};")
+            code.append("        break;")
         code += ['      default: throw new Exception("Invalid graph relationship slot");', "      }", "    }"]
-    return code + ["  }"]
+    code.append("  }")
+    for parent, refs in nested.items():
+        code += [f"  private function references_{parent}({qualified_types[parent]} $owner, OpenM3GraphStep $step, dynamic $row): void {{",
+                 "    foreach ($step->references as $ref) {", "      switch ($ref->edge) {"]
+        for slot, prop, target in refs:
+            code += [f"      case {slot}:", f'        $owner->orm_load_relation("{prop}", "complete");',
+                     "        if (is_null($row[$ref->offset])) { break; }"]
+            lines, reader = map_for(name, target, "        ")
+            code.extend(lines)
+            code += [f"        $owner->{prop} = {reader}->load($row, $ref->offset, $ref->layout);", "        break;"]
+        code += ['      default: throw new Exception("Invalid nested reference slot");', "      }", "    }", "  }"]
+    return code
 
 
 def graph_models(models, identities):
     kinds = {"int": "int", "integer": "int", "float": "float", "date": "string", "string": "string"}
     entry, = [m for m in models.values() if m.get("orm.entry")]
     roots = {p["type"] for p in entry["properties"].values() if p.get("type.list")}
+    by_type = {m["name"]: m for m in models.values()}
+    qualified_types = {n: m["namespace"] + "\\" + n for n, m in by_type.items()}
     for model in models.values():
         table = model.get("storage", {}).get("table")
         if table not in identities:
@@ -57,7 +83,14 @@ def graph_models(models, identities):
         base = " extends OpenM3GraphExecution" if name in roots else ""
         code = [f'class OpenM3Read_{name}{base} {{', f'  public hash<{qualified},int> $objects;']
         if name in roots:
-            code.extend(execution_members(name, qualified, relations))
+            nested = {}
+            for target in sorted({t for _, _, t, many in relations if many}):
+                refs = [(slot, key, field["type"]) for slot, (key, field) in
+                        enumerate(sorted(by_type[target]["properties"].items()))
+                        if field["type"] in by_type and not field.get("type.list")]
+                if refs:
+                    nested[target] = refs
+            code.extend(execution_members(name, qualified, relations, nested, qualified_types))
         code += [
                  f'  public function load(dynamic $row, int $offset, OpenM3GraphLayout $layout): {qualified} {{',
                  '    $id = (int)$row[$offset];',

@@ -206,12 +206,16 @@ The server-only measurements below come from a separate pass on reused queries.
 
 ## Compiled query expressions
 
-The invoice provider uses the shared [invoice toolchain pin](../../reader/README.md) on `v0.2/develop-php`.
-Point `SCPP_ROOT` at that checkout configured with JSON, filesystem and mysqli support.
+The invoice provider uses the `v0.2/develop-php` revision in [simplecpp.rev](../../simplecpp.rev).
+Point `SCPP_ROOT` at a checkout of that revision. Rebuild the runtime publication
+with JSON, filesystem and mysqli enabled before building the provider.
 From the OpenM3 root, run:
 
 ```sh
-python3 modules/query/provider/build.py "$SCPP_ROOT" /tmp/openm3-provider
+test "$(git -C "$SCPP_ROOT" rev-parse HEAD)" = "$(cat simplecpp.rev)" &&
+  (cd "$SCPP_ROOT" && cmake --preset default -DSCPP_ENABLE_JSON=ON -DSCPP_ENABLE_FILESYSTEM=ON -DSCPP_ENABLE_MYSQLI=ON &&
+   cmake --build --preset default --target scpp_json scpp_filesystem scpp_mysqli) &&
+  python3 modules/query/provider/build.py "$SCPP_ROOT" /tmp/openm3-provider
 export SCPP_EXPRESSION_PROVIDERS='{"openm3.orm":{"executable":"/tmp/openm3-provider/openm3-query-provider"}}'
 ```
 
@@ -219,7 +223,26 @@ The invoice module registers `query` and its model and storage inputs. Set the
 environment for builds using that module, including staged writer tests.
 The executable reads the registered runtime model JSON in the application
 directory, finds its single entry and builds OpenM3's storage mapping.
-Each compiler invocation gets fresh source snapshots, query handles and plans.
+On a changed build the compiler discovers query signatures first. A local
+inferred from one query result can therefore be captured by a later query.
+After discovery the compiler pipelines one protocol-v1 `generate` request per
+freshly parsed site. A reusable site needs no handle in the new process. OpenM3 replies to each line immediately in order,
+using its parsed handle and the application storage mapping shared by the
+session. Each reply retains its own request ID and diagnostic offset.
+An unchanged build can reuse the bundle without launching OpenM3.
+A comment edit invalidates the query sites in the edited source. Changing a
+capture type in another file invalidates the sites that use the changed type.
+Editing a declared schema input or changing the provider executable invalidates
+all sites. Protocol v1 reports a boolean capture as `bool_t`. Simple C++ spells
+the parameter `bool` in the generated PHP-flavor declaration.
+
+Run the 20-file, 1,000-site acceptance check against the native invoice provider.
+Each invocation keeps one output directory across its sequence of edits.
+
+```sh
+python3 samples/invoice/tests/query/provider/site_reuse.py "$SCPP_ROOT" /tmp/openm3-provider/openm3-query-provider
+python3 samples/invoice/tests/query/provider/site_reuse.py "$SCPP_ROOT" /tmp/openm3-provider/openm3-query-provider --resident
+```
 
 Select the application's connection with `OpenM3Query::use_connection($db)`.
 A PHP expression such as `query { Invoices.{Number WHERE Id=$id} }` returns
@@ -366,11 +389,17 @@ through a second route enriches the same object. SQL results currently use
 buffered mysqli rows. The model's `orm_relation_state("Items")` reports
 `filtered`, `complete` or `unloaded` independently of the collection size.
 
-This path supports one level of selected relationships under a root collection,
-scalar wildcards and local or single-edge qualification. For multi-step reads
+This path supports sibling relationships, scalar wildcards and local or
+single-edge qualification. A selected collection can join singular references
+in its batch. Root ORDER BY and LIMIT/OFFSET apply before batching, so a
+child filter cannot shorten the root page. For multi-step reads
 it opens a read-only repeatable-read snapshot on an idle autocommit connection.
-The caller owns an existing transaction. Graph grouping, pagination and
-ordering by user-supplied terms are outside this first implementation.
+It checks transaction ownership, then sends the isolation setting and snapshot
+start in one MariaDB anonymous block. On success it waits for COMMIT before
+returning the connection to the caller. A caller-managed transaction keeps
+its existing isolation and lifetime. Graph grouping, nested collections and per-child pagination remain open.
+The [Hotel read parity test](../../samples/hotel/tests/read/README.md) compares
+a paged graph against the archived QQuery implementation.
 
 The regression changes the physical invoice table, reference column and
 junction table before compiling. It checks optional and shared customers,
