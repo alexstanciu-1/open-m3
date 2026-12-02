@@ -94,8 +94,12 @@ def graph_models(models, identities):
         code += [
                  f'  public function load(dynamic $row, int $offset, OpenM3GraphLayout $layout): {qualified} {{',
                  '    $id = (int)$row[$offset];',
-                 f'    if (!hash_contains($this->objects, $id)) {{ $this->objects[$id] = new {qualified}(); }}',
-                 '    $object = $this->objects[$id];', f'    $object->{identity} = $id;',
+                 '    $object = hash_get_or_null($this->objects, $id);',
+                 '    if ($object === null) {',
+                 f'      $object = new {qualified}();',
+                 f'      $object->{identity} = $id;',
+                 '      $this->objects[$id] = $object;',
+                 '    }',
                  '    foreach ($layout->slots as $i => $slot) {', '      $cell = $row[$offset + $i + 1];',
                  '      if ($slot < 0) {', '        $slot = -1 - $slot;',
                  '        if (is_null($cell)) { throw new Exception("SQL NULL for required graph field"); }', '      }', '      switch ($slot) {']

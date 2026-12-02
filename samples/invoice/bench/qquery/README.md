@@ -41,3 +41,116 @@ python3 -B samples/invoice/bench/qquery/compare.py \
 
 [Hotel selector and fixture](../../../hotel/tests/read/README.md) ·
 [Invoice QQuery example](../../tests/query/omi/README.md)
+
+## Larger invoice page
+
+With Simple C++ `9bb9e9042`, the invoice fixture used
+`ORDER BY Id LIMIT 100` and the same independent `UnitPrice>10` item filter.
+The database held 120 invoices with 24 items each. The first 99 invoices
+returned 18 items each and invoice 100 had an empty collection. Both readers
+matched the expected ordered IDs, invoice numbers, item descriptions and
+memberships for all 1,782 returned items before timing.
+
+Seven alternating trials of 25 reads per engine, with ten warmups per process,
+gave median uninstrumented latencies of **4.99 ms for OpenM3** and **12.27 ms
+for Omi**. Each warm page took five server commands on the private Unix socket.
+
+| Phase per page | OpenM3 ms | OpenM3 share | Omi ms | Omi share |
+|---|---:|---:|---:|---:|
+| MariaDB client calls including buffered row fetch | 3.682 | 75.0% | 3.113 | 24.6% |
+| ORM hydration | 0.914 | 18.6% | 8.627 | 68.1% |
+| Other client work | 0.313 | 6.4% | 0.929 | 7.3% |
+| Profiled total | 4.909 | 100% | 12.669 | 100% |
+
+Each percentage uses the median-latency **instrumented** trial for that engine.
+The DB timer surrounds snapshot commands, query or prepared execution, buffering
+and fetch calls. It includes driver conversion and socket waits. Hydration times
+OpenM3's generated row consumer and Omi's population loop with fetch time
+removed. The remainder includes plan or SQL setup, owner-key bookkeeping outside
+the consumer, destruction and profiling overhead. The benchmark instruments
+temporary copies of the generated native code and legacy PHP.
+
+```sh
+python3 -B samples/invoice/bench/qquery/page.py "$SCPP_ROOT" "$MODEL_READER" "$QUERY_PROVIDER"
+```
+
+### MariaDB client calls on the 100-invoice page
+
+Seven alternating trials of 50 warm pages reproduced a 0.543 ms client-call
+gap. The table uses the median **whole-page** profiled trial for each engine.
+Percentages use that engine's total timed MariaDB client calls as the denominator.
+
+| Call per page | OpenM3 µs | Share | Omi µs | Share | OpenM3 minus Omi µs |
+|---|---:|---:|---:|---:|---:|
+| Check transaction state, including its single-row fetch | 217 | 5.9% | 0 | 0% | +217 |
+| Set isolation and start snapshot | 160 | 4.4% | 185 | 5.9% | −25 |
+| Prepare on a warm connection | 0 | 0% | 0 | 0% | 0 |
+| Execute data statements, including OpenM3 parameter binding | 1,676 | 45.7% | 1,243 | 39.8% | +433 |
+| Buffer results | 911 | 24.8% | 880 | 28.2% | +30 |
+| Fetch data rows from buffered results | 498 | 13.6% | 583 | 18.7% | −85 |
+| Commit snapshot | 205 | 5.6% | 231 | 7.4% | −26 |
+| **Timed client calls** | **3,667** | **100%** | **3,123** | **100%** | **+543** |
+
+Deltas use unrounded timings. The profiled Omi copy splits the three buffered
+data SELECTs into `real_query()` and `store_result()` before `fetch_assoc()`.
+The control uses the archived `query()`. OpenM3 binds and executes two cached
+statements, buffers and converts their cells in `stmt_get_result()`, and builds
+a dynamic row in `fetch_row()`. Both forms passed the full page comparison.
+The execute measurements include waiting for the server. They do not isolate
+bind conversion, server execution or the cost of the different SQL shapes.
+
+### OpenM3 row hydration on the same page
+
+On the pinned build, nine rotating trials of 50 warm pages gave 0.914 ms/page
+with the outer hydration timer alone and 0.895 ms with sampled stage timers.
+The earlier 0.943 ms is a separate run. The whole-page medians were 4.461 ms
+without probes, 4.579 ms with the coarse profile, and 4.581 ms with sampling.
+
+| Hydration stage | Estimated µs/page | Share of sampled hydration |
+|---|---:|---:|
+| Read object ID, probe identity map, insert and retrieve object | 333 | 37.2% |
+| Look up the parent invoice for each item | 85 | 9.5% |
+| Assign ID and selected scalar, including layout dispatch, null checks and conversion | 176 | 19.7% |
+| Construct invoice and item objects | 27 | 3.0% |
+| Append loaded items to their parent's vector | 25 | 2.8% |
+| Remaining row-consumer work and measurement residual | 249 | 27.8% |
+
+Each page constructs 100 invoices and 1,782 items. Each identity first appears
+once in this selector. Parent lookups are hits. The residual includes root
+appends, relation-state marking, action dispatch, ownership and temporaries.
+The probes leave these costs grouped. Graph destruction after the row consumer
+returns is outside this timing boundary.
+
+The runner stages probes in generated code, samples every 31st row separately
+for roots and children, checks event counts, subtracts the mean empty probe
+cost for each step, and scales both strata to a full page. Figures are medians
+of stage estimates across trials. The residual reconciles them to the sampled
+hydration median. All three builds must return the expected full graph.
+
+```sh
+python3 -B samples/invoice/bench/qquery/hydration.py "$SCPP_ROOT" "$MODEL_READER" "$QUERY_PROVIDER"
+```
+
+### Identity-map change and an unbuffered transport experiment
+
+The hydration breakdown above predates the identity-map change. Generated
+adapters now call `hash_get_or_null` once. A miss constructs the object, sets
+its ID, stores it, and continues with the local handle. A hit hydrates newly
+selected fields on the existing object. A miss still probes during insertion.
+
+In 11 interleaved trials of 75 warm pages per build, median hydration went from
+0.950 to 0.871 ms (8.3%). Median uninstrumented full-page latency went from
+4.853 to 4.809 ms (0.9%). The new build won five of 11 paired full-page trials,
+so the total latency gain is inconclusive. The Hotel shared-Facility regression
+and invoice Customer/Recipients shared-object and field-merge checks passed.
+
+A second experiment held the new identity map, prepared statements, binds, SQL
+and transaction boundaries constant. It compared two builds with the same
+fetch-until-EOF graph loop. The buffered connector took 4.581 ms/page and a
+private streaming connector took 4.040 ms/page, 11.8% less time. The ordinary
+buffered row-count loop took 4.566 ms in that run. Each variant returned the
+expected full page and all 11 paired trials favored streaming. The prototype
+skips both `mysql_stmt_store_result` and the connector's complete row cache,
+and builds the current dynamic row as it fetches. The benchmark drains each
+statement before starting the next one. This measures the combined effect of
+those changes. The pinned publication still exposes buffered multi-row results.

@@ -2,9 +2,12 @@ class OpenM3Read_InvoiceItem {
   public hash<Omi\OpenM3\InvoiceProject\InvoiceItem,int> $objects;
   public function load(dynamic $row, int $offset, OpenM3GraphLayout $layout): Omi\OpenM3\InvoiceProject\InvoiceItem {
     $id = (int)$row[$offset];
-    if (!hash_contains($this->objects, $id)) { $this->objects[$id] = new Omi\OpenM3\InvoiceProject\InvoiceItem(); }
-    $object = $this->objects[$id];
-    $object->Id = $id;
+    $object = hash_get_or_null($this->objects, $id);
+    if ($object === null) {
+      $object = new Omi\OpenM3\InvoiceProject\InvoiceItem();
+      $object->Id = $id;
+      $this->objects[$id] = $object;
+    }
     foreach ($layout->slots as $i => $slot) {
       $cell = $row[$offset + $i + 1];
       if ($slot < 0) {
