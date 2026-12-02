@@ -151,8 +151,9 @@ A lowering probe on upstream `7fc9accb5` passed a batch's dynamic values field
 to a writable reference parameter and its owner-ID vector to a const reference
 parameter in the same direct synchronous call. With `SCPP_EXPLAIN_FIELD_BORROWS=1`,
 the compiler reported an explicit borrow with no field value copy for both.
-The project now pins `7fc9accb5`. Before changing the production signature,
-compare the current and borrowed binders on the same newer runtime.
+The full writer comparison on the pinned runtime found no repeatable save-time
+gain from borrowing both inputs. The existing signatures remain in use.
+[dev002 binder comparison](../samples/invoice/bench/profile.md#scoped-input-borrows-on-dev002)
 [Scoped borrow contract](https://github.com/alexstanciu-1/simplecpp/blob/7fc9accb5/specs/native_reference_safety.md#explicit-whole-field-borrows)
 
 ## Nullable qualified invoice type in a field

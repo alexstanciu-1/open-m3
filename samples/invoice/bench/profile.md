@@ -757,3 +757,22 @@ Thirty first-save transactions per size used the adopted writer and the per-call
 | 167 | 501 | 0.709 | 4.186 | 4.919 | 14.0% |
 | 250 | 750 | 0.940 | 5.388 | 6.340 | 14.6% |
 | 2,000 | 6,000 | 6.763 | 38.418 | 45.040 | 15.0% |
+
+### Scoped input borrows on dev002
+
+On OpenM3 `5d5761e` and Simple C++ `7fc9accb5`, the candidate passed the bulk owner vector by const reference and the dynamic values buffer by writable reference to the generated scalar binders. Compiler diagnostics confirmed the explicit references, including the live receiver for the owner vector and the retained batch owner for the writable buffer. Both variants used the same typed result slots, SQL, transaction and graph. The fixture used MariaDB 11.8.9 and native Connector/C 3.4.10 on dev002.
+
+Each size had one warm-up pair and 30 measured pairs in alternating order. One pass measured ORM time as save time outside mysqli calls. A separate pass timed the full save with only begin and commit instrumented. Milliseconds are medians. The paired change is the median percentage change within pairs from the full-save pass, with a percentile bootstrap 95% interval.
+
+| Items | ORM ms, current / borrowed | Full save ms, current / borrowed | Paired full-save change |
+|---:|---:|---:|---:|
+| 1 | 0.135 / 0.131 | 0.950 / 0.941 | −1.2% [−3.5%, +1.6%] |
+| 3 | 0.137 / 0.136 | 0.980 / 0.945 | −3.0% [−7.3%, +0.8%] |
+| 30 | 0.166 / 0.165 | 1.959 / 1.928 | −2.2% [−4.7%, +2.6%] |
+| 501 | 0.643 / 0.642 | 4.691 / 4.580 | +0.1% [−1.9%, +2.7%] |
+| 750 | 0.920 / 0.916 | 6.344 / 6.315 | −0.7% [−7.8%, +2.2%] |
+| 6,000 | 6.293 / 6.292 | 43.602 / 45.128 | +2.1% [+0.7%, +5.0%] |
+
+The paired ORM-time intervals covered zero at every size. Both passes verified every published item ID and owner against its labeled stored row, including the 501-item bulk-to-single tail. The candidate passed the full local writer suite, including rollback, same-object retry and regenerated storage names.
+
+A separate 30-pair repeat at 6,000 items reversed the starting order. The paired full-save change was −1.0% [−3.8%, +3.0%]. The initial apparent slowdown did not reproduce. The production writer retains its existing binder signatures because these runs showed no repeatable save-time improvement.
