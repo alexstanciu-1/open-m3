@@ -78,6 +78,7 @@ class InvoiceWriteModel {
 	public WriterOccurrence $invoice;
 	public InvoiceItemResolvedScalars $item_scalars;
 	public WriterOccurrence $item;
+	public readonly mysqli_layout $item_returning;
 	public WriterOccurrence $customers;
 	public CustomerResolvedScalars $customer_scalars;
 	public WriterOccurrence $customer_reference;
@@ -95,6 +96,7 @@ class InvoiceWriteModel {
 	{
 		$this->invoice = writer_occurrence("App.Invoices");
 		$this->invoice_scalars = new InvoiceResolvedScalars($this->invoice);
+		$this->item_returning = new mysqli_layout("ii");
 		$this->item = writer_occurrence("App.Invoices.Items");
 		$this->item_scalars = new InvoiceItemResolvedScalars($this->item);
 		$this->customers = writer_occurrence("App.Customers");

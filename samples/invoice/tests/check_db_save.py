@@ -485,6 +485,82 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             assert actual_invoices - prior_invoices == {
                 f"Shared first\t{first}\t{customer}", f"Shared second\t{second}\t{customer}"}, actual_invoices
 
+            # Exercise the same authored edit against both physical mappings.
+            other, = query(f"SELECT MIN(Id) FROM {customers} WHERE Id <> {customer}")
+            saved_customers = query(f"SELECT * FROM {customers} ORDER BY Id")
+            pair = f"SELECT Id,Number,{reference} FROM {invoices} WHERE Id IN ({first},{second})"
+
+            def edit(mode, target, number, expected_target, error=None):
+                result = subprocess.run([work / "native/program", socket, "--edit-customer", str(first),
+                                         str(target), mode], text=True, capture_output=True)
+                if error:
+                    assert result.returncode and error in result.stdout, result
+                else:
+                    assert result.returncode == 0, result
+                assert set(query(pair)) == {f"{first}\t{number}\t{expected_target}",
+                                            f"{second}\tShared second\t{customer}"}
+                assert query(f"SELECT * FROM {customers} ORDER BY Id") == saved_customers
+
+            edit("omit", other, "omit", customer)
+            edit("missing", 2147483647, "omit", customer, "Unknown Id at App.Invoices.Customer")
+            edit("late", other, "omit", customer, "reject_shared_note")
+            edit("assign", other, "assign", other)
+            edit("clear", other, "clear", "NULL")
+            print(f"Verified customer reassignment, clearing, omission and rollback through {invoices}.{reference}.")
+
+            junction, lines, owner_column = (("InvoiceRecipients", "InvoiceItems", "InvoiceId")
+                                             if invoices == "Invoices" else ("BillLinks", "`Bill``Lines`", "ParentBillId"))
+            added, = query(f"INSERT INTO {customers} (Name) VALUES ('Recipient C'); SELECT LAST_INSERT_ID()")
+            query(f"INSERT INTO {junction} (InvoiceId,CustomerId) VALUES "
+                  f"({first},{customer}),({first},{other}),({second},{customer})")
+            query(f"INSERT INTO {lines} ({owner_column},Description,Quantity) VALUES "
+                  f"({first},'scope one',1),({first},'scope two',2)")
+            item_sql = f"SELECT Id FROM {lines} WHERE {owner_column}={first} ORDER BY Id"
+            items = query(item_sql)
+            assert len(items) == 2
+            others_sql = f"SELECT InvoiceId,CustomerId FROM {junction} WHERE InvoiceId<>{first} ORDER BY 1,2"
+            others = query(others_sql)
+            saved_customers = query(f"SELECT * FROM {customers} ORDER BY Id")
+            original = {str(customer), other}
+            desired = {other, added}
+
+            def membership(mode, expected, target=added, error=None):
+                result = subprocess.run([work / "native/program", socket, "--recipient-membership", str(first),
+                                         other, target, items[0], mode], text=True, capture_output=True)
+                if error:
+                    assert result.returncode and error in result.stdout, result
+                else:
+                    assert result.returncode == 0, result
+                assert set(query(f"SELECT CustomerId FROM {junction} WHERE InvoiceId={first}")) == expected
+                assert query(others_sql) == others
+                assert query(f"SELECT * FROM {customers} ORDER BY Id") == saved_customers
+                return result.stdout.strip()
+
+            membership("omit", original)
+            membership("missing", original, "2147483647", "Unknown Customer")
+            membership("late", original, error="reject_shared_note")
+            membership("bad-path", original, error="App.Invoices.Recipents")
+            membership("all-late", original, error="reject_shared_note")
+            assert query(item_sql) == items
+            if invoices == "Invoices":
+                membership("filtered", original, error="Cannot replace filtered App.Invoices.Recipients")
+            membership("swap", desired)
+            assert query(item_sql) == items
+            assert membership("replay", desired) == "0"
+            query(f"INSERT INTO {junction} (InvoiceId,CustomerId) VALUES ({first},{customer})")
+            query(f"DELETE FROM {junction} WHERE InvoiceId={first} AND CustomerId={added}")
+            membership("items", original | desired)
+            assert query(item_sql) == items[:1]
+            for mode in ("all", "both"):
+                if mode == "both":
+                    query(f"INSERT INTO {junction} (InvoiceId,CustomerId) VALUES ({first},{customer})")
+                query(f"INSERT INTO {lines} ({owner_column},Description,Quantity) VALUES ({first},'extra',2)")
+                membership(mode, desired)
+                assert query(item_sql) == items[:1]
+            membership("filtered-clear" if invoices == "Invoices" else "empty", set())
+            assert query(item_sql) == items[:1]
+            print(f"Verified independent membership modes, isolation, zero-write replay and rollback on {junction}.")
+
         query("ALTER TABLE InvoiceDeliveryNotes ADD CONSTRAINT reject_shared_note "
               "CHECK (Text <> 'reject-shared-customer-note')")
         before_shared = invoice_rows()

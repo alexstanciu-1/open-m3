@@ -204,7 +204,7 @@ On Simple C++ `8c9b1a5ad`, a method parameter declared as
 The typed string constant works in method bodies and at call sites. In
 `samples/invoice/app/invoice_writes.phs`, both `Orm::db_save` and
 `OrmTransaction::db_save` use the equivalent literal `"merge"` in their
-signatures. When named constants become valid defaults, substitute `Orm::MERGE`
+optional replacement-path parameter. When named constants become valid defaults, substitute `Orm::MERGE`
 in both signatures and rerun `samples/invoice/tests/check_db_save.py` to verify
 omitted arguments and explicit replacement on both entry points.
 
@@ -225,4 +225,4 @@ this cleanup call as an empty previous result and propagated all other errors.
 A separate control ran the identical unmodified writer with Connector/C 3.3.17
 on the same server. No OpenM3 workaround or shared library change was installed.
 
-Resolved in the [upstream fix](https://github.com/alexstanciu-1/simplecpp/commit/9f29ef0d03728d8856aa931ae0c57a13f4c85c86), now the invoice toolchain pin. On dev002 the first bulk execution and the 501-item tail passed with native 3.4.10. The runtime regression also checks that duplicate-key error 1062 propagates. The writer uses the ordinary upstream API. [Fixed-runtime comparison](../samples/invoice/bench/profile.md#dev002-upstream-fix-verification)
+Resolved in the [upstream fix](https://github.com/alexstanciu-1/simplecpp/commit/9f29ef0d03728d8856aa931ae0c57a13f4c85c86), included in the invoice toolchain pin. On dev002 the first bulk execution and the 501-item tail passed with native 3.4.10. The runtime regression also checks that duplicate-key error 1062 propagates. The writer uses the ordinary upstream API. [Fixed-runtime comparison](../samples/invoice/bench/profile.md#dev002-upstream-fix-verification)

@@ -432,6 +432,109 @@ function authored_merge(mysqli $db, int $id, int $item_id, string $scenario): vo
 	echo (string)$new_id, "\n";
 }
 
+/** Count write statements on this connection, including no-op duplicate-key inserts. */
+function recipient_write_count(mysqli $db): int
+{
+	$result mysqli_result = $db->query("SHOW SESSION STATUS WHERE Variable_name IN ('Com_insert','Com_update','Com_delete')");
+	$total = 0;
+	for ($i = 0; $i < $result->num_rows; $i += 1) {
+		$row = $result->fetch_row();
+		$value string = $row[1];
+		$total += (int)$value;
+	}
+	return $total;
+}
+
+/** Exercise independent membership modes on an existing invoice. */
+function save_recipient_membership(mysqli $db, int $owner, int $keep, int $add, int $item_id, string $mode): void
+{
+	$app = new AuthoredApp();
+	$invoice = new AuthoredInvoice();
+	$invoice->Id = $owner;
+	$app->Invoices[] = $invoice;
+	if ($mode === "filtered" || $mode === "filtered-clear")
+	{
+		OpenM3Query::use_connection($db);
+		$app = query { ROOT Invoices.{Recipients.{Name WHERE Id=$keep} WHERE Id=$owner} };
+		$invoice = $app->Invoices[0];
+		if (count($invoice->Recipients) !== 1 || $invoice->orm_relation_state("Recipients") !== "filtered") {
+			throw new Exception("Expected filtered recipients");
+		}
+	}
+	if ($mode === "empty" || $mode === "filtered-clear") {
+		$invoice->set_Recipients([]);
+	}
+	else if ($mode !== "omit" && $mode !== "filtered")
+	{
+		$b = new AuthoredCustomer();
+		$b->Id = $keep;
+		$c = new AuthoredCustomer();
+		$c->Id = $add;
+		$invoice->set_Recipients([$b, $c]);
+	}
+	if ($mode === "items" || $mode === "swap" || $mode === "all" || $mode === "all-late" || $mode === "both") {
+		$item = new AuthoredInvoiceItem();
+		$item->Id = $item_id;
+		$invoice->set_Items([$item]);
+	}
+	if ($mode === "late" || $mode === "all-late") {
+		$note = new AuthoredDeliveryNote();
+		$note->Text = "reject-shared-customer-note";
+		$invoice->set_DeliveryNote($note);
+	}
+	$before = recipient_write_count($db);
+	if ($mode === "items") {
+		Orm::db_save($db, $app, Orm::REPLACE);
+	}
+	else if ($mode === "all" || $mode === "all-late" || $mode === "filtered" || $mode === "omit") {
+		Orm::db_replace($db, $app);
+	}
+	else if ($mode === "both") {
+		Orm::db_save($db, $app, ["App.Invoices.Items", "App.Invoices.Recipients"]);
+	}
+	else if ($mode === "bad-path") {
+		Orm::db_save($db, $app, ["App.Invoices.Items", "App.Invoices.Recipents"]);
+	}
+	else if ($mode === "filtered-clear" || $mode === "empty") {
+		q_transaction($db, function(OrmTransaction $tx) use ($app): void {
+			$tx->db_replace($app);
+		});
+	}
+	else if ($mode === "replay") {
+		q_transaction($db, function(OrmTransaction $tx) use ($app): void {
+			$tx->db_save($app, ["App.Invoices.Recipients"]);
+		});
+	}
+	else {
+		Orm::db_save($db, $app, ["App.Invoices.Recipients"]);
+	}
+	echo (string)(recipient_write_count($db) - $before), "\n";
+}
+
+/** Patch one invoice and optionally fail after its customer reference update. */
+function edit_customer_reference(mysqli $db, int $owner, int $target, string $scenario): void
+{
+	$app = new AuthoredApp();
+	$invoice = new AuthoredInvoice();
+	$invoice->Id = $owner;
+	$app->Invoices[] = $invoice;
+	$invoice->set_Number($scenario);
+	if ($scenario === "clear") {
+		$invoice->set_Customer(null);
+	}
+	else if ($scenario !== "omit") {
+		$customer = new AuthoredCustomer();
+		$customer->Id = $target;
+		$invoice->set_Customer($customer);
+	}
+	if ($scenario === "late") {
+		$note = new AuthoredDeliveryNote();
+		$note->Text = "reject-shared-customer-note";
+		$invoice->set_DeliveryNote($note);
+	}
+	Orm::db_save($db, $app);
+}
+
 /** Save two new invoices sharing one customer, with an optional failing delivery note. */
 function shared_customer_save(mysqli $db, string $scenario): void
 {
@@ -570,6 +673,14 @@ try {
 	$schema = invoice_delete_schema();
 	if (count($args) === 3 && $args[2] === "--authored-graph") {
 		authored_invoice_save($db);
+		return 0;
+	}
+	if (count($args) === 8 && $args[2] === "--recipient-membership") {
+		save_recipient_membership($db, (int)$args[3], (int)$args[4], (int)$args[5], (int)$args[6], $args[7]);
+		return 0;
+	}
+	if (count($args) === 6 && $args[2] === "--edit-customer") {
+		edit_customer_reference($db, (int)$args[3], (int)$args[4], $args[5]);
 		return 0;
 	}
 	if (count($args) === 4 && $args[2] === "--shared-customer") {

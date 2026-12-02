@@ -4,7 +4,7 @@ Source audit, 2 December 2026. The baseline is the ordinary PHP Omi-frame writer
 
 🟢 Implemented for the named scope · 🟡 Partial or invoice-specific · 🔴 No equivalent found. The rows cover persistence behaviors. Application integrations and intentional design choices are identified separately.
 
-**The largest writer gap is saving a new relationship from its declaration alone.** OpenM3 can already save a mixed batch of new and existing invoices, patch supplied fields, verify item ownership and roll the graph back atomically. Adding a writable model or relation still requires application-specific dispatch. New invoices can share a new customer through the declared singular reference. Assigning that reference on an existing invoice remains open. [Save dispatch][mw] · [Binder generation][projection] · [DB regression fixtures][tests]
+**The largest writer gap is saving a new relationship from its declaration alone.** OpenM3 can already save a mixed batch of new and existing invoices, patch supplied fields, verify item ownership and roll the graph back atomically. Adding a writable model or relation still requires application-specific dispatch. New invoices can share a new customer through the declared singular reference. Existing invoices can reassign the reference to a stored customer or explicitly clear it. [Save dispatch][mw] · [Binder generation][projection] · [DB regression fixtures][tests]
 
 ## Writing and transactions
 
@@ -13,7 +13,7 @@ Source audit, 2 December 2026. The baseline is the ordinary PHP Omi-frame writer
 | 🟢 | Default merge by ID for invoices and items | [Transform flags][flags] default to merge. The [writer][write] resolves identity, creates a new row or updates a matching one. | One static save can mix new and existing authored records. A stale supplied ID fails the transaction. [Writer][mw] |
 | 🟡 | Save any model from its definition | [Recursive transforms][write] walk the selected properties of registered models using cached storage metadata. | Prepared occurrence records and typed scalar binders come from the invoice model definitions at build time. Traversal still dispatches invoices, items, recipients and notes explicitly. New customer fields and the singular reference column use generated metadata. [Dispatch][mw] |
 | 🟡 | Supplied fields, save selectors and change history | [Model methods][model] expose `wasSet`, `wasChanged`, old values and save selectors. The writer intersects selected and supplied fields. | Generated setters distinguish omission, null and a supplied value. Direct scalar assignments on an existing record do not select an update. General save selectors and old-value history are missing. [Generated invoice][gen] |
-| 🟡 | Per-object and per-member transform states | [Model and collection flags][flags] select create, update, delete or merge. Explicit collection replacement removes omitted members. | Default merge preserves omitted siblings. `Orm::REPLACE` reconciles supplied owned Items by ID and owner. Matching rows keep their IDs, new members insert, omitted members are deleted, and `set_Items([])` clears the list. Omitted Items remain untouched. Recipients still use merge or explicit link edits. Per-member create-only/update-only policies and general collection replacement are missing. [Edit commands][edits] |
+| 🟡 | Per-object and per-member transform states | [Model and collection flags][flags] select create, update, delete or merge. Explicit collection replacement removes omitted members. | Default merge preserves omitted siblings. `Orm::REPLACE` reconciles supplied owned Items by ID and owner. Matching rows keep their IDs, new members insert, omitted members are deleted, and `set_Items([])` clears the list. Omitted Items remain untouched. A path list selects Items or Recipients independently. `db_replace` selects all supplied writable collections. For Recipients the writer diffs membership by customer ID. It preserves matching links, removes omitted links for the supplied invoices and keeps customer rows. Per-member create-only/update-only policies and general collection replacement are missing. [Edit commands][edits] |
 | 🟢 | Batch graph work inside one transaction | [Transaction-list writer][batch] coordinates object operations and groups database work. | Batches parents, children and links by operation. The graph commits together, including ID allocation. [Writer][mw] · [DB tests][tests] |
 | 🟡 | Generated IDs, shared new objects and back-references | [Back-reference handling][back] defers bindings until IDs exist. The writer also tracks repeated objects during traversal. | Publishes customer, invoice and item IDs after commit and supports retry. Two new invoices can reference the same new customer object in one save. Arbitrary shared graph nodes and cyclic dependencies remain open. [Writer][mw] |
 | 🟡 | Collection membership and one-to-one updates | [Collection transforms][write] track link-row or item identity. [One-to-one handling][inverse] maintains inverse references. | Owned items, recipient links and shared-key delivery notes are writable. General inverse-property maintenance and standalone link-row identities are missing. [Writer][mw] |
@@ -21,6 +21,8 @@ Source audit, 2 December 2026. The baseline is the ordinary PHP Omi-frame writer
 | 🔴 | Match by a declared business key | [`findIdFromMergeBy`][mergeby] resolves type- or property-level key values before deciding whether to insert. | Identity-based merge exists. No general `mergeBy` lookup or deduplication by declared business fields. |
 | 🟢 | Group saves and deletes on a connection | [`q_transaction`][qt] wraps a callback in database transaction management. | Grouped operations commit together. A failed operation poisons the same-connection group even if caught. Separate connections have independent outcomes. [Transaction registry][tx] · [DB tests][tests] |
 | 🟡 | Nested transaction modes | [MySQL storage][nest] tracks parent transactions and optionally emits a savepoint. | Same-connection nesting joins the outer transaction by design. There is no inner savepoint recovery mode. [Transaction registry][tx] |
+
+An existing invoice keeps its singular customer reference when the caller omits it. A supplied customer ID is validated and locked in the transaction. Explicit null clears the reference. The MariaDB regression exercises both `Invoices.CustomerId` and the regenerated `Bills.BuyerKey` mapping. [Save dispatch][mw] · [DB regression fixtures][tests]
 
 ## Model mapping and schema
 
@@ -91,8 +93,7 @@ with further collections still need separate coverage. [Executable comparison](.
 
 ## Writer priorities and acceptance cases
 
-1. **Drive writes from relationship occurrences.** Extend the singular-reference behavior from invoice creation to reassignment on an existing invoice. Cover changing and explicitly clearing the target while preserving both customer rows. The two-route Quantity fixture covers occurrence-specific scalar rules. [Writer generator][projection] · [Dispatch][mw] · [Occurrence regressions][tests]
-2. **Generalize collection intent.** Apply replacement to a weak collection. Keep matching recipient links, remove only omitted links for that invoice and preserve all customers. Then allow a save selector or per-member operation to restrict an edit. Omi exposes both transform states and collection row IDs. The invoice writer currently offers explicit edit commands for this case. [Transform flags][flags] · [Omi collection identity][linkid] · [OpenM3 edits][edits]
+1. **Generalize collection intent.** Items and Recipients now have independent merge and replacement modes. The remaining gap is a save selector or per-member operation to restrict an edit. Omi exposes both transform states and collection row IDs. The invoice writer currently offers explicit edit commands for this case. [Transform flags][flags] · [Omi collection identity][linkid] · [OpenM3 edits][edits]
 
 **Design decisions.** Keep merge by primary ID as the default. Business-key matching would require explicit model metadata. Keep ORM-controlled references, no database foreign keys or triggers, non-dropping schema sync and whole-group rollback for same-connection nested transactions. Optional Omi savepoints, application hooks and role policy are separate product choices.
 
@@ -132,7 +133,7 @@ with further collections still need separate coverage. [Executable comparison](.
 [loader]: ../samples/invoice/app/load_models.phs
 [readplan]: ../modules/orm/read/plan.hpp
 [writer-hydration]: ../samples/invoice/generated/Invoice.graph.phs#L40
-[replace]: ../samples/invoice/app/invoice_writes.phs#L562
+[replace]: ../samples/invoice/app/invoice_writes.phs#L638
 [reconcile]: ../samples/invoice/app/invoice_writes.phs#L491
 [bulk]: ../prototypes/mysqli_batch_5025/README.md
 [linkid]: https://github.com/alexstanciu-1/omi-frame/blob/f10fa3f72b6be055293914442098cee0f6e57589/src/model/QModelArray.php#L703

@@ -706,3 +706,54 @@ The per-call timing pass measures the first save on a fresh connection. ORM time
 | 167 | 501 | 23.125 | 1.375 | 6.4% |
 | 250 | 750 | 27.188 | 1.706 | 6.3% |
 | 2,000 | 6,000 | 230.335 | 11.865 | 5.4% |
+
+## Three-way InvoiceItems RETURNING comparison on Simple C++ 36474bbf3
+
+All three full graph writers used the same Simple C++ runtime, local MariaDB 10.11.14, Connector/C 3.3.17 and Clang 18.1.3 at `-O1`. The source was the current writer worktree based on `46db688`, including its pending relationship changes. B uses buffered `get_result()` and D streams dynamic rows with `open_cursor()`. T streams integer slots with `open_typed_cursor()`, using one immutable `mysqli_layout("ii")` cached in the write model. Only the item result consumer and the typed layout differed. [Runtime revision](https://github.com/alexstanciu-1/simplecpp/commit/36474bbf3577c8cc465aedc8a6fdfe60713e25e6)
+
+For each size, one warm-up triplet preceded 30 measured triplets. All six execution orders occurred five times. Each process performed its first save in one durable transaction on a fresh socket connection. The result timer starts after statement execution and covers opening the result, fetching, verifying and collecting all IDs and owners, and batch cleanup. The full-save timer includes the first model preparation, reference and child writes, commit and ID publication. Independent medians are shown alongside median within-triplet changes and percentile bootstrap intervals for the latter.
+
+| Items | Result ms (B / D / T) | Full save ms (B / D / T) | Typed vs buffered result | Typed vs buffered save (95% interval) |
+|---:|---:|---:|---:|---:|
+| 1 | 0.0116 / 0.0107 / 0.0083 | 4.15 / 3.76 / 3.60 | -37.4% | -4.1% [-10.6%, +1.4%] |
+| 3 | 0.0176 / 0.0134 / 0.0081 | 4.68 / 3.97 / 4.10 | -52.1% | -16.0% [-26.8%, -3.8%] |
+| 30 | 0.0315 / 0.0305 / 0.0122 | 10.52 / 10.55 / 10.83 | -59.9% | +1.8% [-6.4%, +4.8%] |
+| 501 | 0.2497 / 0.2425 / 0.0635 | 15.72 / 15.44 / 15.52 | -74.4% | -1.4% [-5.5%, +7.9%] |
+| 750 | 0.3896 / 0.3610 / 0.0863 | 21.96 / 22.91 / 21.39 | -77.2% | -4.6% [-7.3%, +3.4%] |
+| 6,000 | 2.8639 / 2.7710 / 0.5660 | 158.38 / 155.18 / 149.96 | -80.2% | -3.7% [-6.5%, -2.0%] |
+
+Both single-row and typed bulk execution used the same insert SQL across variants. With the auto-increment step set to three, all 677,505 published item/owner pairs matched the labeled stored rows, including the 501-item bulk-to-single tail. Verification also checked invoice association, quantities, prices, recipient links and delivery notes outside the timed save. [Graph and verification code](authored_item_insert.py)
+
+For 6,000 items, typed output cut median result-handling time by 2.30 ms. Its paired full-save time was 3.7% lower than buffered and 2.2% lower than dynamic (typed vs dynamic 95% interval −4.4% to +1.2%). Transaction latency varied much more than the result step. In particular, the three-item median result saving is under 0.01 ms, too small to explain its observed end-to-end difference on its own.
+
+### dev002 with native Connector/C 3.4.10
+
+The same three executables ran on dev002 against a disposable, socket-only MariaDB 11.8.9 instance. Each binary loaded the host's Connector/C 3.4.10. The graph, transaction boundaries, verification, timing boundaries and balanced trial order matched the local comparison above.
+
+| Items | Result ms (B / D / T) | Full save ms (B / D / T) | Typed vs buffered result | Typed vs buffered save (95% interval) |
+|---:|---:|---:|---:|---:|
+| 1 | 0.0057 / 0.0061 / 0.0046 | 0.96 / 0.98 / 0.98 | -21.0% | +3.2% [-0.8%, +5.5%] |
+| 3 | 0.0064 / 0.0065 / 0.0045 | 0.99 / 0.96 / 0.97 | -32.8% | -1.5% [-4.6%, +2.5%] |
+| 30 | 0.0191 / 0.0178 / 0.0069 | 1.85 / 1.83 / 1.82 | -62.2% | -2.3% [-5.9%, +0.7%] |
+| 501 | 0.2513 / 0.2215 / 0.0502 | 4.69 / 4.67 / 4.49 | -80.1% | -4.8% [-10.3%, -1.1%] |
+| 750 | 0.3845 / 0.3393 / 0.0748 | 6.42 / 6.38 / 6.11 | -80.6% | -5.5% [-7.8%, -3.4%] |
+| 6,000 | 2.8681 / 2.5291 / 0.5528 | 45.42 / 45.33 / 44.10 | -80.9% | -3.4% [-5.8%, -2.6%] |
+
+The main run verified 677,505 item ID/owner pairs including warm-ups. A separate repeat with 120 measured triplets per size checked another 1,452 pairs. Its paired full-save changes were −0.1% for one item (95% interval −2.1% to +1.5%) and +0.2% for three (−2.8% to +1.7%). Each triplet used fresh processes and connections.
+
+At 6,000 items typed output saved 2.32 ms in the result consumer. The full save improved by a paired 3.4% over buffered and 1.8% over dynamic. The typed writer also passed the full transactional suite on dev002, including failure after 500 child inserts, same-object retry and renamed storage. The model reader failed during fixture generation on dev002, so both fixture binaries were generated and compiled locally at the pinned revision and executed against the native dev002 database with the suite's database assertions.
+
+The invoice item writer now uses typed output for both returned integer columns on single-row and bulk inserts. The measurements cover first saves on a local socket.
+
+### Adopted typed writer overhead on dev002
+
+Thirty first-save transactions per size used the adopted writer and the per-call timer. ORM time is elapsed save time outside mysqli calls. The mysqli column includes Connector/C work and MariaDB waits. Each invoice had a delivery note and one recipient link. Times and per-save ORM percentages are independent medians.
+
+| Invoices | Items | ORM ms | mysqli ms | Full save ms | ORM share |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 0.138 | 0.837 | 0.975 | 14.2% |
+| 1 | 3 | 0.149 | 0.895 | 1.070 | 14.3% |
+| 10 | 30 | 0.179 | 1.752 | 1.934 | 9.0% |
+| 167 | 501 | 0.709 | 4.186 | 4.919 | 14.0% |
+| 250 | 750 | 0.940 | 5.388 | 6.340 | 14.6% |
+| 2,000 | 6,000 | 6.763 | 38.418 | 45.040 | 15.0% |

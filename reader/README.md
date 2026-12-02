@@ -129,18 +129,31 @@ For new invoices, assign the same authored Customer object to each invoice's
 The writer inserts it once, binds its generated ID to each invoice through the
 declared reference column and publishes the IDs after commit. A failed save
 can be retried with those same objects. An ID-bearing singular target is
-validated in the transaction. Existing-invoice reference edits remain open.
+validated in the transaction. On an existing invoice, `set_Customer($customer)`
+reassigns the reference to the customer's existing ID, and `set_Customer(null)`
+clears it. Omitting the setter preserves the stored reference. Both customer
+rows survive reassignment and clearing.
 
-The optional Items mode defaults to `Orm::MERGE`. For an existing authored
-invoice, call `$invoice->set_Items($items)` and pass `Orm::REPLACE` to
-`Orm::db_save($db, $app, Orm::REPLACE)` or `$tx->db_save($app, Orm::REPLACE)`.
-The supplied list defines membership for that invoice. Matching IDs retain
-their rows and receive only supplied field edits. New items receive IDs,
-and stored items absent from the list are deleted. Omitting Items preserves
-the collection. Use `set_Items([])` to explicitly clear it. This option
-currently applies only to the owned Items collection. A filtered Items read can be
-merged directly. Replacement rejects it unless the caller supplies the intended
-membership with `set_Items`.
+On an existing authored invoice, `Orm::db_save($db, $app)` merges Items and
+Recipients. Pass a list of model paths to select collections for replacement,
+or call `Orm::db_replace` to replace membership of every supplied writable
+collection. The transaction equivalents are `$tx->db_save($app, $replace_paths)`
+and `$tx->db_replace($app)`.
+
+```php
+$invoice->set_Recipients([$customerB, $customerC]);
+Orm::db_save($db, $app, ["App.Invoices.Recipients"]); // Items still merge
+```
+
+The invoice writer accepts `App.Invoices.Items` and `App.Invoices.Recipients`.
+An empty path list merges both. An unknown path fails the save. The legacy
+`Orm::db_save($db, $app, Orm::REPLACE)` selects only the Items path.
+
+`db_replace` keeps omitted collections and scalar fields untouched. For a
+supplied Items list it retains matching item IDs and deletes omitted owned
+rows. For supplied Recipients it removes obsolete links and preserves customer
+rows. Explicitly setting a list to `[]` clears it. A reader-filtered collection
+must be explicitly supplied via its setter before replacement.
 
 Partial saves use `AppData` to record which fields, links and owned rows the
 caller intends to change. Assign the generated root to `$changes->graph` to
