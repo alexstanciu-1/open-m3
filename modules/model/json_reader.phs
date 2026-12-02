@@ -120,6 +120,10 @@ function model_from_document(json_document $doc, string $path, string $expected_
 			($field->shared_key !== "" && ($is_list || $owner !== "" || $field->shared_key !== "Id"))) {
 			throw new Exception("Invalid relation storage at $location");
 		}
+		$field->reference_column = storage_name($property, "reference", $location);
+		if ($field->reference_column !== "" && ($is_list || $owner !== "" || $field->junction !== "" || $field->shared_key !== "")) {
+			throw new Exception("Invalid reference storage at $location");
+		}
 		$field->weak_ref = optional_flag($property, "struct.weakref", $location);
 		$field->sub = optional_flag($property, "struct.sub", $location);
 		if (($field->sub && $field->weak_ref) || json_node_has($property, "struct.ref")) {

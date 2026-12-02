@@ -1,0 +1,236 @@
+/** Stable schema slot shared with the adapter generator, independent of JSON declaration order. */
+function graph_property_slot(ModelDefinition $model, string $key): int
+{
+	$slot = 0;
+	foreach ($model->properties as $name => $property) {
+		if (strcmp($name, $key) < 0) { $slot++; }
+	}
+	return $slot;
+}
+
+/** Build a typed row layout from the selected public scalar properties of one occurrence. */
+class GraphOutput {
+	/** PROPERTIES */
+	public StorageOccurrence $occ;
+	public string $alias;
+	public vector<string> $fields;
+	public vector<string> $columns;
+
+	/** CONSTRUCTOR */
+	public function __construct(StorageOccurrence $occ, string $alias)
+	{
+		$this->occ = $occ;
+		$this->alias = $alias;
+		$this->columns[] = $alias . "." . mysql_identifier($occ->identity);
+	}
+
+	/** METHODS */
+	/** Expand selected scalar fields against the occurrence and preserve their result order. */
+	public function select(QuerySelection $node, string $source, int &$at): void
+	{
+		$alias = $this->alias;
+		$occ = $this->occ;
+		$selected hash<bool,string> = [];
+		foreach ($node->children as $child) {
+			$at = $child->name->start;
+			$key = provider_text($source, $child->name);
+			if ($child->alias !== null) { throw new Exception("Computed results cannot hydrate graph fields"); }
+			if ($key === "*") {
+				foreach ($occ->model->properties as $field => $info) {
+					if (hash_contains($occ->storage->columns, $field)) { $selected[$field] = true; }
+				}
+			} else if (count($child->children) === 0 && $key !== $occ->identity) {
+				if (!hash_contains($occ->fields, $key) || !hash_contains($occ->storage->columns, $key)) {
+					throw new Exception("Expected a mapped scalar at " . $occ->path . "." . $key);
+				}
+				$selected[$key] = true;
+			}
+		}
+		foreach ($selected as $key => $unused) {
+			if ($key === $occ->identity) { continue; }
+			$this->columns[] = $alias . "." . mysql_identifier($key);
+			$slot = graph_property_slot($occ->model, $key);
+			if ($occ->fields[$key]->required) { $slot = -1 - $slot; }
+			$this->fields[] = (string)$slot;
+		}
+	}
+}
+
+/** Prepared predicates retain their own bind order, independently of SQL execution order. */
+class GraphFilter {
+	public string $sql;
+	public string $types;
+	public vector<string> $indexes;
+}
+
+/** Lower a root and its immediate relationship occurrences into row and attachment steps. */
+class ProviderGraph {
+	/** PROPERTIES */
+	public string $code;
+	public vector<string> $captures;
+	private ParsedQuery $tree;
+	private StorageMapping $mapping;
+
+	/** CONSTRUCTOR */
+	public function __construct(ParsedQuery $tree, StorageMapping $mapping)
+	{
+		$this->tree = $tree;
+		$this->mapping = $mapping;
+		foreach ($tree->captures as $span) { $this->captures[] = ""; }
+	}
+
+	/** METHODS */
+	private function source(StorageOccurrence $occ, string $alias): string
+	{
+		$target = mysql_identifier($occ->table) . " " . $alias;
+		if ($occ->junction === "") { return $target; }
+		return mysql_identifier($occ->junction) . " j JOIN " . $target . " ON j." .
+			mysql_identifier($occ->target_column) . " = " . $alias . "." . mysql_identifier($occ->identity);
+	}
+
+	private function owner(StorageOccurrence $occ, string $alias): string
+	{
+		if ($occ->junction !== "") { $alias = "j"; }
+		return $alias . "." . mysql_identifier($occ->owner_column);
+	}
+
+	/** Qualify parents via correlated predicates and retain local capture ordinals. */
+	private function predicate(QuerySelection $node, StorageOccurrence $base, string $alias, int &$at): GraphFilter
+	{
+		$out = new GraphFilter();
+		foreach ($node->conditions as $i => $term) {
+			$at = $term->path[0]->start;
+			$count = count($term->path);
+			if ($count > 2 || $term->expression !== null) { throw new Exception("Expected local or related scalar graph predicate"); }
+			$occ = $base;
+			$prefix = "";
+			$table = $alias;
+			if ($count === 2) {
+				$route = $base->path . "." . provider_text($this->tree->source, $term->path[0]);
+				if (!hash_contains($this->mapping->occurrences, $route)) { throw new Exception("Unknown relationship " . $route); }
+				$occ = $this->mapping->occurrences[$route];
+				$table = "x";
+				$link = "";
+				if ($occ->reference_column !== "") {
+					$link = "x." . mysql_identifier($occ->identity) . " = " . $alias . "." . mysql_identifier($occ->reference_column);
+				} else {
+					$link = $this->owner($occ, "x") . " = " . $alias . "." . mysql_identifier($base->identity);
+				}
+				$prefix = "EXISTS (SELECT 1 FROM " . $this->source($occ, "x") . " WHERE " . $link . " AND ";
+			}
+			$span = $term->path[$count - 1];
+			$at = $span->start;
+			$field = provider_text($this->tree->source, $span);
+			$column = provider_column($occ, $field);
+			$sql = $table . "." . $column->sql;
+			if ($term->op === QueryOperator::is_null) { $sql .= " IS NULL"; }
+			else if ($term->op === QueryOperator::is_not_null) { $sql .= " IS NOT NULL"; }
+			else {
+				$at = $term->operand->start;
+				if ($term->op === QueryOperator::in_list || $term->op === QueryOperator::not_in) {
+					throw new Exception("List graph predicates are unsupported");
+				}
+				$op = provider_text($this->tree->source, $term->operator_span);
+				if ($term->op === QueryOperator::not_like) { $op = "NOT LIKE"; }
+				if ($term->bind_index >= 0) {
+					$sql .= " " . $op . " ?";
+					$out->types .= $column->kind;
+					$out->indexes[] = (string)$term->bind_index;
+					$this->captures[$term->bind_index] = $column->kind;
+				} else {
+					$literal = provider_text($this->tree->source, $term->operand);
+					if (string_byte_at($literal, 0) === 39) { $literal = provider_sql_string($literal); }
+					$sql .= " " . $op . " " . $literal;
+				}
+			}
+			if ($prefix !== "") { $sql = $prefix . $sql . ")"; }
+			if ($i > 0) {
+				if ($term->joins_or) { $out->sql .= " OR "; }
+				else { $out->sql .= " AND "; }
+			}
+			$out->sql .= str_repeat("(", $term->opens) . $sql . str_repeat(")", $term->closes);
+		}
+		return $out;
+	}
+
+	/** Serialize one attachment and its target layout into the compiled shape literal. */
+	private function action(int $edge, int $offset, vector<string> $fields, bool $filtered): string
+	{
+		return "[" . (string)$edge . "," . (string)$offset . ",[" . implode(",", $fields) . "]," . json_encode($filtered) . "]";
+	}
+
+	private function step(string $prefix, string $suffix, GraphFilter $filter, int $owner, vector<string> $fields, vector<string> $actions): string
+	{
+		return "[" . json_encode($prefix) . "," . json_encode($suffix) . "," . json_encode($filter->types) .
+			",[" . implode(",", $filter->indexes) . "]," . (string)$owner . ",[" . implode(",", $fields) . "],[" . implode(",", $actions) . "]]";
+	}
+
+	/** Join singular edges to the root and batch independent collection edges by owner. */
+	public function prepare(StorageOccurrence $base, string $property, string $root_type, int &$at): void
+	{
+		$node = $this->tree->root;
+		if (count($node->grouping) > 0 || $node->having !== null || count($node->ordering) > 0 || $node->limit !== null) {
+			throw new Exception("Graph grouping, ordering and pagination are unsupported");
+		}
+		$root = new GraphOutput($base, "r");
+		$root->select($node, $this->tree->source, $at);
+		$cols = $root->columns;
+		$actions vector<string> = [];
+		$children vector<string> = [];
+		$joins = "";
+		$seen hash<bool,string> = [];
+		foreach ($node->children as $i => $child) {
+			if (count($child->children) === 0) { continue; }
+			$at = $child->name->start;
+			$name = provider_text($this->tree->source, $child->name);
+			$route = $base->path . "." . $name;
+			if (!hash_contains($this->mapping->occurrences, $route) || hash_contains($seen, $name)) {
+				throw new Exception("Unknown or repeated graph relationship " . $route);
+			}
+			$seen[$name] = true;
+			$occ = $this->mapping->occurrences[$route];
+			foreach ($child->children as $leaf) {
+				if (count($leaf->children) > 0) { throw new Exception("Graph selection supports one relationship level"); }
+			}
+			$alias = "t" . (string)$i;
+			$output = new GraphOutput($occ, $alias);
+			$output->select($child, $this->tree->source, $at);
+			$edge = graph_property_slot($base->model, $name);
+			$filter = $this->predicate($child, $occ, $alias, $at);
+			if (!$base->model->properties[$name]->is_list) {
+				if ($filter->sql !== "") { throw new Exception("Filtered singular graph selection is unsupported"); }
+				$local = $occ->reference_column;
+				if ($local === "") { $local = $base->identity; }
+				$joins .= " LEFT JOIN " . $this->source($occ, $alias) . " ON " . $alias . "." . mysql_identifier($occ->identity) .
+					" = r." . mysql_identifier($local);
+				$offset = count($cols);
+				foreach ($output->columns as $col) { $cols[] = $col; }
+				$actions[] = $this->action($edge, $offset, $output->fields, false);
+			} else {
+				$actions[] = $this->action($edge, -1, [], $filter->sql !== "");
+				$owner = $this->owner($occ, $alias);
+				$child_cols = $output->columns;
+				$owner_slot = count($child_cols);
+				foreach ($child_cols as $slot => $col) {
+					if ($col === $owner) { $owner_slot = $slot; break; }
+				}
+				if ($owner_slot === count($child_cols)) { $child_cols[] = $owner; }
+				$prefix = "SELECT " . implode(", ", $child_cols) . " FROM " . $this->source($occ, $alias) . " WHERE " . $owner . " IN ";
+				$suffix = "";
+				if ($filter->sql !== "") { $suffix = " AND (" . $filter->sql . ")"; }
+				$suffix .= " ORDER BY " . $owner . ", " . $output->columns[0];
+				$children[] = $this->step($prefix, $suffix, $filter, $owner_slot, [], [$this->action($edge, 0, $output->fields, false)]);
+			}
+		}
+		$filter = $this->predicate($node, $base, "r", $at);
+		$sql = "SELECT " . implode(", ", $cols) . " FROM " . $this->source($base, "r") . $joins;
+		if ($filter->sql !== "") { $sql .= " WHERE " . $filter->sql; }
+		$sql .= " ORDER BY r." . mysql_identifier($base->identity);
+		$steps vector<string> = [$this->step($sql, "", $filter, -1, $root->fields, $actions)];
+		foreach ($children as $step) { $steps[] = $step; }
+		$shape = "[" . json_encode($root_type . "." . $property) . ",[" . implode(",", $steps) . "]]";
+		$this->code = '$run = new OpenM3Read_' . $base->model->name . "();\n" .
+			'OpenM3GraphPlan::get(' . provider_literal($shape) . ')->execute($run, $values);' . "\n" .
+			'$root = new ' . $root_type . "();\n" . '$root->' . $property . ' = $run->roots;' . "\n" . 'return $root;';
+	}
+}

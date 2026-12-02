@@ -25,7 +25,22 @@ enum QueryOperator : int {
 	case not_in = 11;
 }
 
+/** A projection operand with its spelling retained as a source span. */
+class QueryExpression {
+	public QuerySpan $name;
+	public vector<QueryExpression> $args;
+	public bool $call;
+	public bool $literal;
+	public bool $star;
+
+	public function __construct(QuerySpan $name)
+	{
+		$this->name = $name;
+	}
+}
+
 class QueryComparison {
+	public ?QueryExpression $expression;
 	public int $opens;
 	public int $closes;
 	public bool $joins_or;
@@ -34,7 +49,7 @@ class QueryComparison {
 	public QueryOperator $op = QueryOperator::equal;
 	public QuerySpan $operator_span;
 	public QuerySpan $operand;
-	public int $bind_index; // -1 for a numeric literal
+	public int $bind_index;
 
 	public function __construct(int $start, vector<QuerySpan> $path, QueryOperator $op, QuerySpan $operator_span, QuerySpan $operand, int $bind_index)
 	{
@@ -68,6 +83,10 @@ class QueryPageValue {
 }
 
 class QuerySelection {
+	public ?QueryExpression $expression;
+	public ?QuerySpan $alias;
+	public vector<QuerySpan> $grouping;
+	public ?QueryComparison $having;
 	public QuerySpan $name;
 	public int $end; // includes any nested block
 	public vector<QuerySelection> $children;
@@ -115,6 +134,7 @@ enum QueryToken : int {
 	case left_paren = 10;
 	case right_paren = 11;
 	case string_value = 12;
+	case star = 13;
 }
 
 function query_letter(int $c): bool
@@ -199,6 +219,8 @@ class QueryParser {
 				}
 			}
 			$this->token = QueryToken::string_value;
+		} else if ($c === 42 && $this->host_flavor !== "") {
+			$this->token = QueryToken::star;
 		} else if ($c === 40) {
 			$this->token = QueryToken::left_paren;
 		} else if ($c === 41) {
@@ -275,6 +297,32 @@ class QueryParser {
 		return $index;
 	}
 
+	/** Parse nested SQL calls without copying the source text. */
+	private function call_expression(QuerySpan $name, int $depth): QueryExpression
+	{
+		if ($depth > 64) { $this->fail("expression nesting exceeds 64"); }
+		$expr = new QueryExpression($name);
+		$expr->call = true;
+		$this->advance();
+		while (true) {
+			$arg = new QueryExpression($this->span());
+			if ($this->token === QueryToken::name) {
+				$this->advance();
+				if ($this->token === QueryToken::left_paren) { $arg = $this->call_expression($arg->name, $depth + 1); }
+			} else if ($this->token === QueryToken::string_value || $this->token === QueryToken::star) {
+				$arg->literal = $this->token === QueryToken::string_value;
+				$arg->star = !$arg->literal;
+				$this->advance();
+			} else { $this->fail("expected a function argument"); }
+			$expr->args[] = $arg;
+			if ($this->token !== QueryToken::comma) { break; }
+			$this->advance();
+		}
+		if ($this->token !== QueryToken::right_paren) { $this->fail("expected closing ')'"); }
+		$this->advance();
+		return $expr;
+	}
+
 	private function comparison(int $start): QueryComparison
 	{
 		$path vector<QuerySpan> = [];
@@ -282,6 +330,10 @@ class QueryParser {
 		while ($this->token === QueryToken::dot) {
 			$this->advance();
 			$path[] = $this->take_name();
+		}
+		$expression ?QueryExpression = null;
+		if ($this->host_flavor !== "" && count($path) === 1 && $this->token === QueryToken::left_paren) {
+			$expression = $this->call_expression($path[0], 1);
 		}
 		$operator_span = $this->span();
 		$op = QueryOperator::equal;
@@ -295,7 +347,9 @@ class QueryParser {
 			if (!$this->word("null")) { $this->fail("expected NULL"); }
 			$operand = $this->span();
 			$this->advance();
-			return new QueryComparison($start, $path, $op, $operator_span, $operand, -1);
+			$part = new QueryComparison($start, $path, $op, $operator_span, $operand, -1);
+			$part->expression = $expression;
+			return $part;
 		} else {
 			$negated = $this->word("not");
 			if ($negated) { $this->advance(); }
@@ -324,7 +378,9 @@ class QueryParser {
 			if ($this->token !== QueryToken::right_paren) { $this->fail("expected closing ')'"); }
 			$this->advance();
 		}
-		return new QueryComparison($start, $path, $op, $operator_span, $operand, $bind_index);
+		$part = new QueryComparison($start, $path, $op, $operator_span, $operand, $bind_index);
+		$part->expression = $expression;
+		return $part;
 	}
 
 	private function where_clause(QuerySelection $node): void
@@ -404,7 +460,24 @@ class QueryParser {
 	private function selection(int $depth, bool $root): QuerySelection
 	{
 		if ($depth > 256) { $this->fail("selection nesting exceeds 256"); }
+		if (!$root && $this->token === QueryToken::star) {
+			$wild = new QuerySelection($this->span());
+			$this->advance();
+			return $wild;
+		}
 		$node = new QuerySelection($this->take_name());
+		if (!$root && $this->host_flavor !== "") {
+			if ($this->token === QueryToken::left_paren) {
+				$node->expression = $this->call_expression($node->name, 1);
+				if (!$this->word("as")) { $this->fail("computed projection requires AS"); }
+			}
+			if ($this->word("as")) {
+				$this->advance();
+				$node->alias = $this->take_name();
+				$node->end = $node->alias->end;
+				return $node;
+			}
+		}
 		if ($this->token !== QueryToken::dot) {
 			if ($root) { $this->fail("expected a root selector block"); }
 			return $node;
@@ -424,6 +497,23 @@ class QueryParser {
 			$node->children[] = $this->selection($depth + 1, false);
 		}
 		if ($this->token === QueryToken::where_clause) { $this->where_clause($node); }
+		if ($root && $this->host_flavor !== "") {
+			if ($this->word("group")) {
+				$this->advance();
+				if (!$this->word("by")) { $this->fail("expected GROUP BY"); }
+				$this->advance();
+				$node->grouping[] = $this->take_name();
+				while ($this->token === QueryToken::comma) {
+					$this->advance();
+					$node->grouping[] = $this->take_name();
+				}
+			}
+			if ($this->word("having")) {
+				$start = $this->start;
+				$this->advance();
+				$node->having = $this->comparison($start);
+			}
+		}
 		if ($root) { $this->listing($node); }
 		if ($this->token !== QueryToken::close_block) { $this->fail("expected ',' or closing '}'"); }
 		$node->end = $this->end;

@@ -18,12 +18,13 @@ args = parser.parse_args()
 with tempfile.TemporaryDirectory() as directory:
     build = Path(directory)
     subprocess.run([sys.executable, repo / "reader/generate.py", args.reader, args.compiler,
-                    build, *sorted(args.models.glob("*.model"))], check=True)
+                    build, "--storage", *sorted(args.models.glob("*.model"))], check=True)
     adapter = build / "export-models"
     subprocess.run(["clang++", "-std=c++23", "-I", build, sample / "offline/reflected_models.cpp",
                     "-o", adapter], check=True)
     files = {p: (build / p).read_bytes() for p in json.loads(
         (build / "openm3.module.json").read_bytes())["sources"] if p not in {"openm3.entry.phs", "openm3.app_root.phs", "openm3.attributes.phs"}}
+    files.update((p.name, p.read_bytes()) for p in build.glob("*.graph.phs"))
     files["reflected_models.phs"] = subprocess.check_output([adapter])
     files["write_fields.phs"] = subprocess.check_output([adapter, "--write-fields"])
     for name, content in files.items():
@@ -31,6 +32,6 @@ with tempfile.TemporaryDirectory() as directory:
         if args.check:
             if not dest.exists() or dest.read_bytes() != content:
                 sys.exit(f"Regenerate {dest}")
-        else:
+        elif not dest.exists() or dest.read_bytes() != content:
             args.output.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(content)

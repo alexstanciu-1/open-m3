@@ -1,0 +1,73 @@
+/** A resolved SQL operand. Free columns must be group keys in an aggregate projection. */
+class ProviderOperand
+{
+	public string $sql;
+	public string $kind;
+	public bool $aggregate;
+	public vector<string> $free_columns;
+
+	public function __construct(string $sql, string $kind)
+	{
+		$this->sql = $sql;
+		$this->kind = $kind;
+	}
+}
+
+/** Resolve the physical column and its bind/result kind. */
+function provider_column(StorageOccurrence $occ, string $key): ProviderOperand
+{
+	if (!hash_contains($occ->storage->columns, $key)) { throw new Exception("Expected a mapped scalar at " . $occ->path . "." . $key); }
+	$type = $occ->storage->columns[$key]->sql_type;
+	$kind = "s";
+	if ($type === "INT") { $kind = "i"; }
+	if ($type === "DECIMAL(20,4)") { $kind = "d"; }
+	$out = new ProviderOperand(mysql_identifier($key), $kind);
+	$out->free_columns[] = $key;
+	return $out;
+}
+
+/** Hex encoding keeps literal bytes independent of the connection's backslash escape mode. */
+function provider_sql_string(string $quoted): string
+{
+	$value = str_replace("''", "'", substr($quoted, 1, strlen($quoted) - 2));
+	$digits = "0123456789abcdef";
+	$hex = "";
+	for ($i = 0; $i < strlen($value); $i++) {
+		$b = string_byte_at($value, $i);
+		$hex .= string_byte_slice($digits, $b >> 4, 1) . string_byte_slice($digits, $b & 15, 1);
+	}
+	return "CONVERT(X'" . $hex . "' USING utf8mb4)";
+}
+
+/** Compile a validated SQL expression and track dependencies outside aggregate calls. */
+function provider_operand(string $source, QueryExpression $expr, StorageOccurrence $occ, int &$at): ProviderOperand
+{
+	$at = $expr->name->start;
+	$text = provider_text($source, $expr->name);
+	if ($expr->literal) { return new ProviderOperand(provider_sql_string($text), "s"); }
+	if ($expr->star) { throw new Exception("Only COUNT accepts *"); }
+	if (!$expr->call) { return provider_column($occ, $text); }
+	$name = strtolower($text);
+	$count = count($expr->args);
+	$kind = "i";
+	$sql = "COUNT";
+	if ($name === "length") { $sql = "LENGTH"; }
+	else if ($name === "concat") { $sql = "CONCAT"; $kind = "s"; }
+	else if ($name !== "count") { throw new Exception("Unknown SQL function " . $text); }
+	if ($name !== "concat" && $count !== 1) { throw new Exception($sql . " requires one argument"); }
+	$out = new ProviderOperand("", $kind);
+	$args vector<string> = [];
+	foreach ($expr->args as $arg) {
+		if ($name === "count" && $arg->star) { $args[] = "*"; continue; }
+		$value = provider_operand($source, $arg, $occ, $at);
+		$args[] = $value->sql;
+		if ($value->aggregate && $name === "count") { throw new Exception("Nested aggregate"); }
+		if ($value->aggregate) { $out->aggregate = true; }
+		if ($name !== "count") {
+			foreach ($value->free_columns as $field) { $out->free_columns[] = $field; }
+		}
+	}
+	if ($name === "count") { $out->aggregate = true; }
+	$out->sql = $sql . "(" . implode(", ", $args) . ")";
+	return $out;
+}

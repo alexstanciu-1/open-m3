@@ -16,7 +16,7 @@ struct Column {
 struct Occurrence {
     const schema_property* edge;
     int parent;
-    std::string_view table, identity, owner, junction, target_column;
+    std::string_view table, identity, owner, junction, target_column, reference_column;
     std::span<const Column> columns;
     std::span<const size_t> required_overrides;
 

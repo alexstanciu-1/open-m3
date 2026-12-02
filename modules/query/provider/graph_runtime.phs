@@ -1,0 +1,198 @@
+/** Execution-local row consumer implemented by the generated model adapter. */
+abstract class OpenM3GraphExecution {
+	public abstract function consume(int $index, OpenM3GraphStep $step, dynamic $row): void;
+}
+
+/** Decode the small integer vectors in the provider's compiled plan literal. */
+function graph_integers(json_node $array): vector<int>
+{
+	$result vector<int> = [];
+	for ($i = 0; $i < json_node_size($array); $i++) {
+		$value json_node = json_node_at($array, $i);
+		$result[] = json_node_int($value);
+	}
+	return $result;
+}
+
+/** Shared scalar layout passed to model decoders for every row of a step. */
+class OpenM3GraphLayout {
+	public readonly vector<int> $slots;
+
+	public function __construct(json_node $record)
+	{
+		$this->slots = graph_integers($record);
+	}
+}
+
+/** One selected relationship occurrence and its typed destination slots. */
+class OpenM3GraphAction {
+	public readonly int $edge;
+	public readonly int $offset;
+	public readonly OpenM3GraphLayout $layout;
+	public readonly bool $filtered;
+
+	/** Resolve the relationship occurrence and its destination slots. */
+	public function __construct(json_node $record)
+	{
+		$edge json_node = json_node_at($record, 0);
+		$offset json_node = json_node_at($record, 1);
+		$slots json_node = json_node_at($record, 2);
+		$filtered json_node = json_node_at($record, 3);
+		$this->edge = json_node_int($edge);
+		$this->offset = json_node_int($offset);
+		$this->layout = new OpenM3GraphLayout($slots);
+		$this->filtered = json_node_boolean($filtered);
+	}
+}
+
+/** A root or child SQL step with capture positions in original source order. */
+class OpenM3GraphStep
+{
+	/** PROPERTIES */
+	public readonly string $prefix;
+	public readonly string $suffix;
+	public readonly string $types;
+	public readonly vector<int> $captures;
+	public readonly int $owner;
+	public readonly OpenM3GraphLayout $layout;
+	public readonly vector<OpenM3GraphAction> $actions;
+	public readonly string $statement_key;
+
+	/** CONSTRUCTOR */
+	/** Retain the SQL fragments, bind order and result layout for this step. */
+	public function __construct(string $prefix, string $suffix, string $types, vector<int> $captures, int $owner,
+		OpenM3GraphLayout $layout, vector<OpenM3GraphAction> $actions)
+	{
+		$this->prefix = $prefix;
+		$this->suffix = $suffix;
+		$this->types = $types;
+		$this->captures = $captures;
+		$this->owner = $owner;
+		$this->layout = $layout;
+		$this->actions = $actions;
+		$this->statement_key = $prefix . $suffix;
+	}
+
+	/** METHODS */
+	/** Bind batch owner keys before the step-specific captures. */
+	public function rows(OpenM3QuerySession $session, dynamic $values, const vector<int> &$owners, int $start, int $size): mysqli_result
+	{
+		$sql = $this->prefix;
+		$args dynamic = [];
+		if ($size > 0) {
+			$sql .= "(?" . str_repeat(",?", $size - 1) . ")";
+			for ($i = $start; $i < $start + $size; $i++) { $args[] = $owners[$i]; }
+		}
+		foreach ($this->captures as $index) { $args[] = $values[$index]; }
+		return $session->rows($sql . $this->suffix, str_repeat("i", $size) . $this->types, $args);
+	}
+}
+
+/** The application retains one immutable plan per distinct provider descriptor. */
+class OpenM3GraphPlans {
+	public hash<OpenM3GraphPlan,string> $entries;
+}
+
+/** Intern compiled layouts across query sites in the application. */
+class OpenM3GraphPlan
+{
+	/** STATIC PROPERTIES */
+	private static function<OpenM3GraphPlans()> $registry;
+
+	/** PROPERTIES */
+	private readonly vector<OpenM3GraphStep> $steps;
+
+	/** CONSTRUCTOR */
+	/** Decode this shape on its first use. */
+	private function __construct(string $shape)
+	{
+		$error ?json_parse_error = null;
+		$doc = json_document_parse($shape, $error);
+		if ($error !== null) { throw new Exception("Invalid compiled graph plan"); }
+		$root json_node = json_document_root($doc);
+		$records json_node = json_node_at($root, 1);
+		$steps vector<OpenM3GraphStep> = [];
+		for ($i = 0; $i < json_node_size($records); $i++) {
+			$row json_node = json_node_at($records, $i);
+			$prefix json_node = json_node_at($row, 0);
+			$suffix json_node = json_node_at($row, 1);
+			$types json_node = json_node_at($row, 2);
+			$captures json_node = json_node_at($row, 3);
+			$owner json_node = json_node_at($row, 4);
+			$slots json_node = json_node_at($row, 5);
+			$list json_node = json_node_at($row, 6);
+			$actions vector<OpenM3GraphAction> = [];
+			for ($j = 0; $j < json_node_size($list); $j++) {
+				$action json_node = json_node_at($list, $j);
+				$actions[] = new OpenM3GraphAction($action);
+			}
+			$steps[] = new OpenM3GraphStep(json_node_string($prefix), json_node_string($suffix), json_node_string($types),
+				graph_integers($captures), json_node_int($owner), new OpenM3GraphLayout($slots), $actions);
+		}
+		$this->steps = $steps;
+	}
+
+	/** METHODS */
+	/** Run all steps against the same snapshot with execution-local owner keys. */
+	public function execute(OpenM3GraphExecution $run, dynamic $values): void
+	{
+		$active = OpenM3Query::active_session();
+		$db = $active->database();
+		$own = false;
+		if (count($this->steps) > 1) {
+			$status = $db->query("SELECT @@in_transaction, @@autocommit");
+			if ($db->errno !== 0) { throw new Exception($db->error); }
+			$flags mysqli_result = $status;
+			$row = $flags->fetch_row();
+			$own = (int)$row[0] === 0 && (int)$row[1] === 1;
+		}
+		if ($own) {
+			$db->query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+			if ($db->errno !== 0) { throw new Exception($db->error); }
+			$db->query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY");
+			if ($db->errno !== 0) { throw new Exception($db->error); }
+		}
+		try {
+			$owners vector<int> = [];
+			foreach ($this->steps as $index => $step) {
+				$session = $active->graph_step($step->statement_key);
+				if ($index === 0) {
+					$rows = $step->rows($session, $values, $owners, 0, 0);
+					for ($i = 0; $i < $rows->num_rows; $i++) {
+						$data = $rows->fetch_row();
+						$owners[] = (int)$data[0];
+						$run->consume($index, $step, $data);
+					}
+				} else {
+					for ($start = 0; $start < count($owners); $start += 500) {
+						$size = count($owners) - $start;
+						if ($size > 500) { $size = 500; }
+						$rows = $step->rows($session, $values, $owners, $start, $size);
+						for ($i = 0; $i < $rows->num_rows; $i++) { $run->consume($index, $step, $rows->fetch_row()); }
+					}
+				}
+			}
+			if ($own && !$db->commit()) { throw new Exception($db->error); }
+		} catch (Exception $error) {
+			if ($own && !$db->rollback()) { throw new Exception($error->get_message() . "; rollback failed: " . $db->error); }
+			throw $error;
+		}
+	}
+
+	/** STATIC METHODS */
+	private static function plans(): OpenM3GraphPlans
+	{
+		$get = self::$registry;
+		if (isset($get)) { return $get(); }
+		$plans = new OpenM3GraphPlans();
+		self::$registry = fn() => $plans;
+		return $plans;
+	}
+
+	public static function get(string $shape): OpenM3GraphPlan
+	{
+		$plans = self::plans();
+		if (!hash_contains($plans->entries, $shape)) { $plans->entries[$shape] = new OpenM3GraphPlan($shape); }
+		return $plans->entries[$shape];
+	}
+}

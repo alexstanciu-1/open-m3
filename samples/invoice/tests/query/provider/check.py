@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -48,14 +49,44 @@ def protocol(provider, app):
             params[1]["type"] = "string"
             err = request("generate", flavor, **fields)["error"]
             assert err["offset"] == raw.rindex(capture.encode()) and "integer capture" in err["message"], err
+        for i, (projection, token, message) in enumerate([
+            ("COUNT(*) AS N, Number", "Number", "Ungrouped result column"),
+            ("Number AS Label, LENGTH(Number) AS label", "label", "Duplicate projection alias"),
+            ("LENGTH(Missing) AS N", "Missing", "Expected a mapped scalar"),
+            ("LENGTH(Number,Number) AS N", "LENGTH", "requires one argument"),
+            ("MAGIC(Number) AS N", "MAGIC", "Unknown SQL function"),
+        ]):
+            path = f"invalid-{i}"
+            source = "{ Invoices.{" + projection + "} }"
+            request("source", path, text=source, flavor="php")
+            error = request("parse", path, opening=0)["error"]
+            assert error["offset"] == source.index(token) and message in error["message"], error
+        graph_literals = []
+        for site, parameter, field in [("first", "price", "Number"), ("second", "minimum", "Number"),
+                                       ("different", "price", "CustomerName")]:
+            source = "{ Invoices.{" + field + ", Items.{Description WHERE UnitPrice > $" + parameter + "}} }"
+            request("source", site, text=source, flavor="php")
+            parsed = request("parse", site, opening=0)
+            body = request("generate", site, handle=parsed["handle"], site=site, return_type=parsed["root_type"],
+                           result_property="Invoices", body_flavor="php",
+                           parameters=[dict(name="arg0", capture=parameter, type="float64")])["body"]
+            literal = re.search(r"OpenM3GraphPlan::get\(('.*')\)->execute", body)
+            assert literal and "new OpenM3GraphStep" not in body and "function(" not in body, body
+            graph_literals.append(literal[1])
+        first, second, different = graph_literals
+        assert first == second and first != different
         process.stdin.close()
         assert process.wait(timeout=10) == 0
+        return graph_literals
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiler", type=Path)
     parser.add_argument("provider", type=Path)
+    bench = parser.add_mutually_exclusive_group()
+    bench.add_argument("--graph-bench", action="store_true", help="compare compiled and handwritten graph hydration")
+    bench.add_argument("--bench", action="store_true", help="compare grouped projections with handwritten decoding")
     parser.add_argument("--diagnostics-only", action="store_true")
     args = parser.parse_args()
     scpp, provider = args.compiler.resolve(), args.provider.resolve()
@@ -70,7 +101,7 @@ def main():
             shutil.copyfile(repo / file, app / file)
         entry = app / manifest["entry"]
         (app / "module.json").write_text(json.dumps(manifest))
-        protocol(provider, app)
+        first, second, different = protocol(provider, app)
         facts = scpp / "build/clang/native-layout/facts.json"
         cpp = work / "cpp"
 
@@ -90,9 +121,21 @@ def main():
         if args.diagnostics_only:
             return
 
-        shutil.copyfile(here / "main.phs", entry)
+        identity_check = (f"if (OpenM3GraphPlan::get({first}) !== OpenM3GraphPlan::get({second}) || "
+                          f"OpenM3GraphPlan::get({first}) === OpenM3GraphPlan::get({different})) "
+                          '{ throw new Exception("Graph plan identity"); }')
+        entry.write_text((here / "main.phs").read_text().replace("$args = cli_arguments();", identity_check + "\n$args = cli_arguments();"))
         shutil.copyfile(here / "lookup.js", app / "lookup.js")
         manifest["sources"].append("lookup.js")
+        if args.bench or args.graph_bench:
+            shutil.copyfile(sample / "bench/query_projection.phs", app / "query_projection.phs")
+            manifest["sources"].append("query_projection.phs")
+            runner = "bench_projection"
+            if args.graph_bench:
+                runner = "bench_graph"
+                shutil.copyfile(sample / "bench/query_graph.phs", app / "query_graph.phs")
+                manifest["sources"].append("query_graph.phs")
+            entry.write_text(entry.read_text().replace("return 0;", f"return {runner}($db);"))
         (app / "module.json").write_text(json.dumps(manifest))
 
         def rebuilt():
@@ -104,11 +147,13 @@ def main():
         model = app / "samples/invoice/model/invoice.json"
         schema = json.loads(model.read_text())
         schema["storage"]["table"] = "Billing_Invoices"
+        schema["properties"]["Customer"]["storage"]["reference"] = "BuyerKey"
+        schema["properties"]["Recipients"]["storage"]["manyToMany"] = "Recipient_Links"
         model.write_text(json.dumps(schema))
         assert rebuilt() and not rebuilt()
         bundle = json.loads((cpp / "manifest.json").read_text())
         companions = [cpp / unit for name, unit in bundle["sources"].items() if "#generated.phs" in name]
-        assert len(companions) == 2 and all("Billing_Invoices" in unit.read_text() for unit in companions)
+        assert len(companions) == (3 if args.bench or args.graph_bench else 2) and all("Billing_Invoices" in unit.read_text() for unit in companions)
         toolchain = work / "toolchain.json"
         toolchain.write_text(json.dumps({"cxx": "clang++", "flags": [
             "-std=c++23", "-stdlib=libc++", "-O1", "-I", str(scpp / "runtime/generated/public")]}))
@@ -117,11 +162,31 @@ def main():
         with temporary_db(work) as socket:
             subprocess.run(["mariadb", "--no-defaults", "-uroot", f"--socket={socket}"], check=True, text=True,
                            input="CREATE DATABASE invoice_test; USE invoice_test; CREATE TABLE Billing_Invoices "
-                                 "(Id INT PRIMARY KEY, Number TEXT); INSERT INTO Billing_Invoices VALUES "
+                                 "(Id INT PRIMARY KEY, Number TEXT, CustomerName TEXT DEFAULT 'Acme') CHARACTER SET utf8mb4; INSERT INTO Billing_Invoices (Id,Number) VALUES "
                                  "(7,'Seven'),(11,'Eleven'),(12,''),(13,CONCAT(REPEAT('x',300),CHAR(0),'Z')),"
-                                 "(14,NULL),(15,REPEAT('b',128));")
+                                 "(14,NULL),(15,REPEAT('b',128)); INSERT INTO Billing_Invoices VALUES (16,CONVERT(0xC3A9 USING utf8mb4),'Acme'); UPDATE Billing_Invoices SET CustomerName='Other' WHERE Id=11;")
+            subprocess.run(["mariadb", "--no-defaults", "-uroot", f"--socket={socket}", "invoice_test"], check=True, text=True,
+                           input="""ALTER TABLE Billing_Invoices ADD BuyerKey INT;
+                           CREATE TABLE Customers (Id INT PRIMARY KEY, Name TEXT, Email TEXT);
+                           INSERT INTO Customers VALUES (1,'Alice','a@example.test'),(2,'Bob',NULL),(3,'Cass',NULL);
+                           UPDATE Billing_Invoices SET BuyerKey=1 WHERE Id=7;
+                           CREATE TABLE Recipient_Links (InvoiceId INT, CustomerId INT, PRIMARY KEY (InvoiceId,CustomerId));
+                           INSERT INTO Recipient_Links VALUES (7,1),(7,2),(7,3);
+                           CREATE TABLE InvoiceItems (Id INT PRIMARY KEY, InvoiceId INT, Description TEXT, Quantity DECIMAL(20,4), UnitPrice DECIMAL(20,4));
+                           INSERT INTO InvoiceItems VALUES (1,7,'qualifies',4,5),(2,7,'loaded',1,20),(3,11,'qualifies',4,5),(4,12,'excluded',1,20);""")
             actual = subprocess.check_output([work / "native/program", socket], text=True)
-            assert actual == "Seven Seven Eleven\n", actual
+            if args.bench or args.graph_bench:
+                import statistics
+                lines = actual.splitlines()
+                assert lines[0] == "Seven Seven Eleven" and len(lines) == 12, actual
+                pairs = [tuple(map(int, line.split())) for line in lines[1:]]
+                reads = 250 if args.graph_bench else 1000
+                print("Graph" if args.graph_bench else "Grouped", "read median µs, handwritten / ORM:",
+                      *(round(statistics.median(col) / reads, 2) for col in zip(*pairs)))
+                print("Median paired overhead share (%):",
+                      round(statistics.median(100 * (orm - hand) / orm for hand, orm in pairs), 2))
+            else:
+                assert actual == "Seven Seven Eleven\n", actual
         print("Schema invalidation and native PHP, JS and whole-root invoice reads passed.")
 
 

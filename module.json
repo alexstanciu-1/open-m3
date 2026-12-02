@@ -27,7 +27,12 @@
     "reader/attributes.phs",
     "samples/invoice/generated/write_fields.phs",
     "samples/invoice/generated/reflected_models.phs",
-    "modules/query/provider/runtime.phs"
+    "modules/query/provider/runtime.phs",
+    "modules/query/provider/graph_runtime.phs",
+    "samples/invoice/generated/Customer.graph.phs",
+    "samples/invoice/generated/DeliveryNote.graph.phs",
+    "samples/invoice/generated/Invoice.graph.phs",
+    "samples/invoice/generated/InvoiceItem.graph.phs"
   ],
   "general_api": true,
   "dependencies": {

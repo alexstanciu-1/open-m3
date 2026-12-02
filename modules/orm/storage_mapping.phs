@@ -5,6 +5,7 @@ class StorageOccurrence {
 	public string $identity;
 	public string $owner_column;
 	public string $junction;
+	public string $reference_column;
 	public string $target_column;
 	public ModelDefinition $model;
 	public SchemaTable $storage;
@@ -39,6 +40,7 @@ class StorageMapping {
 			$model = $types[$field->type];
 			$row = new StorageOccurrence($path, $model, $this->schema->tables[$model->table]);
 			$row->owner_column = $field->owner_column;
+			$row->reference_column = $field->reference_column;
 			if ($field->shared_key !== "") { $row->owner_column = $field->shared_key; }
 			if ($field->junction !== "") {
 				$pair = $this->schema->tables[$physical]->pair_key;

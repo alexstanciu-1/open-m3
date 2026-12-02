@@ -56,7 +56,8 @@ function plan_parent_insert(json_node $parent, ModelDefinition $model, hash<Reso
 	$slots vector<string> = [];
 	$values vector<string> = [];
 	foreach ($model->properties as $key => $field) {
-		if ($field->is_list || $field->shared_key !== "") { continue; }
+		if ($field->reference_column !== "" && json_node_has($parent, $key)) { throw new Exception("Writing reference $path.$key is unsupported"); }
+		if ($field->reference_column !== "" || $field->is_list || $field->shared_key !== "") { continue; }
 		$member = json_node_member($parent, $key);
 		if (!isset($member)) {
 			if ($fields_by_name[$key]->required || $field->storage_notnull) { throw new Exception("Missing $path.$key"); }

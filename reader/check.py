@@ -124,6 +124,7 @@ static_assert(item->owner == "OwnerKey" && by_name("AllItems")->owner.empty());
 static_assert(item->required(quantity(*item)) && !by_name("AllItems")->required(quantity(*by_name("AllItems"))));
 static_assert(&quantity(*item) == &quantity(*by_name("AllItems")));
 static_assert(by_name("Recipients")->junction == "InvoiceRecipients" && by_name("Recipients")->target_column == "CustomerId");
+static_assert(by_name("Customer")->reference_column == "CustomerId");
 static_assert(by_name("DeliveryNote")->owner == "Id");
 ''')
     subprocess.run(["clang++", "-std=c++23", "-fsyntax-only", probe], check=True)

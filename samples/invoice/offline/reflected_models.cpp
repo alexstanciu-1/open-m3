@@ -50,6 +50,7 @@ static void emit(std::string_view name) {
                   << f->required << ", " << f->not_null << ", " << f->indexed << ");\n"
                   << "    $field->weak_ref = " << f->weak_ref << ";\n"
                   << "    $field->sub = " << f->sub << ";\n";
+        if (auto ref = attr<attrs::Reference>(p->attributes)) std::cout << "    $field->reference_column = " << literal(ref->column) << ";\n";
         if (junction) std::cout << "    $field->junction = " << literal(junction->junction) << ";\n";
         if (shared) std::cout << "    $field->shared_key = " << literal(shared->shared_key) << ";\n";
         std::cout << "    $fields[" << literal(p->name) << "] = $field;\n";
@@ -87,7 +88,7 @@ static void write_projection(std::string_view name, std::string_view owner = {})
     std::vector<const selected::property*> scalars;
     for (auto p : model.properties) {
         if (p->name == "Id" || p->name == owner || !p->element_type.empty() ||
-            attr<attrs::OneToOne>(p->attributes)) continue;
+            attr<attrs::OneToOne>(p->attributes) || attr<attrs::Reference>(p->attributes)) continue;
         scalars.push_back(p);
     }
     std::cout << "class " << name << "ResolvedScalars {\n";

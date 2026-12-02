@@ -100,6 +100,12 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         assert restore.returncode == 0 and query(links_sql) == original_links, restore
         links = [row.split("\t") for row in query(links_sql)]
         assert len({owner for owner, customer in links if customer == "2"}) == 2
+        query(f"UPDATE Invoices SET CustomerId=2 WHERE Id={owner}")
+        held = subprocess.run([work / "native/program", socket, "--delete-shared-customer"], cwd=work, capture_output=True, text=True)
+        assert held.returncode and "Target is referenced" in held.stdout, held
+        assert query(f"SELECT CustomerId FROM Invoices WHERE Id={owner}") == ["2"]
+        assert query(links_sql) == original_links and query(customers_sql) == customers
+        query(f"UPDATE Invoices SET CustomerId=NULL WHERE Id={owner}")
         subprocess.run([work / "native/program", socket, "--delete-shared-customer"], cwd=work, check=True)
         assert query("SELECT Id, Name FROM Customers ORDER BY Id") == ["1\tA", "3\tC"]
         assert query(links_sql) == [f"{owner}\t{customer}" for owner, customer in links if customer != "2"]
@@ -220,7 +226,7 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
 
         new_lines = []
         for slot, new_id in enumerate(created, 1):
-            expected_parents[new_id] = [new_id, "Shared number", f"Mixed new {slot}", "NULL", "NULL", "NULL"]
+            expected_parents[new_id] = [new_id, "Shared number", f"Mixed new {slot}", "NULL", "NULL", "NULL", "NULL"]
             new_lines.extend([[new_id, f"New line {slot}/{j}", "1.0000", "NULL"] for j in range(1, 4)])
             expected_links.update([f"{new_id}\t1", f"{new_id}\t{2000 + slot}"])
             expected_notes[new_id] = [new_id, f"New note {slot}"]

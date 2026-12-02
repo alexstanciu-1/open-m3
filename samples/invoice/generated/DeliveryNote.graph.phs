@@ -1,0 +1,24 @@
+class OpenM3Read_DeliveryNote {
+  public hash<Omi\OpenM3\InvoiceProject\DeliveryNote,int> $objects;
+  public function load(dynamic $row, int $offset, OpenM3GraphLayout $layout): Omi\OpenM3\InvoiceProject\DeliveryNote {
+    $id = (int)$row[$offset];
+    if (!hash_contains($this->objects, $id)) { $this->objects[$id] = new Omi\OpenM3\InvoiceProject\DeliveryNote(); }
+    $object = $this->objects[$id];
+    $object->Id = $id;
+    foreach ($layout->slots as $i => $slot) {
+      $cell = $row[$offset + $i + 1];
+      if ($slot < 0) {
+        $slot = -1 - $slot;
+        if (is_null($cell)) { throw new Exception("SQL NULL for required graph field"); }
+      }
+      switch ($slot) {
+      case 0:
+        if (is_null($cell)) { throw new Exception("SQL NULL for DeliveryNote.Text"); }
+        else { $object->Text = (string)$cell; }
+        break;
+      default: throw new Exception("Invalid graph field slot");
+      }
+    }
+    return $object;
+  }
+}

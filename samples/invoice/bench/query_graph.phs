@@ -1,0 +1,128 @@
+use Omi\OpenM3\InvoiceProject\Invoice as ControlInvoice;
+use Omi\OpenM3\InvoiceProject\Customer as ControlCustomer;
+use Omi\OpenM3\InvoiceProject\InvoiceItem as ControlItem;
+use Omi\OpenM3\InvoiceProject\App as ControlRoot;
+
+/** Handwritten fixture control on the same batched snapshot transport. */
+class ControlGraphRead extends OpenM3GraphExecution {
+	/** PROPERTIES */
+	public ControlRoot $app;
+	private OpenM3Read_Invoice $invoices;
+	private OpenM3Read_Customer $customers;
+
+	/** CONSTRUCTOR */
+	public function __construct()
+	{
+		$this->app = new ControlRoot();
+		$this->invoices = new OpenM3Read_Invoice();
+		$this->customers = new OpenM3Read_Customer();
+	}
+
+	/** METHODS */
+	/** Hydrate the handwritten control from a root, junction or item row. */
+	public override function consume(int $index, OpenM3GraphStep $step, dynamic $row): void
+	{
+		if ($index === 0) { $this->invoice($row); }
+		else if ($index === 1) { $this->recipient($row); }
+		else { $this->item($row); }
+	}
+
+	/** Read a root and its optional customer. */
+	private function invoice(dynamic $row): void
+	{
+		$id = (int)$row[0];
+		$item = new ControlInvoice();
+		$item->Id = $id;
+		$item->Number = (string)$row[1];
+		$this->invoices->objects[$id] = $item;
+		$item->orm_load_relation("Items", "filtered");
+		$item->orm_load_relation("Recipients", "complete");
+		$item->orm_load_relation("Customer", "complete");
+		if (!is_null($row[2])) {
+			$key = (int)$row[2];
+			if (!hash_contains($this->customers->objects, $key)) { $this->customers->objects[$key] = new ControlCustomer(); }
+			$c = $this->customers->objects[$key];
+			$c->Id = $key;
+			$c->Name = (string)$row[3];
+			$item->Customer = $c;
+		}
+		$this->app->Invoices[] = $item;
+	}
+
+	/** Attach a recipient using the junction owner identity. */
+	private function recipient(dynamic $row): void
+	{
+		$key = (int)$row[0];
+		if (!hash_contains($this->customers->objects, $key)) { $this->customers->objects[$key] = new ControlCustomer(); }
+		$c = $this->customers->objects[$key];
+		$c->Id = $key;
+		$c->Name = (string)$row[1];
+		if (!is_null($row[2])) { $c->Email = (string)$row[2]; }
+		$owner = $this->invoices->objects[(int)$row[3]];
+		$owner->Recipients[] = $c;
+	}
+
+	/** Attach a line item to its owner. */
+	private function item(dynamic $row): void
+	{
+		$line = new ControlItem();
+		$line->Id = (int)$row[0];
+		$line->InvoiceId = (int)$row[1];
+		$line->Description = (string)$row[2];
+		$line->Quantity = (float)$row[3];
+		$line->UnitPrice = (float)$row[4];
+		$owner = $this->invoices->objects[(int)$row[1]];
+		$owner->Items[] = $line;
+	}
+}
+
+/** Run the handwritten invoice graph on the common SQL transport. */
+function control_graph(float $price, float $quantity): vector<ControlInvoice>
+{
+	$run = new ControlGraphRead();
+	$plan = OpenM3GraphPlan::get('["Control.Invoices",[["SELECT r.`Id`, r.`Number`, t1.`Id`, t1.`Name` FROM `Billing_Invoices` r LEFT JOIN `Customers` t1 ON t1.`Id` = r.`BuyerKey` WHERE EXISTS (SELECT 1 FROM `InvoiceItems` x WHERE x.`InvoiceId` = r.`Id` AND x.`Quantity` > ?) ORDER BY r.`Id`","","d",[1],-1,[],[]],' .
+		'["SELECT t2.`Id`, t2.`Name`, t2.`Email`, j.`InvoiceId` FROM `Recipient_Links` j JOIN `Customers` t2 ON j.`CustomerId` = t2.`Id` WHERE j.`InvoiceId` IN "," ORDER BY j.`InvoiceId`, t2.`Id`","",[],3,[],[]],' .
+		'["SELECT t3.`Id`, t3.`InvoiceId`, t3.`Description`, t3.`Quantity`, t3.`UnitPrice` FROM `InvoiceItems` t3 WHERE t3.`InvoiceId` IN "," AND (t3.`UnitPrice` > ?) ORDER BY t3.`InvoiceId`, t3.`Id`","d",[0],1,[],[]]]]');
+	$values dynamic = [];
+	$values[] = $price;
+	$values[] = $quantity;
+	$plan->execute($run, $values);
+	return $run->app->Invoices;
+}
+
+/** Time checked graph reads including transaction management and model assembly. */
+function graph_trial(mysqli $db, bool $compiled, int $reads): int
+{
+	$start = projection_clock($db);
+	for ($i = 0; $i < $reads; $i++) {
+		$graph vector<ControlInvoice> = [];
+		if ($compiled) { $graph = compiled_graph(10.0, 3.0); }
+		else { $graph = control_graph(10.0, 3.0); }
+		$c = $graph[0]->Customer;
+		if (count($graph) !== 2 || $c === null || $c !== $graph[0]->Recipients[0] || $c->Email !== "a@example.test" ||
+			count($graph[0]->Recipients) !== 3 || $graph[0]->Items[0]->Description !== "loaded" ||
+			count($graph[1]->Items) !== 0 || $graph[1]->Customer !== null) { throw new Exception("Graph benchmark mismatch"); }
+	}
+	return projection_clock($db) - $start;
+}
+
+/** Compare both hydrators in alternating order and check server statement reuse. */
+function bench_graph(mysqli $db): int
+{
+	OpenM3Query::use_connection($db);
+	$initial = prepared_count($db);
+	graph_trial($db, true, 12);
+	$prepares = prepared_count($db);
+	if ($prepares !== $initial + 3) { throw new Exception("Expected three prepared graph steps"); }
+	graph_trial($db, false, 12);
+	if (prepared_count($db) !== $prepares) { throw new Exception("Control and compiled SQL differ"); }
+	for ($i = 0; $i < 11; $i++) {
+		$hand = 0;
+		if ($i % 2 === 0) { $hand = graph_trial($db, false, 250); }
+		$orm = graph_trial($db, true, 250);
+		if ($i % 2 === 1) { $hand = graph_trial($db, false, 250); }
+		echo $hand, " ", $orm, "\n";
+	}
+	if (prepared_count($db) !== $prepares) { throw new Exception("Graph benchmark changed statement shapes"); }
+	return 0;
+}

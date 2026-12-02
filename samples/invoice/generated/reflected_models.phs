@@ -61,6 +61,11 @@ function reflected_invoice_models(string $ns): hash<ModelDefinition,string> {
     $field->sub = false;
     $field->junction = 'InvoiceRecipients';
     $fields['Recipients'] = $field;
+    $field = new ModelProperty('Customer', false, '', false, false, false);
+    $field->weak_ref = true;
+    $field->sub = false;
+    $field->reference_column = 'CustomerId';
+    $fields['Customer'] = $field;
     $field = new ModelProperty('DeliveryNote', false, '', false, false, false);
     $field->weak_ref = false;
     $field->sub = true;

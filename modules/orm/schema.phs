@@ -14,7 +14,7 @@ class SchemaColumn {
 		$this->implicit = $implicit;
 		$this->indexed = false;
 		$this->sequence = "";
-		$this->auto_increment = $implicit;
+		$this->auto_increment = $primary && $implicit;
 		$this->not_null = $primary || $not_null;
 	}
 }
@@ -24,6 +24,7 @@ class SchemaRelation {
 	public string $path;
 	public string $parent_table;
 	public string $parent_column;
+	public bool $reference_only;
 
 	public function __construct(string $path, string $parent_table, string $parent_column)
 	{
@@ -78,6 +79,16 @@ function table_columns(ModelDefinition $model, string $path): hash<SchemaColumn,
 		$columns["Id"] = new SchemaColumn("INT", true, true, true);
 	}
 	foreach ($model->properties as $key => $property) {
+		if ($property->reference_column !== "") {
+			$column = $property->reference_column;
+			if ($column === "Id" || hash_contains($model->properties, $column) || hash_contains($columns, $column)) {
+				throw new Exception("Reference column collision at $path.$column");
+			}
+			$foreign = new SchemaColumn("INT", false, true, $property->storage_notnull);
+			$foreign->indexed = true;
+			$columns[$column] = $foreign;
+			continue;
+		}
 		if ($property->is_list || $property->shared_key !== "") {
 			if ($key === "Id") { throw new Exception("Expected a scalar at $path.Id"); }
 			continue;
@@ -139,10 +150,10 @@ function walk_schema(ModelDefinition $model, string $path, hash<ModelDefinition,
 	}
 	foreach ($model->properties as $key => $property) {
 		$field_path = "$path.$key";
-		if ($property->weak_ref !== ($property->junction !== "")) {
+		if ($property->weak_ref !== ($property->junction !== "" || $property->reference_column !== "")) {
 			throw new Exception("Expected weak-reference junction or owned part at $field_path");
 		}
-		if (!$property->is_list && $property->shared_key === "") {
+		if (!$property->is_list && $property->shared_key === "" && $property->reference_column === "") {
 			if ($table === "") { throw new Exception("Expected a root collection at $field_path"); }
 			continue;
 		}
@@ -176,6 +187,15 @@ function walk_schema(ModelDefinition $model, string $path, hash<ModelDefinition,
 			$junction->relations[$target] = new SchemaRelation($field_path, $child->table, "Id");
 			$schema->tables[$join] = $junction;
 			$schema->paths[$field_path] = $join;
+		} else if ($property->reference_column !== "") {
+			if ($table === "") { throw new Exception("Expected a root collection at $field_path"); }
+			$owner_table = $schema->tables[$table];
+			if ($schema->tables[$child->table]->columns["Id"]->sql_type !== $owner_table->columns[$property->reference_column]->sql_type) {
+				throw new Exception("Incompatible reference identity at $field_path");
+			}
+			$reference = new SchemaRelation($field_path, $child->table, "Id");
+			$reference->reference_only = true;
+			$owner_table->relations[$property->reference_column] = $reference;
 		} else if ($property->shared_key !== "") {
 			$note = $schema->tables[$child->table];
 			$id = $note->columns["Id"];

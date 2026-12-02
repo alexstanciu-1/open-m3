@@ -13,6 +13,7 @@ class ModelProperty {
 	public bool $sub;
 	public string $junction;
 	public string $shared_key;
+	public string $reference_column;
 	public bool $required;
 	public bool $storage_notnull;
 	public bool $indexed;

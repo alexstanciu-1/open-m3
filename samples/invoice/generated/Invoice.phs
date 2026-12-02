@@ -15,6 +15,12 @@ data class Invoice {
   }
   private hash<bool,string> $orm_supplied;
   public function orm_has(string $field): bool { return hash_contains($this->orm_supplied, $field); }
+  private hash<string,string> $orm_loaded_relations;
+  public function orm_load_relation(string $field, string $state): void { $this->orm_loaded_relations[$field] = $state; }
+  public function orm_relation_state(string $field): string {
+    if (!hash_contains($this->orm_loaded_relations, $field)) { return "unloaded"; }
+    return $this->orm_loaded_relations[$field];
+  }
   #[openm3.field(model_type: 'string', required: true, weak_ref: false, sub: false, indexed: true, not_null: false)]
   #[openm3.readonly_if(method: 'Number_readonly_if')]
   public string $Number;
@@ -39,6 +45,10 @@ data class Invoice {
   #[orm.many_to_many(junction: 'InvoiceRecipients')]
   public vector<Customer> $Recipients;
   public function set_Recipients(vector<Customer> $value): void { $this->Recipients = $value; $this->orm_supplied['Recipients'] = true; }
+  #[openm3.field(model_type: 'Customer', required: false, weak_ref: true, sub: false, indexed: false, not_null: false)]
+  #[orm.reference(column: 'CustomerId')]
+  public nullable<Customer> $Customer;
+  public function set_Customer(nullable<Customer> $value): void { $this->Customer = $value; $this->orm_supplied['Customer'] = true; }
   #[openm3.field(model_type: 'DeliveryNote', required: false, weak_ref: false, sub: true, indexed: false, not_null: false)]
   #[orm.one_to_one(shared_key: 'Id')]
   public nullable<DeliveryNote> $DeliveryNote;

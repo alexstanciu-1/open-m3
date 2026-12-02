@@ -7,6 +7,13 @@ function delete_owned_rows(mysqli $db, Schema $schema, string $parent, string $p
 			if ($relation->parent_table !== $parent) { continue; }
 			$table = mysql_identifier($child_name);
 			$predicate = mysql_identifier($column) . " IN ($parent_ids)";
+			if ($relation->reference_only) {
+				$found = $db->query("SELECT 1 FROM $table WHERE $predicate LIMIT 1 FOR UPDATE");
+				if ($db->errno !== 0) { throw new Exception($db->error); }
+				$references mysqli_result = $found;
+				if ($references->num_rows > 0) { throw new Exception("Target is referenced at " . $relation->path); }
+				continue;
+			}
 			if (count($child->pair_key) === 0) {
 				delete_owned_rows($db, $schema, $child_name, "SELECT `Id` FROM $table WHERE $predicate");
 			}

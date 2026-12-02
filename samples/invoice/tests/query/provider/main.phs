@@ -1,9 +1,29 @@
-function prepared_count(mysqli $db): int
+use Omi\OpenM3\InvoiceProject\Invoice as ReadInvoice;
+
+function compiled_graph(float $price, float $quantity): vector<ReadInvoice>
 {
-	$result mysqli_result = $db->query("SHOW SESSION STATUS LIKE 'Com_stmt_prepare'");
+	return query { Invoices.{Number, Customer.{Name}, Recipients.{Name, Email}, Items.{* WHERE UnitPrice>$price} WHERE Items.Quantity>$quantity} };
+}
+
+function second_graph_site(float $minPrice, float $minQuantity): vector<ReadInvoice>
+{
+	return query { Invoices.{
+		Number, Customer.{Name}, Recipients.{Name, Email},
+		Items.{* WHERE UnitPrice > $minPrice} WHERE Items.Quantity > $minQuantity
+	} };
+}
+
+function graph_counter(mysqli $db, string $counter): int
+{
+	$result mysqli_result = $db->query("SHOW SESSION STATUS LIKE '$counter'");
 	$row = $result->fetch_row();
 	$value string = $row[1];
 	return (int)$value;
+}
+
+function prepared_count(mysqli $db): int
+{
+	return graph_counter($db, "Com_stmt_prepare");
 }
 
 $args = cli_arguments();
@@ -46,4 +66,59 @@ try {
 	$rejected = $error->get_message() === "SQL NULL for App.Invoices.Number";
 }
 if (!$rejected || jsLookup(7) !== "Seven") { throw new Exception("Expected recovery after NULL invoice number"); }
+$id = 16;
+$computed = query { Invoices.{Number, LENGTH(Number) AS NumberBytes, CONCAT(Number, '-', CustomerName) AS Label WHERE Id=$id} };
+if (!$computed->next() || $computed->integer($computed->slot("NumberBytes")) !== 2 ||
+	$computed->text($computed->slot("Label")) !== "é-Acme" || $computed->text($computed->slot("Number")) !== "é" ||
+	$computed->next()) { throw new Exception("Invalid computed projection"); }
+$id = 14;
+$empty = query { Invoices.{CONCAT(Number, '-', CustomerName) AS Label WHERE Id=$id} };
+if (!$empty->next() || $empty->text($empty->slot("Label")) !== null) { throw new Exception("Expected SQL NULL"); }
+$threshold = 100;
+$wide = query { Invoices.{LENGTH(Number) AS Bytes WHERE LENGTH(Number)>$threshold ORDER BY Bytes DESC} };
+$bytes = $wide->slot("Bytes");
+if (!$wide->next() || $wide->integer($bytes) !== 302 || !$wide->next() || $wide->integer($bytes) !== 128 ||
+	$wide->next()) { throw new Exception("Invalid alias order or function filter"); }
+$minimum = 1;
+$groups = query { Invoices.{CustomerName, COUNT(*) AS InvoiceCount GROUP BY CustomerName HAVING COUNT(*)>$minimum} };
+if (!$groups->next() || $groups->text($groups->slot("CustomerName")) !== "Acme" ||
+	$groups->integer($groups->slot("InvoiceCount")) !== 6 || $groups->next()) { throw new Exception("Invalid aggregate groups"); }
+$price = 10.0;
+$quantity = 3.0;
+$graph = compiled_graph($price, $quantity);
+if (count($graph) !== 2 || $graph[0]->Number !== "Seven" || $graph[1]->Number !== "Eleven") { throw new Exception("Graph root qualification"); }
+$a = $graph[0];
+$b = $graph[1];
+if (count($a->Items) !== 1 || $a->Items[0]->Description !== "loaded" || $a->Items[0]->Quantity !== 1.0 ||
+	$a->Items[0]->InvoiceId !== 7 || $a->Items[0]->UnitPrice !== 20.0 || count($b->Items) !== 0 ||
+	$b->orm_relation_state("Items") !== "filtered") { throw new Exception("Graph child filter or wildcard"); }
+$c = $a->Customer;
+if ($c === null || count($a->Recipients) !== 3 || $c !== $a->Recipients[0] || $c->Email !== "a@example.test" ||
+	$b->Customer !== null || count($b->Recipients) !== 0 || $b->orm_relation_state("Recipients") !== "complete" ||
+	$b->orm_relation_state("DeliveryNote") !== "unloaded") { throw new Exception("Graph identity, membership or optional reference"); }
+$prepared = prepared_count($second);
+$again = second_graph_site(100.0, 3.0);
+if (count($again) !== 2 || count($again[0]->Items) !== 0 || count($a->Items) !== 1 ||
+	$again[0] === $a || $again[0]->Customer === $c || prepared_count($second) !== $prepared) {
+	throw new Exception("Repeated graph shape leaked execution state or prepared another statement");
+}
+$name = "Alice";
+$by_recipient = query { Invoices.{Number WHERE Recipients.Name=$name} };
+if (count($by_recipient) !== 1 || $by_recipient[0]->Number !== "Seven" ||
+	$by_recipient[0]->orm_relation_state("Recipients") !== "unloaded") { throw new Exception("Junction predicate loaded unselected edge"); }
+// A caller-owned transaction makes the 501 additional qualifying owners temporary.
+OpenM3Query::use_connection($db);
+if (!$db->begin_transaction()) { throw new Exception($db->error); }
+$db->query("INSERT INTO Billing_Invoices (Id,Number,BuyerKey) SELECT seq+1000, 'batch', 1 FROM seq_1_to_501");
+if ($db->errno !== 0) { throw new Exception($db->error); }
+$db->query("INSERT INTO InvoiceItems SELECT seq+1000,seq+1000,'batch',5,15 FROM seq_1_to_501");
+if ($db->errno !== 0) { throw new Exception($db->error); }
+$executed = graph_counter($db, "Com_stmt_execute");
+$many = compiled_graph(10.0, 3.0);
+if (graph_counter($db, "Com_stmt_execute") !== $executed + 5) { throw new Exception("Expected one root and two batches per collection"); }
+if (count($many) !== 503 || count($many[502]->Items) !== 1 || $many[502]->Customer !== $many[0]->Customer) {
+	throw new Exception("Cross-batch graph membership or identity");
+}
+if (!$db->rollback()) { throw new Exception($db->error); }
+if (count(compiled_graph(10.0, 4.0)) !== 0 || graph_counter($db, "Com_stmt_execute") !== $executed + 6) { throw new Exception("Caller rollback or capture reuse failed"); }
 return 0;

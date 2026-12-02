@@ -109,7 +109,7 @@ class QueryProviderSession {
 				$offsets vector<string> = [];
 				foreach ($tree->captures as $span) { $offsets[] = (string)$span->start; }
 				$result string = json_encode($plan->property);
-				if ($tree->whole_root) { $result = "null"; }
+				if ($tree->whole_root || $plan->projected) { $result = "null"; }
 				return $prefix . ',"handle":' . json_encode($handle) . ',"end":' . (string)$tree->resume .
 					',"captures":[' . implode(",", $offsets) . '],"root_type":' . json_encode($plan->root_type) .
 					',"result_property":' . $result . "}";
@@ -121,7 +121,7 @@ class QueryProviderSession {
 			if ($plan->source_path !== $path || request_string($request, "return_type") !== $plan->root_type ||
 				request_string($request, "body_flavor") !== "php") { throw new Exception("Query handle mismatch"); }
 			$projection json_node = json_node_member($request, "result_property");
-			if ($plan->tree->whole_root) {
+			if ($plan->tree->whole_root || $plan->projected) {
 				if (json_node_kind($projection) !== "null") { throw new Exception("Expected whole-root projection"); }
 			} else if (json_node_string($projection) !== $plan->property) { throw new Exception("Query projection mismatch"); }
 			$params json_node = json_node_member($request, "parameters");

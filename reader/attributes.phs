@@ -49,6 +49,12 @@ namespace OpenM3\Reflection
 		public string $junction;
 	}
 
+	/** Names the target identity column stored on the owner. */
+	#[reflection.attribute(name: "orm.reference", target: "property")]
+	data struct Reference {
+		public string $column;
+	}
+
 	/** Names the key shared by the owner and the related row. */
 	#[reflection.attribute(name: "orm.one_to_one", target: "property")]
 	data struct OneToOne {

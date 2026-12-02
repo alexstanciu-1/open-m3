@@ -281,3 +281,110 @@ python3 -B samples/invoice/bench/query_reuse.py "$SCPP_ROOT" \
 The [typed result prototype](../../prototypes/mysqli_typed_result/README.md)
 specializes the one-ID invoice projection when the build toolchain publishes
 a typed mysqli fetch. The stock pin continues to use buffered dynamic rows.
+
+### Computed and grouped projections
+
+A compiled query can select local scalar columns, `LENGTH(expr)`,
+`CONCAT(expr, ...)` and `COUNT(*)` or `COUNT(expr)`. Give each computed
+output an explicit `AS` alias. Aliasing a stored column also requests a
+projection. The provider returns an `OpenM3Projection` cursor and emits one
+shared runtime call with SQL, bind information, labels and result kinds.
+Resolve an alias once before iterating. Each typed getter returns a nullable
+value. Plain unaliased field selections still hydrate models.
+
+```php
+$minimum = 2;
+$groups = query { Invoices.{CustomerName, COUNT(*) AS InvoiceCount GROUP BY CustomerName HAVING COUNT(*)>$minimum} };
+$name = $groups->slot("CustomerName");
+$count = $groups->slot("InvoiceCount");
+while ($groups->next()) {
+    echo $groups->text($name), " ", $groups->integer($count), "\n";
+}
+```
+
+WHERE accepts scalar function operands and bound comparisons. GROUP BY takes
+local columns, HAVING accepts one aggregate comparison, and projection ORDER
+BY takes selected labels. Internal SQL aliases are ordinal. Grouped SQL has
+no automatic identity column or identity ordering. This first version handles
+one table and uses the pinned mysqli buffered row transport. Relationship
+aggregates and typed native projection buffers remain open.
+
+Run the paired benchmark with the stock provider and compiler from the invoice
+provider regression:
+
+```sh
+python3 -B samples/invoice/tests/query/provider/check.py "$SCPP_ROOT" "$PROVIDER" --bench
+```
+
+On the local MariaDB socket, eleven alternating pairs of 1,000 grouped reads
+returned one group from seven seeded invoices. Both versions used the same
+SQL, connection, shared statement cache, input bind and result checks. Median
+end-to-end time was 521.77 µs/read for handwritten decoding and 536.11 µs/read
+for the projection. The median within-pair overhead share was 1.12%
+(`(projection - handwritten) / projection`). This measures the incremental
+projection layer on a small grouped query. It includes DB and driver time in
+the denominator and excludes costs common to both implementations from the
+difference.
+
+### Compiled relationship graphs
+
+```php
+$invoices = query {
+    Invoices.{Number, Customer.{Name}, Recipients.{Name, Email},
+        Items.{* WHERE UnitPrice>$minPrice} WHERE Items.Quantity>$minQuantity}
+};
+```
+
+The graph provider resolves each occurrence from the application storage mapping.
+A singular owner-side reference declares its physical column with
+`storage.reference`, e.g. `CustomerId` for the optional invoice customer. The
+root query joins singular targets and uses a correlated EXISTS for the
+quantity condition. Each selected collection uses a separate owner-key batch.
+An item can qualify its invoice while a different item passes the price filter.
+Each step retains its own capture indexes. In this example the root binds
+capture 1 and the item step binds capture 0 after its owner IDs.
+
+The model build (`reader/generate.py --storage`) emits one `<Model>.graph.phs` source per mapped model,
+containing its typed decoder and identity map. Include those sources
+and `modules/query/provider/graph_runtime.phs` in the application manifest.
+Each graph companion supplies capture values, a fresh root adapter and a compiled
+descriptor. The descriptor contains the root occurrence, SQL fragments, bind
+positions, scalar slots, owner columns and attachment instructions. Its exact
+contents key the plan cache. On first use the runtime decodes the descriptor
+into readonly steps and actions. Equivalent sites reuse that plan even when
+their capture variables have different names. The model adapter implements
+relationship assignment once per schema. A selected collection adds a SQL step
+and attachment data to the descriptor. Each call still performs a lookup using
+the full descriptor string.
+
+The [compiler request for separate query files](../../docs/simple-cpp-compiler-requests.md#compiler-debt--one-generated-file-per-query)
+covers incremental compilation of companions. A common executor drives
+the steps, reuses prepared handles on the active connection and batches up
+to 500 root identities. Each execution shares a single identity map per
+model across all occurrences and batches, so selecting additional fields
+through a second route enriches the same object. SQL results currently use
+buffered mysqli rows. The model's `orm_relation_state("Items")` reports
+`filtered`, `complete` or `unloaded` independently of the collection size.
+
+This path supports one level of selected relationships under a root collection,
+scalar wildcards and local or single-edge qualification. For multi-step reads
+it opens a read-only repeatable-read snapshot on an idle autocommit connection.
+The caller owns an existing transaction. Graph grouping, pagination and
+ordering by user-supplied terms are outside this first implementation.
+
+The regression changes the physical invoice table, reference column and
+junction table before compiling. It checks optional and shared customers,
+three memberships, independent qualification and collection filtering,
+empty roots and 503 owners spanning two batches. To compare it with a
+handwritten SQL and hydration control on the same transport, run:
+
+```sh
+python3 -B samples/invoice/tests/query/provider/check.py "$SCPP_ROOT" "$PROVIDER" --graph-bench
+```
+
+One local MariaDB socket run of 11 alternating pairs of 250 reads measured
+1,702.53 µs/read for the handwritten control and 1,670.38 µs/read for the
+compiled query (separate medians). The median within-pair overhead share was
+1.19%. Both paths reused their immutable plan and hydrated the same two invoices and shared identical SQL,
+prepared handles, batching, snapshot handling and result transport. This small
+fixture measures incremental plan setup and hydration above that common cost.

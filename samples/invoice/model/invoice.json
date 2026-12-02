@@ -56,6 +56,13 @@
         "manyToMany": "InvoiceRecipients"
       }
     },
+    "Customer": {
+      "type": "Customer",
+      "struct.weakref": true,
+      "storage": {
+        "reference": "CustomerId"
+      }
+    },
     "DeliveryNote": {
       "type": "DeliveryNote",
       "struct.sub": true,

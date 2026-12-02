@@ -1,0 +1,42 @@
+class OpenM3Read_Customer extends OpenM3GraphExecution {
+  public hash<Omi\OpenM3\InvoiceProject\Customer,int> $objects;
+  public vector<Omi\OpenM3\InvoiceProject\Customer> $roots;
+  private function owner(int $index, OpenM3GraphStep $step, dynamic $row): Omi\OpenM3\InvoiceProject\Customer {
+    if ($index !== 0) { return $this->objects[(int)$row[$step->owner]]; }
+    $owner = $this->load($row, 0, $step->layout);
+    $this->roots[] = $owner;
+    return $owner;
+  }
+  public override function consume(int $index, OpenM3GraphStep $step, dynamic $row): void {
+    $owner = $this->owner($index, $step, $row);
+  }
+  public function load(dynamic $row, int $offset, OpenM3GraphLayout $layout): Omi\OpenM3\InvoiceProject\Customer {
+    $id = (int)$row[$offset];
+    if (!hash_contains($this->objects, $id)) { $this->objects[$id] = new Omi\OpenM3\InvoiceProject\Customer(); }
+    $object = $this->objects[$id];
+    $object->Id = $id;
+    foreach ($layout->slots as $i => $slot) {
+      $cell = $row[$offset + $i + 1];
+      if ($slot < 0) {
+        $slot = -1 - $slot;
+        if (is_null($cell)) { throw new Exception("SQL NULL for required graph field"); }
+      }
+      switch ($slot) {
+      case 0:
+        if (is_null($cell)) { $object->Email = null; }
+        else { $object->Email = (string)$cell; }
+        break;
+      case 1:
+        if (is_null($cell)) { throw new Exception("SQL NULL for Customer.Name"); }
+        else { $object->Name = (string)$cell; }
+        break;
+      case 2:
+        if (is_null($cell)) { $object->TaxId = null; }
+        else { $object->TaxId = (string)$cell; }
+        break;
+      default: throw new Exception("Invalid graph field slot");
+      }
+    }
+    return $object;
+  }
+}

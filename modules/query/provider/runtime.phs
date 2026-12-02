@@ -5,6 +5,7 @@ class OpenM3QuerySession
 	private function<mysqli()> $connection;
 	private ?SaveStatement $last_statement;
 	private string $last_sql;
+	private hash<OpenM3QuerySession,string> $graph_steps;
 
 	/** CONSTRUCTOR */
 	public function __construct(mysqli $db)
@@ -35,6 +36,22 @@ class OpenM3QuerySession
 			throw new Exception($stmt->error);
 		}
 		return $stmt;
+	}
+
+	/** Retain the last concrete batch width for each graph step on this connection. */
+	public function graph_step(string $key): OpenM3QuerySession
+	{
+		if (!hash_contains($this->graph_steps, $key)) {
+			if (count($this->graph_steps) >= 32) { $this->graph_steps = []; }
+			$this->graph_steps[$key] = new OpenM3QuerySession($this->database());
+		}
+		return $this->graph_steps[$key];
+	}
+
+	public function database(): mysqli
+	{
+		$get = $this->connection;
+		return $get();
 	}
 
 	public function discard_statement(): void
@@ -78,4 +95,79 @@ class OpenM3Query {
 		$session = self::active_session();
 		return $session->rows($sql, $types, $values);
 	}
+}
+
+/** One buffered SQL projection. Resolve aliases once and read by ordinal inside the row loop. */
+class OpenM3Projection
+{
+	/** PROPERTIES */
+	private function<mysqli_result()> $result;
+	private hash<int,string> $slots;
+	private string $kinds;
+	private int $remaining;
+	private bool $positioned;
+	private dynamic $row;
+
+	/** CONSTRUCTOR */
+	public function __construct(mysqli_result $result, string $labels, string $kinds)
+	{
+		$this->result = fn() => $result;
+		$this->remaining = $result->num_rows;
+		$this->kinds = $kinds;
+		foreach (explode(",", $labels) as $index => $label) { $this->slots[$label] = $index; }
+	}
+
+	/** METHODS */
+	public function slot(string $alias): int
+	{
+		if (!hash_contains($this->slots, $alias)) { throw new Exception("Unknown result alias " . $alias); }
+		return $this->slots[$alias];
+	}
+
+	/** Advance the buffered cursor, retaining one current row. */
+	public function next(): bool
+	{
+		$this->positioned = $this->remaining > 0;
+		if ($this->positioned) {
+			$get = $this->result;
+			$result = $get();
+			$this->row = $result->fetch_row();
+			$this->remaining--;
+		}
+		return $this->positioned;
+	}
+
+	private function check(int $slot, int $kind): void
+	{
+		if (!$this->positioned) { throw new Exception("Projection cursor is outside a row"); }
+		if ($slot < 0 || $slot >= strlen($this->kinds) || string_byte_at($this->kinds, $slot) !== $kind) {
+			throw new Exception("Incorrect projection slot or result type");
+		}
+	}
+
+	public function integer(int $slot): ?int
+	{
+		$this->check($slot, 105);
+		if (is_null($this->row[$slot])) { return null; }
+		return (int)$this->row[$slot];
+	}
+
+	public function text(int $slot): ?string
+	{
+		$this->check($slot, 115);
+		if (is_null($this->row[$slot])) { return null; }
+		return (string)$this->row[$slot];
+	}
+
+	public function decimal(int $slot): ?float
+	{
+		$this->check($slot, 100);
+		if (is_null($this->row[$slot])) { return null; }
+		return (float)$this->row[$slot];
+	}
+}
+
+function openm3_project(string $sql, string $types, dynamic $values, string $labels, string $kinds): OpenM3Projection
+{
+	return new OpenM3Projection(OpenM3Query::rows($sql, $types, $values), $labels, $kinds);
 }

@@ -35,7 +35,7 @@ int main() {
     orm_schema::group_orm::visit(setup);
     assert(setup.saw_root && setup.saw_items);
     constexpr auto invoice = reflect<model::Invoice>();
-    static_assert(invoice.properties.size() == 9);
+    static_assert(invoice.properties.size() == 10);
     static_assert(invoice.property_Id.nullable);
     static_assert(invoice.property_IssueDate.nullable);
     static_assert(invoice.property_Items.element_type != "");

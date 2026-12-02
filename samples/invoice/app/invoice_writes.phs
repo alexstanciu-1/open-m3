@@ -556,6 +556,9 @@ class OrmTransaction {
 				if (count($graph->Customers) !== 0) { throw new Exception("Customer creates are unsupported at App.Customers"); }
 				foreach ($graph->Invoices as $record) {
 					$id = $record->Id;
+					if ($record->orm_has("Customer") || ($id === null && $record->Customer !== null)) {
+						throw new Exception("Writing the invoice customer reference is unsupported");
+					}
 					if ($id === null) { $invoices[] = invoice_create_input($record); }
 					else {
 						$key int = $id;

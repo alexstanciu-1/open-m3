@@ -1,0 +1,45 @@
+function projection_clock(mysqli $db): int
+{
+	$time mysqli_result = $db->query("SELECT TIMESTAMPDIFF(MICROSECOND, '2020-01-01', NOW(6))");
+	$row = $time->fetch_row();
+	return (int)$row[0];
+}
+
+/** Both paths use the same connection, statement, capture, result transport and value checks. */
+function projection_trial(mysqli $db, bool $orm, int $reads): int
+{
+	$start = projection_clock($db);
+	for ($i = 0; $i < $reads; $i++) {
+		$minimum = 1 + ($i % 3);
+		if ($orm) {
+			$rows = query { Invoices.{CustomerName, COUNT(*) AS InvoiceCount GROUP BY CustomerName HAVING COUNT(*)>$minimum} };
+			if (!$rows->next() || $rows->text($rows->slot("CustomerName")) !== "Acme" ||
+				$rows->integer($rows->slot("InvoiceCount")) !== 6 || $rows->next()) { throw new Exception("ORM group mismatch"); }
+		} else {
+			$values dynamic = [];
+			$values[] = $minimum;
+			$result = OpenM3Query::rows("SELECT `CustomerName` AS `om3_0`, COUNT(*) AS `om3_1` FROM `Billing_Invoices` GROUP BY `CustomerName` HAVING COUNT(*) > ?", "i", $values);
+			$row = $result->fetch_row();
+			if ($result->num_rows !== 1 || (string)$row[0] !== "Acme" || (int)$row[1] !== 6) { throw new Exception("Manual group mismatch"); }
+		}
+	}
+	return projection_clock($db) - $start;
+}
+
+/** Alternate trial order on the same warmed statement. */
+function bench_projection(mysqli $db): int
+{
+	OpenM3Query::use_connection($db);
+	projection_trial($db, true, 32);
+	projection_trial($db, false, 32);
+	$prepares = prepared_count($db);
+	for ($i = 0; $i < 11; $i++) {
+		$hand = 0;
+		if ($i % 2 === 0) { $hand = projection_trial($db, false, 1000); }
+		$orm = projection_trial($db, true, 1000);
+		if ($i % 2 === 1) { $hand = projection_trial($db, false, 1000); }
+		echo $hand, " ", $orm, "\n";
+	}
+	if (prepared_count($db) !== $prepares) { throw new Exception("Projection benchmark changed statement shape"); }
+	return 0;
+}

@@ -18,8 +18,12 @@ class ProviderPlan {
 	public string $item_type;
 	public string $sql;
 	public string $bindings;
+	public bool $projected;
+	private vector<string> $labels;
+	private string $kinds;
 	private bool $one_invoice_number;
 	private string $route;
+	private string $graph_body;
 	public string $hydrate;
 	public vector<string> $capture_types;
 
@@ -45,11 +49,31 @@ class ProviderPlan {
 		if (!$entry->properties[$this->property]->is_list) { throw new Exception("Expected a root collection at $route"); }
 		$this->root_type = $entry->model_namespace . "\\" . $entry->name;
 		$this->item_type = $occ->model->model_namespace . "\\" . $occ->model->name;
+		$use_graph = false;
+		foreach ($selection->children as $child) {
+			if ($child->alias !== null) { $this->projected = true; }
+			if (count($child->children) > 0 || provider_text($tree->source, $child->name) === "*") { $use_graph = true; }
+		}
+		foreach ($selection->conditions as $term) {
+			if (count($term->path) > 1) { $use_graph = true; }
+		}
+		if ($use_graph) {
+			$graph = new ProviderGraph($tree, $mapping);
+			$graph->prepare($occ, $this->property, $this->root_type, $at);
+			$this->graph_body = $graph->code;
+			$this->capture_types = $graph->captures;
+			return;
+		}
+		if ($this->projected || count($selection->grouping) > 0 || $selection->having !== null) {
+			$this->projected = true;
+			$this->prepare_projection($occ, $at);
+			return;
+		}
 		$fields vector<string> = [$occ->identity];
 		foreach ($selection->children as $child) {
 			$at = $child->name->start;
 			$key = provider_text($tree->source, $child->name);
-			if (!hash_contains($occ->storage->columns, $key)) { throw new Exception("Expected a mapped scalar at $route.$key"); }
+			if (!hash_contains($occ->storage->columns, $key) || ($key !== $occ->identity && !hash_contains($occ->fields, $key))) { throw new Exception("Expected a mapped scalar at $route.$key"); }
 			if (count($child->children) > 0) { throw new Exception("Cannot traverse scalar $route.$key"); }
 			if ($key !== $occ->identity) { $fields[] = $key; }
 		}
@@ -75,36 +99,7 @@ class ProviderPlan {
 			$this->hydrate .= $assign . "\n";
 		}
 		$this->sql = "SELECT " . implode(", ", $columns) . " FROM " . mysql_identifier($occ->table);
-		foreach ($selection->conditions as $i => $condition) {
-			$part = $condition->path[0];
-			$at = $part->start;
-			$key = provider_text($tree->source, $part);
-			if (count($condition->path) !== 1 || !hash_contains($occ->storage->columns, $key)) {
-				throw new Exception("Expected a mapped predicate column at $route.$key");
-			}
-			if ($i === 0) { $this->sql .= " WHERE "; }
-			else if ($condition->joins_or) { $this->sql .= " OR "; }
-			else { $this->sql .= " AND "; }
-			$this->sql .= str_repeat("(", $condition->opens) . mysql_identifier($key);
-			$at = $condition->operand->start;
-			if ($condition->op === QueryOperator::is_null) { $this->sql .= " IS NULL"; }
-			else if ($condition->op === QueryOperator::is_not_null) { $this->sql .= " IS NOT NULL"; }
-			else {
-				if ($condition->bind_index < 0 || $condition->op === QueryOperator::in_list || $condition->op === QueryOperator::not_in) {
-					throw new Exception("Compiled comparisons require a scalar capture");
-				}
-				$op = provider_text($tree->source, $condition->operator_span);
-				if ($condition->op === QueryOperator::not_like) { $op = "NOT LIKE"; }
-				$this->sql .= " " . $op . " ?";
-				$kind = $occ->storage->columns[$key]->sql_type;
-				$bind = "s";
-				if ($kind === "INT") { $bind = "i"; }
-				if ($kind === "DECIMAL(20,4)") { $bind = "d"; }
-				$this->capture_types[] = $bind;
-				$this->bindings .= $bind;
-			}
-			$this->sql .= str_repeat(")", $condition->closes);
-		}
+		$this->append_where($occ, $at);
 		$order vector<string> = [];
 		foreach ($selection->ordering as $term) {
 			$at = $term->name->start;
@@ -125,9 +120,106 @@ class ProviderPlan {
 			$occ->storage->columns["Id"]->primary && $occ->model->properties["Number"]->required &&
 			$occ->model->properties["Number"]->type === "string" && count($selection->conditions) === 1) {
 			$test = $selection->conditions[0];
-			$this->one_invoice_number = $test->op === QueryOperator::equal && $test->bind_index === 0 &&
+			$this->one_invoice_number = $test->expression === null && $test->op === QueryOperator::equal && $test->bind_index === 0 &&
 				provider_text($tree->source, $test->path[0]) === "Id";
 		}
+	}
+
+	/** Append predicates in source order so capture indexes and placeholders agree. */
+	private function append_where(StorageOccurrence $occ, int &$at): void
+	{
+		foreach ($this->tree->root->conditions as $i => $term) {
+			if ($i === 0) { $this->sql .= " WHERE "; }
+			else if ($term->joins_or) { $this->sql .= " OR "; }
+			else { $this->sql .= " AND "; }
+			$this->sql .= str_repeat("(", $term->opens) . $this->condition_sql($term, $occ, false, $at) . str_repeat(")", $term->closes);
+		}
+	}
+
+	/** Resolve the comparison operand in its clause and record its input type. */
+	private function condition_sql(QueryComparison $term, StorageOccurrence $occ, bool $having, int &$at): string
+	{
+		$at = $term->path[0]->start;
+		if (count($term->path) !== 1) { throw new Exception("Expected a local scalar"); }
+		$expr = $term->expression;
+		if ($expr === null) { $expr = new QueryExpression($term->path[0]); }
+		$value = provider_operand($this->tree->source, $expr, $occ, $at);
+		if ($having && count($value->free_columns) > 0) { throw new Exception("HAVING requires a pure aggregate"); }
+		if ($having !== $value->aggregate) { throw new Exception("Expected scalar in WHERE or aggregate in HAVING"); }
+		if ($term->op === QueryOperator::is_null) { return $value->sql . " IS NULL"; }
+		if ($term->op === QueryOperator::is_not_null) { return $value->sql . " IS NOT NULL"; }
+		$at = $term->operand->start;
+		if ($term->bind_index < 0 || $term->op === QueryOperator::in_list || $term->op === QueryOperator::not_in) {
+			throw new Exception("Projection comparison requires a scalar capture");
+		}
+		$op = provider_text($this->tree->source, $term->operator_span);
+		if ($term->op === QueryOperator::not_like) { $op = "NOT LIKE"; }
+		$this->bindings .= $value->kind;
+		$this->capture_types[] = $value->kind;
+		return $value->sql . " " . $op . " ?";
+	}
+
+	/** Prepare output ordinals and grouping independently of object identity. */
+	private function prepare_projection(StorageOccurrence $occ, int &$at): void
+	{
+		$node = $this->tree->root;
+		if ($this->tree->whole_root) { throw new Exception("ROOT requires a model projection"); }
+		$this->root_type = "OpenM3Projection";
+		$columns vector<string> = [];
+		$aliases hash<string,string> = [];
+		$group_keys hash<bool,string> = [];
+		$groups vector<string> = [];
+		foreach ($node->grouping as $field) {
+			$at = $field->start;
+			$key = provider_text($this->tree->source, $field);
+			$groups[] = provider_column($occ, $key)->sql;
+			$group_keys[$key] = true;
+		}
+		$operands vector<ProviderOperand> = [];
+		$grouped = count($groups) > 0 || $node->having !== null;
+		foreach ($node->children as $slot => $child) {
+			$at = $child->name->start;
+			if (count($child->children) > 0) { throw new Exception("Relationship projection requires a separate plan"); }
+			$expr = $child->expression;
+			if ($expr === null) { $expr = new QueryExpression($child->name); }
+			$value = provider_operand($this->tree->source, $expr, $occ, $at);
+			$label = $child->alias;
+			if ($label === null) { $label = $child->name; }
+			$at = $label->start;
+			$key = provider_text($this->tree->source, $label);
+			$index = strtolower($key);
+			if (hash_contains($aliases, $index)) { throw new Exception("Duplicate projection alias " . $key); }
+			$internal = mysql_identifier("om3_" . (string)$slot);
+			$aliases[$index] = $internal;
+			$this->labels[] = $key;
+			$this->kinds .= $value->kind;
+			$columns[] = $value->sql . " AS " . $internal;
+			$operands[] = $value;
+			if ($value->aggregate) { $grouped = true; }
+		}
+		if ($grouped) {
+			foreach ($operands as $slot => $value) {
+				$at = $node->children[$slot]->name->start;
+				foreach ($value->free_columns as $field) {
+					if (!hash_contains($group_keys, $field)) { throw new Exception("Ungrouped result column " . $field); }
+				}
+			}
+		}
+		$this->sql = "SELECT " . implode(", ", $columns) . " FROM " . mysql_identifier($occ->table);
+		$this->append_where($occ, $at);
+		if (count($groups) > 0) { $this->sql .= " GROUP BY " . implode(", ", $groups); }
+		if ($node->having !== null) { $this->sql .= " HAVING " . $this->condition_sql($node->having, $occ, true, $at); }
+		$order vector<string> = [];
+		foreach ($node->ordering as $term) {
+			$at = $term->name->start;
+			$key = strtolower(provider_text($this->tree->source, $term->name));
+			if (!hash_contains($aliases, $key)) { throw new Exception("Expected a selected ordering alias"); }
+			$sql = $aliases[$key];
+			if ($term->descending) { $sql .= " DESC"; }
+			$order[] = $sql;
+		}
+		if (count($order) > 0) { $this->sql .= " ORDER BY " . implode(", ", $order); }
+		if ($node->limit !== null) { throw new Exception("Projection pagination is not supported"); }
 	}
 
 	/** Emit a typed root graph using the parameter names assigned by the compiler. */
@@ -147,6 +239,11 @@ class ProviderPlan {
 			if ($expected === "s" && $type !== "string") { throw new Exception("Expected string capture for $capture, got $type"); }
 			if ($expected === "d" && $type !== "float64" && $type !== "float") { throw new Exception("Expected float capture for $capture, got $type"); }
 			$code .= '$values[] = $' . $name . ";\n";
+		}
+		if ($this->graph_body !== "") { return $code . $this->graph_body; }
+		if ($this->projected) {
+			return $code . 'return openm3_project(' . provider_literal($this->sql) . ", " . provider_literal($this->bindings) .
+				', $values, ' . provider_literal(implode(",", $this->labels)) . ", " . provider_literal($this->kinds) . ');';
 		}
 		if ($typed_pair && $this->one_invoice_number) {
 			return $code . '$root = new ' . $this->root_type . "();\n" .

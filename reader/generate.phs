@@ -72,6 +72,7 @@ function field_attributes(ModelProperty $property, string $key): string
 	if ($property->readonly_if !== null) $out .= "  #[openm3.readonly_if(method: " . attribute_string($key . "_readonly_if") . ")]\n";
 	if ($property->owner_column !== "") $out .= "  #[orm.has_many(owner_column: " . attribute_string($property->owner_column) . ")]\n";
 	if ($property->junction !== "") $out .= "  #[orm.many_to_many(junction: " . attribute_string($property->junction) . ")]\n";
+	if ($property->reference_column !== "") $out .= "  #[orm.reference(column: " . attribute_string($property->reference_column) . ")]\n";
 	if ($property->shared_key !== "") $out .= "  #[orm.one_to_one(shared_key: " . attribute_string($property->shared_key) . ")]\n";
 	return $out;
 }
@@ -183,6 +184,19 @@ function generate_model(string $model, string $source, string $metadata, string 
   public function orm_has(string $field): bool { return hash_contains($this->orm_supplied, $field); }
 ';
 	}
+	if ($php && $definition->table !== "") {
+		foreach ($definition->properties as $field) {
+			if (!$field->is_list && $field->reference_column === "" && $field->shared_key === "") { continue; }
+			$out->code .= '  private hash<string,string> $orm_loaded_relations;
+  public function orm_load_relation(string $field, string $state): void { $this->orm_loaded_relations[$field] = $state; }
+  public function orm_relation_state(string $field): string {
+    if (!hash_contains($this->orm_loaded_relations, $field)) { return "unloaded"; }
+    return $this->orm_loaded_relations[$field];
+  }
+';
+			break;
+		}
+	}
 	$properties = member_value($root, "properties");
 	foreach ($definition->properties as $key => $property) {
 		if (!model_identifier($key)) throw new Exception("Expected a model property name");
@@ -247,7 +261,7 @@ function storage_records(string $entry, string $model_namespace, string $manifes
 		}
 		$lines[] = "[" . json_encode($path) . "," . json_encode($row->table) . "," . json_encode($row->identity)
 			. "," . json_encode($row->owner_column) . "," . json_encode($row->junction) . "," . json_encode($row->target_column)
-			. ",[" . implode(",", $columns) . "]]";
+			. "," . json_encode($row->reference_column) . ",[" . implode(",", $columns) . "]]";
 	}
 	return "[" . implode(",", $lines) . "]";
 }

@@ -1,4 +1,6 @@
 """Write Simple C++ classes, native reflection and byte maps from model-reader output."""
+from graph_models import graph_models
+
 import argparse
 import json
 import os
@@ -61,7 +63,7 @@ def storage_header(reader, metadata, output):
     ids = {row[0]: i for i, row in enumerate(rows)}
     occurrences = []
     table_ids = {}
-    for i, (path, table, identity, owner, junction, target, columns) in enumerate(rows):
+    for i, (path, table, identity, owner, junction, target, reference, columns) in enumerate(rows):
         prefix, name = path.rsplit(".", 1)
         parent = -1 if prefix == entry["name"] else ids[prefix]
         model = 'entry_model' if parent == -1 else f'*edge_{parent}.target'
@@ -72,7 +74,7 @@ def storage_header(reader, metadata, output):
             lines.append(f'inline constexpr std::array<Column, {len(columns)}> columns_{i} = {{{{')
             for key, sql_type, implicit, not_null, auto, sequence, declared, effective in columns:
                 literal = json.dumps(key, ensure_ascii=False)
-                field = f'member(*edge_{i}.target, {literal}).field'
+                field = "nullptr" if implicit and key != identity else f'member(*edge_{i}.target, {literal}).field'
                 fields = [literal, json.dumps(sql_type), json.dumps(sequence, ensure_ascii=False), field,
                           json.dumps(not_null), json.dumps(auto), json.dumps(declared)]
                 lines.append('    {' + ', '.join(fields) + '},')
@@ -80,11 +82,12 @@ def storage_header(reader, metadata, output):
         overrides = [str(slot) for slot, column in enumerate(columns) if column[-2] != column[-1]]
         lines.append(f'inline constexpr std::array<size_t, {len(overrides)}> overrides_{i} = '
                      + '{' + ', '.join(overrides) + '};')
-        names = ', '.join(json.dumps(value, ensure_ascii=False) for value in (table, identity, owner, junction, target))
+        names = ', '.join(json.dumps(value, ensure_ascii=False) for value in (table, identity, owner, junction, target, reference))
         occurrences.append(f'    {{&edge_{i}, {parent}, {names}, columns_{table_ids[table]}, overrides_{i}}},')
     lines.extend([f'inline constexpr std::array<Occurrence, {len(rows)}> occurrences = {{{{',
                   *occurrences, '}};', '}'])
     (output / "openm3_storage.hpp").write_text("\n".join(lines) + "\n")
+    return {table: identity for _, table, identity, *_ in rows}
 
 
 def model_diagnostic(line, sources):
@@ -180,7 +183,11 @@ if __name__ == "__main__":
             if status:
                 sys.exit(status)
         if args.storage:
-            storage_header(args.reader.resolve(), metadata, args.output)
+            identities = storage_header(args.reader.resolve(), metadata, args.output)
+            for filename, code in graph_models(metadata, identities):
+                target = args.output / filename
+                if not target.exists() or target.read_text() != code:
+                    target.write_text(code)
         publish_metadata(args.metadata_dir or args.output / "model", metadata)
     except (ValueError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

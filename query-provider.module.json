@@ -4,6 +4,8 @@
   "sources": [
     "modules/query/provider/session.phs",
     "modules/query/provider/plan.phs",
+    "modules/query/provider/graph.phs",
+    "modules/query/provider/expression.phs",
     "modules/query/parser.phs",
     "modules/model/definitions.phs",
     "modules/model/json_reader.phs",
