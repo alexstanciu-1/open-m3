@@ -54,6 +54,9 @@ def protocol(provider, app):
             ("Number AS Label, LENGTH(Number) AS label", "label", "Duplicate projection alias"),
             ("LENGTH(Missing) AS N", "Missing", "Expected a mapped scalar"),
             ("LENGTH(Number,Number) AS N", "LENGTH", "requires one argument"),
+            ("Items.{Description ORDER BY NoSuchField}", "NoSuchField", "Expected a mapped scalar"),
+            ("Customer.{Name ORDER BY Id}", "Id", "requires a collection"),
+            ("Items.{Description ORDER BY Id LIMIT 2}", "LIMIT", "closing"),
             ("MAGIC(Number) AS N", "MAGIC", "Unknown SQL function"),
         ]):
             path = f"invalid-{i}"

@@ -63,9 +63,7 @@ $data = [];
 QQuery($selector, null, $app, $data, true, null, $db);
 foreach ($app->Invoices as $invoice) {
 	echo "invoice $invoice->Id $invoice->Number\n";
-	$items = iterator_to_array($invoice->Items ?? new ArrayObject());
-	usort($items, fn($a, $b) => $a->Id <=> $b->Id);
-	foreach ($items as $item) {
+	foreach ($invoice->Items ?? [] as $item) {
 		echo "item $item->Id $item->Description\n";
 	}
 }

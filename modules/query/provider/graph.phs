@@ -63,6 +63,32 @@ class GraphFilter {
 	public vector<string> $indexes;
 }
 
+/** A literal has already been checked by the parser. A captured operand needs an integer bind. */
+function provider_page_operand(string $source, QueryPageValue $value, GraphFilter $binds): string
+{
+	if ($value->bind_index < 0) { return provider_text($source, $value->value); }
+	$binds->indexes[] = (string)$value->bind_index;
+	$binds->types .= "i";
+	return "?";
+}
+
+/** Keep SQL placeholders in source order for both comma and OFFSET syntax. */
+function provider_page(string $source, QuerySelection $node): GraphFilter
+{
+	$page = new GraphFilter();
+	$limit = $node->limit;
+	if ($limit === null) { return $page; }
+	$offset = $node->offset;
+	if ($offset !== null && $offset->value->start < $limit->value->start) {
+		$page->sql = " LIMIT " . provider_page_operand($source, $offset, $page);
+		$page->sql .= ", " . provider_page_operand($source, $limit, $page);
+	} else {
+		$page->sql = " LIMIT " . provider_page_operand($source, $limit, $page);
+		if ($offset !== null) { $page->sql .= " OFFSET " . provider_page_operand($source, $offset, $page); }
+	}
+	return $page;
+}
+
 /** Lower a root and its immediate relationship occurrences into row and attachment steps. */
 class ProviderGraph {
 	/** PROPERTIES */
@@ -174,6 +200,10 @@ class ProviderGraph {
 			}
 			$seen[$key] = true;
 			$occ = $this->mapping->occurrences[$route];
+			if (count($leaf->ordering) > 0) {
+				$at = $leaf->ordering[0]->name->start;
+				throw new Exception("Nested relationship ordering is unsupported at " . $route);
+			}
 			if ($output->occ->model->properties[$key]->is_list || count($leaf->conditions) > 0) {
 				throw new Exception("Expected an unfiltered singular target at " . $route);
 			}
@@ -193,8 +223,8 @@ class ProviderGraph {
 		return $nested;
 	}
 
-	/** Order and page roots before expanding collections. */
-	private function page(QuerySelection $node, StorageOccurrence $base, GraphFilter $filter, int &$at): string
+	/** Resolve local sort keys on the selected occurrence with identity as the final tie-breaker. */
+	private function order_terms(QuerySelection $node, StorageOccurrence $base, string $alias, int &$at): string
 	{
 		$order vector<string> = [];
 		$identity = false;
@@ -202,29 +232,29 @@ class ProviderGraph {
 			$at = $term->name->start;
 			$key = provider_text($this->tree->source, $term->name);
 			$column = provider_column($base, $key);
-			$part = "r." . $column->sql;
+			$part = $alias . "." . $column->sql;
 			if ($term->descending) { $part .= " DESC"; }
 			$order[] = $part;
 			if ($key === $base->identity) { $identity = true; }
 		}
-		if (!$identity) { $order[] = "r." . mysql_identifier($base->identity); }
-		$sql = " ORDER BY " . implode(", ", $order);
-		$limit = $node->limit;
-		if ($limit !== null) { $sql .= " LIMIT " . $this->page_operand($limit, $filter, $at); }
-		$offset = $node->offset;
-		if ($offset !== null) { $sql .= " OFFSET " . $this->page_operand($offset, $filter, $at); }
-		return $sql;
+		if (!$identity) { $order[] = $alias . "." . mysql_identifier($base->identity); }
+		return implode(", ", $order);
 	}
 
-	/** Emit an unsigned literal or bind a captured integer in SQL placeholder order. */
-	private function page_operand(QueryPageValue $value, GraphFilter $filter, int &$at): string
+	/** Order and page roots before expanding collections. */
+	private function page(QuerySelection $node, StorageOccurrence $base, GraphFilter $filter, int &$at): string
 	{
-		$at = $value->value->start;
-		if ($value->bind_index < 0) { return provider_text($this->tree->source, $value->value); }
-		$this->captures[$value->bind_index] = "i";
-		$filter->types .= "i";
-		$filter->indexes[] = (string)$value->bind_index;
-		return "?";
+		$sql = " ORDER BY " . $this->order_terms($node, $base, "r", $at);
+		if ($node->limit !== null) {
+			$page = provider_page($this->tree->source, $node);
+			$sql .= $page->sql;
+			$filter->types .= $page->types;
+			foreach ($page->indexes as $capture) {
+				$this->captures[(int)$capture] = "i";
+				$filter->indexes[] = $capture;
+			}
+		}
+		return $sql;
 	}
 
 	private function step(string $prefix, string $suffix, GraphFilter $filter, int $owner, vector<string> $fields, vector<string> $actions, vector<string> $references): string
@@ -268,6 +298,10 @@ class ProviderGraph {
 			$edge = graph_property_slot($base->model, $name);
 			$filter = $this->predicate($child, $occ, $alias, $at);
 			if (!$base->model->properties[$name]->is_list) {
+				if (count($child->ordering) > 0) {
+					$at = $child->ordering[0]->name->start;
+					throw new Exception("ORDER BY requires a collection at " . $route);
+				}
 				if ($filter->sql !== "") { throw new Exception("Filtered singular graph selection is unsupported"); }
 				$local = $occ->reference_column;
 				if ($local === "") { $local = $base->identity; }
@@ -290,7 +324,7 @@ class ProviderGraph {
 				$prefix = "SELECT " . implode(", ", $child_cols) . " FROM " . $this->source($occ, $alias) . $child_joins . " WHERE " . $owner . " IN ";
 				$suffix = "";
 				if ($filter->sql !== "") { $suffix = " AND (" . $filter->sql . ")"; }
-				$suffix .= " ORDER BY " . $owner . ", " . $output->columns[0];
+				$suffix .= " ORDER BY " . $owner . ", " . $this->order_terms($child, $occ, $alias, $at);
 				$children[] = $this->step($prefix, $suffix, $filter, $owner_slot, [], [$this->action($edge, 0, $output->fields, false)], $references);
 			}
 		}

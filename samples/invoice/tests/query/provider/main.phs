@@ -85,6 +85,18 @@ $minimum = 1;
 $groups = query { Invoices.{CustomerName, COUNT(*) AS InvoiceCount GROUP BY CustomerName HAVING COUNT(*)>$minimum} };
 if (!$groups->next() || $groups->text($groups->slot("CustomerName")) !== "Acme" ||
 	$groups->integer($groups->slot("InvoiceCount")) !== 6 || $groups->next()) { throw new Exception("Invalid aggregate groups"); }
+// Offset and count have different values to catch swapped placeholders.
+$floor = 7;
+$pageOffset = 1;
+$pageSize = 2;
+$flatPage = query { Invoices.{Id WHERE Id>$floor ORDER BY Id LIMIT $pageOffset,$pageSize} };
+if (count($flatPage) !== 2 || $flatPage[0]->Id !== 12 || $flatPage[1]->Id !== 13) { throw new Exception("Flat invoice page"); }
+$aliasPage = query { Invoices.{Id AS InvoiceId WHERE Id>$floor ORDER BY InvoiceId LIMIT $pageSize OFFSET $pageOffset} };
+$slot = $aliasPage->slot("InvoiceId");
+if (!$aliasPage->next() || $aliasPage->integer($slot) !== 12 || !$aliasPage->next() ||
+	$aliasPage->integer($slot) !== 13 || $aliasPage->next()) { throw new Exception("Projected invoice page"); }
+$zeroPage = query { Invoices.{Id ORDER BY Id LIMIT 0} };
+if (count($zeroPage) !== 0) { throw new Exception("Zero-sized invoice page"); }
 $price = 10.0;
 $quantity = 3.0;
 $graph = compiled_graph($price, $quantity);
@@ -110,6 +122,12 @@ $paged = query { Invoices.{Number, Items.{Description WHERE UnitPrice>$price}
 	WHERE Items.Quantity>$quantity ORDER BY Id DESC LIMIT $skip,$take} };
 if (count($paged) !== 1 || $paged[0]->Id !== 7 || count($paged[0]->Items) !== 1 ||
 	$paged[0]->Items[0]->Description !== "loaded") { throw new Exception("Graph page or capture order"); }
+$recipientPage = query { Invoices.{Id, Recipients.{Name ORDER BY Name DESC} WHERE Id=$invoiceId} };
+$ordered = $recipientPage[0]->Recipients;
+if (count($ordered) !== 3 || $ordered[0]->Name !== "Cass" || $ordered[1]->Name !== "Bob" ||
+	$ordered[2]->Name !== "Alice" || $recipientPage[0]->orm_relation_state("Recipients") !== "complete") {
+	throw new Exception("Junction collection ordering");
+}
 $name = "Alice";
 $by_recipient = query { Invoices.{Number WHERE Recipients.Name=$name} };
 if (count($by_recipient) !== 1 || $by_recipient[0]->Number !== "Seven" ||

@@ -1,1 +1,1 @@
-Invoices.{Id, Number, Items.{Id, Description WHERE UnitPrice>10} ORDER BY Id LIMIT 2}
+Invoices.{Id, Number, Items.{Id, Description WHERE UnitPrice>10 ORDER BY Id} ORDER BY Id LIMIT 2}
