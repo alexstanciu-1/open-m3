@@ -88,10 +88,12 @@ class ProviderPlan {
 				$optional = !$field->required;
 			}
 			if ($type === "date") { $type = "string"; }
-			if ($type === "integer") { $type = "int"; }
+			$cast = "";
+			if ($type === "uint32" && !$optional) { $cast = "(uint32)"; }
+			if ($type === "integer" || $type === "uint32") { $type = "int"; }
 			$this->kinds .= provider_output_kind($type);
 			$missing = '$cursor->is_null(' . (string)$index . ')';
-			$assign = '$item->' . $key . ' = $cursor->get_' . $type . '(' . (string)$index . ');';
+			$assign = '$item->' . $key . ' = ' . $cast . '$cursor->get_' . $type . '(' . (string)$index . ');';
 			if ($optional) { $assign = "if (!" . $missing . ") { " . $assign . " }"; }
 			else {
 				$assign = "if (" . $missing . ") { throw new Exception(" .
@@ -242,10 +244,12 @@ class ProviderPlan {
 			$capture = provider_text($this->tree->source, $this->tree->captures[$index]);
 			if (string_byte_at($capture, 0) === 36) { $capture = substr($capture, 1); }
 			if ($capture !== request_string($p, "capture") || !provider_identifier($name)) { throw new Exception("Capture signature mismatch"); }
-			if ($expected === "i" && $type !== "int64" && $type !== "int") { throw new Exception("Expected integer capture for $capture, got $type"); }
+			if ($expected === "i" && $type !== "int64" && $type !== "int" && $type !== "uint32") { throw new Exception("Expected integer capture for $capture, got $type"); }
 			if ($expected === "s" && $type !== "string") { throw new Exception("Expected string capture for $capture, got $type"); }
 			if ($expected === "d" && $type !== "float64" && $type !== "float") { throw new Exception("Expected float capture for $capture, got $type"); }
-			$code .= '$values[] = $' . $name . ";\n";
+			$cast = "";
+			if ($type === "uint32") { $cast = "(int)"; }
+			$code .= '$values[] = ' . $cast . '$' . $name . ";\n";
 		}
 		if ($this->graph_body !== "") { return $code . $this->graph_body; }
 		if ($this->projected) {

@@ -129,6 +129,7 @@ def model_project(output, sources, entry):
         staged.write_text("return 0;\n")
     project = output / "openm3.module.json"
     project.write_text(json.dumps({"name": "openm3_models", "entry": staged.name, "reflection": True,
+                                  "dependencies": {"runtime": {"modules": ["numeric"]}},
                                   "sources": [staged.name, *(p.name for p in sources)]}, indent=2) + "\n")
     return project
 

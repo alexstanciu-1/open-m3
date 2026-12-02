@@ -11,7 +11,7 @@ function graph_property_slot(ModelDefinition $model, string $key): int
 /** Connector destination selected from the model field's decoded type. */
 function provider_output_kind(string $type): string
 {
-	if ($type === "int" || $type === "integer") { return "i"; }
+	if ($type === "int" || $type === "integer" || $type === "uint32") { return "i"; }
 	if ($type === "float") { return "d"; }
 	if ($type === "string" || $type === "date") { return "s"; }
 	throw new Exception("Unsupported cursor field type " . $type);

@@ -25,6 +25,11 @@ struct NativeRow : TextRow {
         } else if constexpr (std::is_same_v<T, scpp::nullable_int64>)
             return nulls[i] ? T{} : T(integers[i]);
         else if constexpr (std::is_same_v<T, scpp::int64>) return key(i);
+        else if constexpr (std::is_same_v<T, uint32_t>) {
+            auto value = key(i);
+            if (!std::in_range<uint32_t>(value)) throw std::out_of_range("invalid uint32 result");
+            return static_cast<uint32_t>(value);
+        }
         else return detail::scalar<T>((*this)[i]);
     }
 };
@@ -56,7 +61,7 @@ struct Statement {
             outputs[i].buffer = buffers[i].data();
             outputs[i].buffer_length = buffers[i].size();
             auto sql_type = step.columns[i].storage->sql_type;
-            if (sql_type == "INT") {
+            if (sql_type == "INT" || sql_type == "INT UNSIGNED") {
                 outputs[i].buffer_type = MYSQL_TYPE_LONGLONG;
                 outputs[i].buffer = &integers[i];
                 outputs[i].buffer_length = sizeof(integers[i]);

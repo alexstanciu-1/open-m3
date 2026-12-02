@@ -11,7 +11,8 @@
     "runtime": {
       "modules": [
         "json",
-        "filesystem"
+        "filesystem",
+        "numeric"
       ]
     }
   }

@@ -62,7 +62,7 @@ def execution_members(name, qualified, relations, nested, qualified_types):
 
 
 def graph_models(models, identities):
-    kinds = {"int": "int", "integer": "int", "float": "float", "date": "string", "string": "string"}
+    kinds = {"int": "int", "integer": "int", "uint32": "int", "float": "float", "date": "string", "string": "string"}
     entry, = [m for m in models.values() if m.get("orm.entry")]
     roots = {p["type"] for p in entry["properties"].values() if p.get("type.list")}
     by_type = {m["name"]: m for m in models.values()}
@@ -106,8 +106,9 @@ def graph_models(models, identities):
                  '        if ($missing) { throw new Exception("SQL NULL for required graph field"); }', '      }', '      switch ($slot) {']
         for slot, key, kind, required in fields:
             code.append(f'      case {slot}:')
+            cast = "(uint32)" if model["properties"][key]["type"] == "uint32" and required else ""
             null = f'throw new Exception("SQL NULL for {name}.{key}");' if required else f'$object->{key} = null;'
             code += [f'        if ($missing) {{ {null} }}',
-                     f'        else {{ $object->{key} = $row->get_{kind}($column); }}', '        break;']
+                     f'        else {{ $object->{key} = {cast}$row->get_{kind}($column); }}', '        break;']
         code += ['      default: throw new Exception("Invalid graph field slot");', '      }', '    }', '    return $object;', '  }', '}']
         yield f"{name}.graph.phs", "\n".join(code) + "\n"

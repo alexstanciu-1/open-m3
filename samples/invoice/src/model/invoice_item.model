@@ -10,7 +10,7 @@
   ],
   properties: {
     InvoiceId: {
-      type: "integer",
+      type: "uint32",
       storage: { notnull: true },
       required: true
     },

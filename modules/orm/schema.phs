@@ -1,3 +1,9 @@
+/** Physical range of the default model identity and its references. */
+class OrmIdentity
+{
+	public const int MAX_ID = 4294967295;
+}
+
 class SchemaColumn {
 	public string $sql_type;
 	public bool $primary;
@@ -66,6 +72,7 @@ class Schema {
 function column_type(string $type, string $path): string
 {
 	if ($type === "integer" || $type === "int") { return "INT"; }
+	if ($type === "uint32") { return "INT UNSIGNED"; }
 	if ($type === "string") { return "VARCHAR(255)"; }
 	if ($type === "date") { return "DATE"; }
 	if ($type === "float") { return "DECIMAL(20,4)"; }
@@ -76,7 +83,7 @@ function table_columns(ModelDefinition $model, string $path): hash<SchemaColumn,
 {
 	$columns hash<SchemaColumn,string> = [];
 	if (!hash_contains($model->properties, "Id")) {
-		$columns["Id"] = new SchemaColumn("INT", true, true, true);
+		$columns["Id"] = new SchemaColumn("INT UNSIGNED", true, true, true);
 	}
 	foreach ($model->properties as $key => $property) {
 		if ($property->reference_column !== "") {
@@ -84,7 +91,7 @@ function table_columns(ModelDefinition $model, string $path): hash<SchemaColumn,
 			if ($column === "Id" || hash_contains($model->properties, $column) || hash_contains($columns, $column)) {
 				throw new Exception("Reference column collision at $path.$column");
 			}
-			$foreign = new SchemaColumn("INT", false, true, $property->storage_notnull);
+			$foreign = new SchemaColumn("INT UNSIGNED", false, true, $property->storage_notnull);
 			$foreign->indexed = true;
 			$columns[$column] = $foreign;
 			continue;
@@ -95,13 +102,14 @@ function table_columns(ModelDefinition $model, string $path): hash<SchemaColumn,
 		}
 		if ($property->owner_column !== "") { throw new Exception("Expected a collection at $path.$key"); }
 		$sql = column_type($property->type, "$path.$key");
+		if ($key === "Id" && $sql === "INT") { $sql = "INT UNSIGNED"; }
 		$column = new SchemaColumn($sql, $key === "Id", false, $property->storage_notnull);
 		$column->indexed = $property->indexed;
 		$columns[$key] = $column;
 	}
 	if ($model->id_sequence !== "") {
 		$id = $columns["Id"];
-		if ($id->sql_type !== "INT") { throw new Exception("Expected integer sequence key at $path.Id"); }
+		if ($id->sql_type !== "INT UNSIGNED") { throw new Exception("Expected integer sequence key at $path.Id"); }
 		$id->sequence = $model->id_sequence;
 		$id->auto_increment = false;
 	}
@@ -118,6 +126,7 @@ function add_relation(Schema $schema, string $parent_name, string $child_name, s
 	}
 	$column = $child->columns[$owner];
 	$id = $parent->columns["Id"];
+	if ($column->sql_type === "INT" && $id->sql_type === "INT UNSIGNED") { $column->sql_type = $id->sql_type; }
 	if ($column->implicit || $column->sql_type !== $id->sql_type) {
 		throw new Exception("$path.$owner must be a declared column matching the parent Id");
 	}

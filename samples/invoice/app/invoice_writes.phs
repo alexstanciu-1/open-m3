@@ -24,7 +24,7 @@ function allocate_invoice_ids(mysqli $db, int $count): hash<int,int>
 		if ($row === null) { throw new Exception("Missing invoice allocation"); }
 		$slot int = $row[0];
 		$id int = $row[1];
-		if ($slot < 1 || $slot > $count || hash_contains($ids, $slot) || $id < 1 || $id > 2147483647) {
+		if ($slot < 1 || $slot > $count || hash_contains($ids, $slot) || $id < 1 || $id > OrmIdentity::MAX_ID) {
 			throw new Exception("Invalid invoice allocation");
 		}
 		$ids[$slot] = $id;
@@ -207,7 +207,7 @@ class PendingCustomers
 			if ($invoice_slot === 0) {
 				throw new Exception("Updating existing App.Customers is unsupported");
 			}
-			if ($id < 1 || $id > 2147483647) {
+			if ($id < 1 || $id > OrmIdentity::MAX_ID) {
 				throw new Exception("Invalid Id at App.Invoices.Customer");
 			}
 			$key int = $id;
@@ -306,7 +306,7 @@ class PendingCustomers
 				{
 					$row = $returned->fetch_row();
 					$key int = $row[0];
-					if ($key <= $previous || $key > 2147483647) {
+					if ($key <= $previous || $key > OrmIdentity::MAX_ID) {
 						throw new Exception("Invalid generated customer identity");
 					}
 					$previous = $key;
@@ -640,7 +640,7 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 			if ($customer !== null)
 			{
 				$target = $customer->Id;
-				if ($target === null || $target < 1 || $target > 2147483647) {
+				if ($target === null || $target < 1 || $target > OrmIdentity::MAX_ID) {
 					throw new Exception("Expected an existing Id at " . $model->customer_reference->path);
 				}
 				$key int = $target;
@@ -718,7 +718,7 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 			{
 				$intent = new RecipientMembership();
 				foreach ($recipients as $target_id) {
-					if ($target_id < 1 || $target_id > 2147483647 || hash_contains($intent->missing, $target_id)) {
+					if ($target_id < 1 || $target_id > OrmIdentity::MAX_ID || hash_contains($intent->missing, $target_id)) {
 						throw new Exception("Invalid or repeated Id at App.Invoices.Recipients");
 					}
 					$intent->missing[$target_id] = true;
@@ -756,7 +756,7 @@ function apply_invoice_numbers(mysqli $db, hash<string,int> $numbers): void
 	$values dynamic = [];
 	$processed = 0;
 	foreach ($numbers as $id => $number) {
-		if ($id < 1 || $id > 2147483647) { throw new Exception("Invalid invoice Id at App.Invoices.Number"); }
+		if ($id < 1 || $id > OrmIdentity::MAX_ID) { throw new Exception("Invalid invoice Id at App.Invoices.Number"); }
 		$key = (string)$id;
 		$owners[] = $key;
 		$cases[] = "WHEN $key THEN ?";
@@ -784,7 +784,7 @@ function apply_delivery_note_edits(SaveStatements $statements, hash<DeliveryNote
 	$writes = 0;
 	$processed = 0;
 	foreach ($edits as $id => $edit) {
-		if ($id < 1 || $id > 2147483647) { throw new Exception("Invalid invoice Id at App.Invoices.DeliveryNote"); }
+		if ($id < 1 || $id > OrmIdentity::MAX_ID) { throw new Exception("Invalid invoice Id at App.Invoices.DeliveryNote"); }
 		$owners[] = (string)$id;
 		$text = $edit->text;
 		if (isset($text)) {
@@ -833,13 +833,13 @@ function update_recipient_batch(SaveStatements $statements, vector<InvoiceRecipi
 	foreach ($edits as $edit) {
 		$removed hash<bool,int> = [];
 		foreach ($edit->remove as $id) {
-			if ($id < 1 || $id > 2147483647) { throw new Exception("Invalid recipient Id"); }
+			if ($id < 1 || $id > OrmIdentity::MAX_ID) { throw new Exception("Invalid recipient Id"); }
 			$removed[$id] = true;
 			$pairs[] = "(" . (string)$edit->invoice_id . "," . (string)$id . ")";
 			if (count($pairs) === 500) { remove_recipient_links($db, $pairs); $pairs = []; }
 		}
 		foreach ($edit->add as $id) {
-			if ($id < 1 || $id > 2147483647 || hash_contains($removed, $id)) { throw new Exception("Invalid or conflicting recipient Id"); }
+			if ($id < 1 || $id > OrmIdentity::MAX_ID || hash_contains($removed, $id)) { throw new Exception("Invalid or conflicting recipient Id"); }
 			$customers[$id] = true;
 			$bindings[] = $edit->invoice_id;
 			$bindings[] = $id;
@@ -863,7 +863,7 @@ function apply_recipient_edits(SaveStatements $statements, vector<InvoiceRecipie
 	$batch vector<InvoiceRecipientEdit> = [];
 	foreach ($edits as $edit) {
 		$id = $edit->invoice_id;
-		if ($id < 1 || $id > 2147483647 || hash_contains($seen, $id)) { throw new Exception("Invalid or repeated invoice in recipient edits"); }
+		if ($id < 1 || $id > OrmIdentity::MAX_ID || hash_contains($seen, $id)) { throw new Exception("Invalid or repeated invoice in recipient edits"); }
 		$seen[$id] = true;
 		$batch[] = $edit;
 		if (count($batch) === 500) { update_recipient_batch($statements, $batch, $owners_locked); $batch = []; }
@@ -1089,7 +1089,7 @@ class OrmTransaction {
 					}
 					else {
 						$key int = $id;
-						if ($key < 1 || $key > 2147483647 || hash_contains($seen, $key)) { throw new Exception("Invalid or repeated Id at App.Invoices"); }
+						if ($key < 1 || $key > OrmIdentity::MAX_ID || hash_contains($seen, $key)) { throw new Exception("Invalid or repeated Id at App.Invoices"); }
 						$seen[$key] = true;
 						$existing[] = $record;
 					}

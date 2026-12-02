@@ -49,7 +49,7 @@ function delete_graph_rows(mysqli $connection, Schema $schema, string $collectio
 	if (count($ids) === 0) { return; }
 	$unique hash<bool,int> = [];
 	foreach ($ids as $id) {
-		if ($id < 1 || $id > 2147483647) { throw new Exception("Invalid Id at App.$collection"); }
+		if ($id < 1 || $id > OrmIdentity::MAX_ID) { throw new Exception("Invalid Id at App.$collection"); }
 		$unique[$id] = true;
 	}
 	$batch vector<string> = [];

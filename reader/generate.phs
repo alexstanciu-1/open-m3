@@ -45,6 +45,7 @@ function class_field_type(ModelProperty $property): string
 	if ($type === "date") $type = "string";
 	else if ($type === "integer") $type = "int";
 	if ($property->is_list) return "vector<" . $type . ">";
+	if (!$property->required && $type === "uint32") return "nullable<int>";
 	if (!$property->required) return "nullable<" . $type . ">";
 	return $type;
 }

@@ -386,7 +386,12 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             assert value.isdecimal(), value
             return value
 
+        # authored_save consumes the first parent and item IDs in its rollback check.
+        query("ALTER SEQUENCE Invoice_Id_seq RESTART WITH 2147483647")
+        query("ALTER TABLE InvoiceItems AUTO_INCREMENT=2147483647")
         authored = authored_save()
+        assert authored == "2147483648"
+        assert query(f"SELECT Id,InvoiceId FROM InvoiceItems WHERE InvoiceId={authored}") == [f"{authored}\t{authored}"]
         assert query("SELECT Id FROM Invoices WHERE CustomerName='Authored graph'") == [authored]
         assert query(f"SELECT Quantity,UnitPrice FROM InvoiceItems WHERE InvoiceId={authored}") == ["2.1250\t19.9876"]
         assert query(f"SELECT CustomerId FROM InvoiceRecipients WHERE InvoiceId={authored}") == ["1"]
@@ -703,9 +708,9 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
                 return "`" + name.replace("`", "``") + "`"
             query("RENAME TABLE " + ", ".join(f"{ident(old)} TO {ident(new)}" for old, new in replacements.items()
                                               if old != "InvoiceId"))
-            query("ALTER TABLE Bills MODIFY COLUMN Id INT NOT NULL DEFAULT (NEXT VALUE FOR Bill_seq), ADD COLUMN Memo VARCHAR(255), "
-                  "CHANGE CustomerId BuyerKey INT NULL")
-            query("ALTER TABLE `Bill``Lines` CHANGE InvoiceId ParentBillId INT NOT NULL")
+            query("ALTER TABLE Bills MODIFY COLUMN Id INT UNSIGNED NOT NULL DEFAULT (NEXT VALUE FOR Bill_seq), ADD COLUMN Memo VARCHAR(255), "
+                  "CHANGE CustomerId BuyerKey INT UNSIGNED NULL")
+            query("ALTER TABLE `Bill``Lines` CHANGE InvoiceId ParentBillId INT UNSIGNED NOT NULL")
             subprocess.run([sys.executable, sample / "refresh_writer.py", Path(sys.argv[4]).resolve(), compiler,
                             "--models", source, "--output", app / "samples/invoice/generated"], check=True)
             compile_writer()
@@ -732,3 +737,13 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             print("Verified regenerated path overrides, renamed storage, sequence, owner column and all write shapes.")
             verify_shared("reference-only", "Accounts", "Bills", "BuyerKey")
             print("Verified shared creation through the renamed singular reference and tables.")
+
+        renamed = len(sys.argv) > 4
+        sequence = "Bill_seq" if renamed else "Invoice_Id_seq"
+        items = "`Bill``Lines`" if renamed else "InvoiceItems"
+        owner = "ParentBillId" if renamed else "InvoiceId"
+        query(f"ALTER SEQUENCE {sequence} RESTART WITH 4294967294")
+        query(f"ALTER TABLE {items} AUTO_INCREMENT=4294967294")
+        assert authored_save() == "4294967295"
+        assert query(f"SELECT Id, {owner} FROM {items} WHERE Id=4294967295") == ["4294967295\t4294967295"]
+        print("Verified the maximum uint32 invoice and item IDs and the stored item owner.")

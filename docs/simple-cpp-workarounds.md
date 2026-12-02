@@ -263,3 +263,15 @@ The writer initializes from the cached default and overrides it after an explici
 null check. Retest the original expression on the next compiler update and
 restore it when both omitted and explicit selectors pass the writer suite.
 [Save entry point](../samples/invoice/app/invoice_writes.phs)
+
+### Nullable uint32 identities
+
+On Simple C++ `7fc9accb5`, a model with `public ?uint32 $Id;` and the
+`numeric` runtime module fails with `Unavailable runtime specialization: nullable<uint32>`.
+A required `uint32` field compiles. In `reader/generate.phs`, `generate_model`
+therefore emits nullable `int` for the implicit identity and `class_field_type`
+uses the same carrier for optional uint32 fields. This preserves the unsaved
+null state and the complete SQL range. Required uint32 fields use the native
+width. When the runtime publishes the nullable specialization, restore
+`?uint32` in both emitter paths and retest generated classes, native row
+decoding, ID publication on commit and rollback/retry at the uint32 boundary.

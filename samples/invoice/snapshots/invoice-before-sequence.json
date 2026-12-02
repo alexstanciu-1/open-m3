@@ -3,7 +3,7 @@
     "Customers": {
       "columns": {
         "Id": {
-          "type": "INT",
+          "type": "INT UNSIGNED",
           "primary": true,
           "not_null": true,
           "auto_increment": true
@@ -31,7 +31,7 @@
     "Invoices": {
       "columns": {
         "Id": {
-          "type": "INT",
+          "type": "INT UNSIGNED",
           "primary": true,
           "not_null": true,
           "auto_increment": true
@@ -78,13 +78,13 @@
     "InvoiceItems": {
       "columns": {
         "Id": {
-          "type": "INT",
+          "type": "INT UNSIGNED",
           "primary": true,
           "not_null": true,
           "auto_increment": true
         },
         "InvoiceId": {
-          "type": "INT",
+          "type": "INT UNSIGNED",
           "primary": false,
           "not_null": true,
           "auto_increment": false

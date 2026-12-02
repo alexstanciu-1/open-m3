@@ -19,7 +19,7 @@ function provider_column(StorageOccurrence $occ, string $key): ProviderOperand
 	if (!hash_contains($occ->storage->columns, $key)) { throw new Exception("Expected a mapped scalar at " . $occ->path . "." . $key); }
 	$type = $occ->storage->columns[$key]->sql_type;
 	$kind = "s";
-	if ($type === "INT") { $kind = "i"; }
+	if ($type === "INT" || $type === "INT UNSIGNED") { $kind = "i"; }
 	if ($type === "DECIMAL(20,4)") { $kind = "d"; }
 	$out = new ProviderOperand(mysql_identifier($key), $kind);
 	$out->free_columns[] = $key;

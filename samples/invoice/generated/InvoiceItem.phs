@@ -25,9 +25,9 @@ data class InvoiceItem {
     if ($field === 'UnitPrice') { return ($this->orm_supplied_0 & 8) !== 0; }
     return false;
   }
-  #[openm3.field(model_type: 'integer', required: true, weak_ref: false, sub: false, indexed: false, not_null: true)]
-  public int $InvoiceId;
-  public function set_InvoiceId(int $value): void { $this->InvoiceId = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 2; }
+  #[openm3.field(model_type: 'uint32', required: true, weak_ref: false, sub: false, indexed: false, not_null: true)]
+  public uint32 $InvoiceId;
+  public function set_InvoiceId(uint32 $value): void { $this->InvoiceId = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 2; }
   #[openm3.field(model_type: 'string', required: true, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public string $Description;
   public function set_Description(string $value): void { $this->Description = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 1; }

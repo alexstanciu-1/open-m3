@@ -66,7 +66,7 @@ function ordered_tables(Schema $schema): vector<string>
 function create_id_sequence(string $sequence, int $start): string
 {
 	return "CREATE SEQUENCE " . mysql_identifier($sequence) . " START WITH " . (string)$start
-		. " INCREMENT BY 1 MAXVALUE 2147483647 NOCYCLE;\n";
+		. " INCREMENT BY 1 MAXVALUE " . (string)OrmIdentity::MAX_ID . " NOCYCLE;\n";
 }
 
 function mysql_ddl(Schema $schema): string

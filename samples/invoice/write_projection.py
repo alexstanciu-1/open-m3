@@ -25,7 +25,7 @@ def source_value(key, prop):
     kind = scalar_type(prop)
     if kind in ("string", "date"):
         return value
-    if kind not in ("int", "integer", "float"):
+    if kind not in ("int", "integer", "uint32", "float"):
         raise ValueError(f"Unknown writer scalar {kind} at {key}")
     if prop.get("required"):
         return "(string)" + value
@@ -52,7 +52,7 @@ def bulk_item_binder(name, fields, slots, guard):
                  "        for ($i = 0; $i < count($owners); $i += 1) {",
                  "            $source = $pending->records[$start + $i];", "    " + guard])
     for key, prop in fields.items():
-        cast = "(string)" if scalar_type(prop) in ("int", "integer", "float") else ""
+        cast = "(string)" if scalar_type(prop) in ("int", "integer", "uint32", "float") else ""
         code.extend([f"            if ($bind_{key}) {{", f"                $value_{key} = $source->{key};"])
         if prop.get("required"):
             code.append(f"                $column_{key}[] = {cast}$value_{key};")
@@ -117,12 +117,12 @@ def binders(namespace, invoice, models):
             code.extend(["        return $columns;", "    }"])
         if owner_key:
             location = "App.Invoices.Items." + owner_key
-            guard = f"        if ($source->{owner_key} !== 0) {{ throw new Exception('Expected an unassigned owner at {location}'); }}"
+            guard = f"        if ((int)$source->{owner_key} !== 0) {{ throw new Exception('Expected an unassigned owner at {location}'); }}"
             code.extend([f"    public static function check_owner(Authored{name} $source, int $owner): void {{",
-                         f"        if ($source->{owner_key} !== 0 && $source->{owner_key} !== $owner) {{ throw new Exception('Incorrect owner at {location}'); }}",
+                         f"        if ((int)$source->{owner_key} !== 0 && (int)$source->{owner_key} !== $owner) {{ throw new Exception('Incorrect owner at {location}'); }}",
                          "    }", f"    public static function bind_authored(Authored{name} $source, {name}ResolvedScalars $fields, InvoiceInsertBatch $batch, InvoiceSaveSelection $selection): void {{", guard])
             for k, prop in fields.items():
-                cast = "(string)" if scalar_type(prop) in ("int", "integer", "float") else ""
+                cast = "(string)" if scalar_type(prop) in ("int", "integer", "uint32", "float") else ""
                 code.append(f"        if ({selected_field(slots, k, item=True)}) {{")
                 if prop.get("required"):
                     code.append(f"            $batch->values[] = {cast}$source->{k};")
@@ -163,7 +163,7 @@ def writer_files(metadata, rows):
         m = by_table[table]
         cols = {col[0]: col for col in columns}
         pk = cols[identity]
-        if pk[1] != "INT":
+        if pk[1] != "INT UNSIGNED":
             raise ValueError(f"Expected an integer primary key at {path}.{identity}")
         args = ", ".join(map(literal, (path, table, identity, owner, junction, target, reference, pk[5])))
         specs = []

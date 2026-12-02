@@ -27,15 +27,15 @@ assert [line for line in good.stdout.splitlines() if line.startswith("App")] == 
     "App.Invoices.Customer -> Customers",
     "App.Invoices.DeliveryNote -> InvoiceDeliveryNotes",
 ]
-assert good.stdout.count("  Id INT NOT NULL AUTO_INCREMENT PRIMARY KEY (implicit)\n") == 3
-assert good.stdout.count("  InvoiceId INT NOT NULL\n") == 2
+assert good.stdout.count("  Id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY (implicit)\n") == 3
+assert good.stdout.count("  InvoiceId INT UNSIGNED NOT NULL\n") == 2
 assert "  owner InvoiceItems.InvoiceId -> Invoices.Id\n" in good.stdout
 
 sql = run(sample, "--sql")
 assert sql.returncode == 0, (sql.stdout, sql.stderr)
 assert sql.stdout.count("CREATE TABLE ") == 5
-assert sql.stdout.count("`Id` INT NOT NULL AUTO_INCREMENT PRIMARY KEY") == 2
-assert sql.stdout.count("`InvoiceId` INT NOT NULL") == 2
+assert sql.stdout.count("`Id` INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY") == 2
+assert sql.stdout.count("`InvoiceId` INT UNSIGNED NOT NULL") == 2
 assert "`Description` VARCHAR(255)," in sql.stdout
 assert "FOREIGN KEY" not in sql.stdout and "REFERENCES" not in sql.stdout
 assert "PRIMARY KEY (`InvoiceId`, `CustomerId`)" in sql.stdout
@@ -45,9 +45,9 @@ def relation_snapshot():
     def column(kind, primary=False, required=False):
         return dict(type=kind, primary=primary, not_null=required or primary, auto_increment=False)
     return {
-        "InvoiceRecipients": {"columns": {k: column("INT", True) for k in ("InvoiceId", "CustomerId")},
+        "InvoiceRecipients": {"columns": {k: column("INT UNSIGNED", True) for k in ("InvoiceId", "CustomerId")},
                               "indexes": {"PRIMARY": ["InvoiceId", "CustomerId"], "CustomerId": ["CustomerId"]}},
-        "InvoiceDeliveryNotes": {"columns": {"Id": column("INT", True), "Text": column("VARCHAR(255)")}},
+        "InvoiceDeliveryNotes": {"columns": {"Id": column("INT UNSIGNED", True), "Text": column("VARCHAR(255)")}},
     }
 
 
@@ -91,12 +91,12 @@ with tempfile.TemporaryDirectory() as directory:
     explicit = run(directory, "--sql")
     assert explicit.returncode == 0, explicit.stdout
     assert explicit.stdout.count("AUTO_INCREMENT") == 1
-    assert "`Id` INT NOT NULL PRIMARY KEY" in explicit.stdout
-    assert "`InvoiceId` INT NOT NULL" in explicit.stdout
+    assert "`Id` INT UNSIGNED NOT NULL PRIMARY KEY" in explicit.stdout
+    assert "`InvoiceId` INT UNSIGNED NOT NULL" in explicit.stdout
     owner["storage"]["notnull"] = False
     item.write_text(json.dumps(definition))
     nullable = run(directory, "--sql")
-    assert nullable.returncode == 0 and "`InvoiceId` INT," in nullable.stdout
+    assert nullable.returncode == 0 and "`InvoiceId` INT UNSIGNED," in nullable.stdout
     owner["storage"]["notnull"] = "false"
     item.write_text(json.dumps(definition))
     invalid = run(directory, "--sql")
@@ -114,25 +114,39 @@ with tempfile.TemporaryDirectory() as directory:
     sync = run(sample, "--sync", str(snapshot))
     assert sync.returncode == 0, (sync.stdout, sync.stderr)
     assert sync.stdout == (
-        "ALTER TABLE `Customers`\n  MODIFY COLUMN `Id` INT NOT NULL AUTO_INCREMENT;\n\n"
-        "CREATE SEQUENCE `Invoice_Id_seq` START WITH 8001 INCREMENT BY 1 MAXVALUE 2147483647 NOCYCLE;\n\n"
-        "ALTER TABLE `Invoices`\n  MODIFY COLUMN `Id` INT NOT NULL DEFAULT (NEXT VALUE FOR `Invoice_Id_seq`),\n"
-        "  ADD COLUMN `CustomerId` INT,\n  ADD INDEX `CustomerId` (`CustomerId`);\n\n"
-        "ALTER TABLE `InvoiceItems`\n  MODIFY COLUMN `Id` INT NOT NULL AUTO_INCREMENT,\n"
-        "  MODIFY COLUMN `InvoiceId` INT NOT NULL;\n"
+        "ALTER TABLE `Customers`\n  MODIFY COLUMN `Id` INT UNSIGNED NOT NULL AUTO_INCREMENT;\n\n"
+        "CREATE SEQUENCE `Invoice_Id_seq` START WITH 8001 INCREMENT BY 1 MAXVALUE 4294967295 NOCYCLE;\n\n"
+        "ALTER TABLE `Invoices`\n  MODIFY COLUMN `Id` INT UNSIGNED NOT NULL DEFAULT (NEXT VALUE FOR `Invoice_Id_seq`),\n"
+        "  ADD COLUMN `CustomerId` INT UNSIGNED,\n  ADD INDEX `CustomerId` (`CustomerId`);\n\n"
+        "ALTER TABLE `InvoiceItems`\n  MODIFY COLUMN `Id` INT UNSIGNED NOT NULL AUTO_INCREMENT,\n"
+        "  MODIFY COLUMN `InvoiceId` INT UNSIGNED NOT NULL;\n"
     ) + relation_sql
     tables.update(relation_snapshot())
-    tables["Invoices"]["columns"]["CustomerId"] = dict(type="INT", primary=False, not_null=False, auto_increment=False)
+    tables["Invoices"]["columns"]["CustomerId"] = dict(type="INT UNSIGNED", primary=False, not_null=False, auto_increment=False)
     tables["Invoices"]["indexes"]["CustomerId"] = ["CustomerId"]
+    for columns in (table["columns"] for table in tables.values()):
+        for column in columns.values():
+            if column.get("type") == "INT":
+                column["type"] = "INT UNSIGNED"
+                del column["min_value"]
     for name in ("Customers", "Invoices", "InvoiceItems"):
         tables[name]["columns"]["Id"]["auto_increment"] = True
     tables["Invoices"]["columns"]["Id"].update(auto_increment=False, default_sequence="Invoice_Id_seq")
-    old["sequences"] = {"Invoice_Id_seq": {"increment": 1, "cycle": False, "max_value": 2147483647}}
+    old["sequences"] = {"Invoice_Id_seq": {"increment": 1, "cycle": False, "max_value": 4294967295}}
     owner = tables["InvoiceItems"]["columns"]["InvoiceId"]
     owner["not_null"] = True
     snapshot.write_text(json.dumps(old))
     current = run(sample, "--sync", str(snapshot))
     assert (current.returncode, current.stdout) == (0, "")
+    old["sequences"]["Invoice_Id_seq"]["max_value"] = 2147483647
+    snapshot.write_text(json.dumps(old))
+    assert run(sample, "--sync", str(snapshot)).stdout == "ALTER SEQUENCE `Invoice_Id_seq` MAXVALUE 4294967295;\n"
+    old["sequences"]["Invoice_Id_seq"]["max_value"] = 4294967295
+    owner.update(type="INT", min_value=-1)
+    snapshot.write_text(json.dumps(old))
+    assert "nonnegative min_value" in run(sample, "--sync", str(snapshot)).stdout
+    owner["type"] = "INT UNSIGNED"
+    del owner["min_value"]
     owner["not_null"] = False
     owner["default"] = 1
     snapshot.write_text(json.dumps(old))
@@ -153,14 +167,15 @@ with tempfile.TemporaryDirectory() as directory:
     customer_sql = sql.stdout.split("\n\n", 1)[0]
     assert additive.stdout == (
         customer_sql + "\n\nALTER TABLE `Invoices`\n"
-        "  ADD COLUMN `DueDate` DATE,\n  ADD COLUMN `CustomerId` INT,\n  ADD INDEX `Number` (`Number`),\n  ADD INDEX `CustomerId` (`CustomerId`);\n"
+        "  ADD COLUMN `DueDate` DATE,\n  ADD COLUMN `CustomerId` INT UNSIGNED,\n  ADD INDEX `Number` (`Number`),\n  ADD INDEX `CustomerId` (`CustomerId`);\n"
     ) + relation_sql
     tables = partial["tables"]
     tables.update(relation_snapshot())
-    tables["Invoices"]["columns"]["CustomerId"] = dict(type="INT", primary=False, not_null=False, auto_increment=False)
+    tables["Invoices"]["columns"]["CustomerId"] = dict(type="INT UNSIGNED", primary=False, not_null=False, auto_increment=False)
     tables["Invoices"]["indexes"]["CustomerId"] = ["CustomerId"]
     full = json.loads((sample / "snapshots/invoice-before-identity.json").read_text())["tables"]
     tables["Customers"] = full["Customers"]
+    tables["Customers"]["columns"]["Id"]["type"] = "INT UNSIGNED"
     tables["Customers"]["columns"]["Id"]["auto_increment"] = True
     tables["Invoices"]["columns"]["DueDate"] = full["Invoices"]["columns"]["DueDate"]
     indexes = tables["Invoices"]["indexes"]
@@ -195,13 +210,13 @@ with tempfile.TemporaryDirectory() as directory:
 
     result = cutover()
     assert result.returncode == 0 and result.stdout == (
-        "CREATE SEQUENCE `Invoice_Id_seq` START WITH 8010 INCREMENT BY 1 MAXVALUE 2147483647 NOCYCLE;\n\n"
-        "ALTER TABLE `Invoices`\n  MODIFY COLUMN `Id` INT NOT NULL DEFAULT (NEXT VALUE FOR `Invoice_Id_seq`),\n"
-        "  ADD COLUMN `CustomerId` INT,\n  ADD INDEX `CustomerId` (`CustomerId`);\n"
+        "CREATE SEQUENCE `Invoice_Id_seq` START WITH 8010 INCREMENT BY 1 MAXVALUE 4294967295 NOCYCLE;\n\n"
+        "ALTER TABLE `Invoices`\n  MODIFY COLUMN `Id` INT UNSIGNED NOT NULL DEFAULT (NEXT VALUE FOR `Invoice_Id_seq`),\n"
+        "  ADD COLUMN `CustomerId` INT UNSIGNED,\n  ADD INDEX `CustomerId` (`CustomerId`);\n"
     ) + relation_sql
     before["tables"].update(relation_snapshot())
     table = before["tables"]["Invoices"]
-    table["columns"]["CustomerId"] = dict(type="INT", primary=False, not_null=False, auto_increment=False)
+    table["columns"]["CustomerId"] = dict(type="INT UNSIGNED", primary=False, not_null=False, auto_increment=False)
     table.setdefault("indexes", {})["CustomerId"] = ["CustomerId"]
     table["max_id"] = 9000
     assert "START WITH 9001" in cutover().stdout

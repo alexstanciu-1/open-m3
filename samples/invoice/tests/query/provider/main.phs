@@ -30,8 +30,8 @@ $args = cli_arguments();
 $socket string = $args[1];
 $db = new mysqli("localhost", "root", "", "invoice_test", 0, $socket);
 OpenM3Query::use_connection($db);
-$id = 6 + 1;
-$rows = query { Invoices.{Number WHERE Id=$id} };
+$ownerId uint32 = 7;
+$rows = query { Invoices.{Number WHERE Id=$ownerId} };
 $invoiceId = $rows[0]->Id ?? 0;
 $app = query { ROOT Invoices.{Number WHERE Id=$invoiceId} };
 if ($app->Invoices[0]->Id !== $invoiceId) { throw new Exception("Query-derived capture changed identity"); }
@@ -104,7 +104,7 @@ if (count($graph) !== 2 || $graph[0]->Number !== "Seven" || $graph[1]->Number !=
 $a = $graph[0];
 $b = $graph[1];
 if (count($a->Items) !== 1 || $a->Items[0]->Description !== "loaded" || $a->Items[0]->Quantity !== 1.0 ||
-	$a->Items[0]->InvoiceId !== 7 || $a->Items[0]->UnitPrice !== 20.0 || count($b->Items) !== 0 ||
+	(int)$a->Items[0]->InvoiceId !== 7 || $a->Items[0]->UnitPrice !== 20.0 || count($b->Items) !== 0 ||
 	$b->orm_relation_state("Items") !== "filtered") { throw new Exception("Graph child filter or wildcard"); }
 $c = $a->Customer;
 if ($c === null || count($a->Recipients) !== 3 || $c !== $a->Recipients[0] || $c->Email !== "a@example.test" ||

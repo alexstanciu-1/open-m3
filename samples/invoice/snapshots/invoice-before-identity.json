@@ -4,6 +4,7 @@
       "columns": {
         "Id": {
           "type": "INT",
+          "min_value": 1,
           "primary": true,
           "not_null": true,
           "auto_increment": false
@@ -32,6 +33,7 @@
       "columns": {
         "Id": {
           "type": "INT",
+          "min_value": 1,
           "primary": true,
           "not_null": true,
           "auto_increment": false
@@ -73,12 +75,14 @@
       "columns": {
         "Id": {
           "type": "INT",
+          "min_value": 1,
           "primary": true,
           "not_null": true,
           "auto_increment": false
         },
         "InvoiceId": {
           "type": "INT",
+          "min_value": 1,
           "primary": false,
           "not_null": false,
           "auto_increment": false

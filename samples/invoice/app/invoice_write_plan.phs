@@ -20,7 +20,7 @@ function write_id(json_node $object, string $path, string $key): int
 	$parsed = json_node_int($value);
 	if (!isset($parsed)) { throw new Exception("Invalid $path.$key"); }
 	$id int = $parsed;
-	if ($id < 1 || $id > 2147483647) { throw new Exception("Invalid $path.$key"); }
+	if ($id < 1 || $id > OrmIdentity::MAX_ID) { throw new Exception("Invalid $path.$key"); }
 	return $id;
 }
 

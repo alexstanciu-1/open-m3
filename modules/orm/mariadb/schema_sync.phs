@@ -25,7 +25,11 @@ function needs_column_change(json_node $existing, SchemaColumn $intended, string
 	if (!isset($type_member)) { throw new Exception("Missing snapshot type at $path"); }
 	$node json_node = $type_member;
 	$type = json_node_string($node);
-	if (!isset($type) || $type !== $intended->sql_type) { throw new Exception("Unsupported type difference at $path"); }
+	$unsigned = $type === "INT" && $intended->sql_type === "INT UNSIGNED";
+	if ($unsigned && (!json_node_has($existing, "min_value") || snapshot_integer($existing, "min_value") < 0)) {
+		throw new Exception("Expected a nonnegative min_value for unsigned conversion at $path");
+	}
+	if (!isset($type) || (!$unsigned && $type !== $intended->sql_type)) { throw new Exception("Unsupported type difference at $path"); }
 	$primary = snapshot_flag($existing, "primary", $path);
 	$not_null = snapshot_flag($existing, "not_null", $path);
 	$identity = snapshot_flag($existing, "auto_increment", $path);
@@ -34,9 +38,12 @@ function needs_column_change(json_node $existing, SchemaColumn $intended, string
 	if (($primary && !$intended->primary && !$pair_member) || ($not_null && !$intended->not_null) || ($identity && !$intended->auto_increment && $intended->sequence === "")) {
 		throw new Exception("Unsupported column difference at $path");
 	}
-	if ($source === $intended->sequence && $identity === $intended->auto_increment && $not_null === $intended->not_null) { return false; }
+	if (!$unsigned && $source === $intended->sequence && $identity === $intended->auto_increment && $not_null === $intended->not_null) { return false; }
 	// MODIFY restates the column. Refuse to lose attributes this emitter cannot reproduce.
-	if (json_node_size($existing) !== 4) { throw new Exception("Unsupported column attributes at $path"); }
+	$known = 4;
+	if ($source !== "") { $known += 1; }
+	if (json_node_has($existing, "min_value")) { $known += 1; }
+	if (json_node_size($existing) !== $known) { throw new Exception("Unsupported column attributes at $path"); }
 	return true;
 }
 
@@ -106,14 +113,19 @@ function snapshot_integer(json_node $object, string $key): int
 function sync_id_sequence(json_node $root, json_node $tables, string $table, string $key, string $sequence): string
 {
 	$exists = false;
+	$extend = "";
 	if (json_node_has($tables, $sequence)) { throw new Exception("Sequence name collides with table $sequence"); }
 	if (json_node_has($root, "sequences")) {
 		$sequences = snapshot_object($root, "sequences", "sequences");
 		$exists = json_node_has($sequences, $sequence);
 		if ($exists) {
 			$state = snapshot_object($sequences, $sequence, $sequence);
+			$limit = snapshot_integer($state, "max_value");
+			if ($limit === 2147483647) {
+				$extend = "ALTER SEQUENCE " . mysql_identifier($sequence) . " MAXVALUE " . (string)OrmIdentity::MAX_ID . ";\n";
+			}
 			if (snapshot_integer($state, "increment") !== 1 || snapshot_flag($state, "cycle", $sequence)
-				|| snapshot_integer($state, "max_value") !== 2147483647) {
+				|| ($limit !== OrmIdentity::MAX_ID && $extend === "")) {
 				throw new Exception("Incompatible sequence $sequence");
 			}
 		}
@@ -126,21 +138,21 @@ function sync_id_sequence(json_node $root, json_node $tables, string $table, str
 		$id = snapshot_object($columns, $key, "$table.$key");
 		if (snapshot_sequence($id, "$table.$key") === $sequence) {
 			if (!$exists) { throw new Exception("Missing sequence $sequence for $table.$key"); }
-			return "";
+			return $extend;
 		}
 		$maximum = snapshot_integer($current, "max_id");
-		if ($maximum < 0 || $maximum >= 2147483647) { throw new Exception("Invalid max_id for $table"); }
+		if ($maximum < 0 || $maximum >= OrmIdentity::MAX_ID) { throw new Exception("Invalid max_id for $table"); }
 		$start = $maximum + 1;
 		if (snapshot_flag($id, "auto_increment", "$table.$key")) {
 			$next = snapshot_integer($current, "next_auto_increment");
-			if ($next < 1 || $next > 2147483647) { throw new Exception("Invalid next_auto_increment for $table"); }
+			if ($next < 1 || $next > OrmIdentity::MAX_ID) { throw new Exception("Invalid next_auto_increment for $table"); }
 			if ($next > $start) { $start = $next; }
 		}
 		if ($exists) {
-			return "SELECT SETVAL(" . mysql_identifier($sequence) . ", " . (string)$start . ", FALSE);\n";
+			return $extend . "SELECT SETVAL(" . mysql_identifier($sequence) . ", " . (string)$start . ", FALSE);\n";
 		}
 	}
-	if ($exists) { return ""; }
+	if ($exists) { return $extend; }
 	return create_id_sequence($sequence, $start);
 }
 

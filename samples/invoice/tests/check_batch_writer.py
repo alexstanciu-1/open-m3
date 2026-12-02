@@ -40,6 +40,10 @@ def preview(invoices, name=None, error=None, sequence=False, allocations=None):
         return plan
 
 
+for invalid in (0, -1, 4294967296):
+    preview([{"Id": invalid, "Items": [{"Description": "line", "Quantity": 1}]}],
+            error="Invalid App.Invoices[0].Id")
+
 parents = []
 expected = []
 for i in range(100):

@@ -67,7 +67,7 @@ class ControlGraphRead extends OpenM3GraphExecution {
 	{
 		$line = new ControlItem();
 		$line->Id = $row->get_int(0);
-		$line->InvoiceId = $row->get_int(1);
+		$line->InvoiceId = (uint32)$row->get_int(1);
 		$line->Description = $row->get_string(2);
 		$line->Quantity = $row->get_float(3);
 		$line->UnitPrice = $row->get_float(4);

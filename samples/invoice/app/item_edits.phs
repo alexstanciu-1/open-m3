@@ -39,7 +39,7 @@ class InvoiceItemEdit {
 
 function owned_item_pair(int $owner, int $id, hash<bool,int> &$seen): string
 {
-	if ($id < 1 || $id > 2147483647 || hash_contains($seen, $id)) {
+	if ($id < 1 || $id > OrmIdentity::MAX_ID || hash_contains($seen, $id)) {
 		throw new Exception("Invalid or repeated Id at App.Invoices.Items");
 	}
 	$seen[$id] = true;
@@ -163,7 +163,7 @@ function apply_item_edits(SaveStatements $statements, vector<InvoiceItemEdit> $e
 	$batch vector<InvoiceItemEdit> = [];
 	foreach ($edits as $edit) {
 		$id = $edit->invoice_id;
-		if ($id < 1 || $id > 2147483647 || hash_contains($seen, $id)) { throw new Exception("Invalid or repeated invoice in item edits"); }
+		if ($id < 1 || $id > OrmIdentity::MAX_ID || hash_contains($seen, $id)) { throw new Exception("Invalid or repeated invoice in item edits"); }
 		$seen[$id] = true;
 		$batch[] = $edit;
 		if (count($batch) === 500) { edit_item_batch($statements, $batch, $parents_locked, $members_verified); $batch = []; }

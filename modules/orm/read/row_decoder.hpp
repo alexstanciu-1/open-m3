@@ -63,7 +63,7 @@ template<class T> T scalar(Cell cell) {
         if (!cell) throw std::invalid_argument("SQL NULL for required field");
         if constexpr (std::is_same_v<T, scpp::string>) {
             return cell->empty() ? T{} : T(cell->data(), cell->size());
-        } else if constexpr (std::is_same_v<T, scpp::int64>) {
+        } else if constexpr (std::is_same_v<T, scpp::int64> || std::is_same_v<T, uint32_t>) {
             T value{};
             if (!cell->empty()) {
                 auto end = cell->data() + cell->size();
@@ -91,7 +91,7 @@ template<class Owner, class Row = TextRow> class RowDecoder {
         using Fields = decltype(Model::scpp_escape_data_schema());
         using Member = std::tuple_element_t<1, std::tuple_element_t<I, Fields>>;
         using T = std::remove_reference_t<decltype(std::declval<Model&>().*std::declval<Member>())>;
-        if constexpr (std::is_same_v<T, scpp::string> || std::is_same_v<T, scpp::int64> ||
+        if constexpr (std::is_same_v<T, scpp::string> || std::is_same_v<T, uint32_t> || std::is_same_v<T, scpp::int64> ||
                       std::is_same_v<T, double> || std::is_same_v<T, scpp::nullable_string> ||
                       std::is_same_v<T, scpp::nullable_int64> || std::is_same_v<T, scpp::nullable_float64>) {
             return [](Model& object, const Row& row, size_t slot) {

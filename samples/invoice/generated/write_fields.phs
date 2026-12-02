@@ -121,10 +121,10 @@ class InvoiceItemWriteFields {
         return $columns;
     }
     public static function check_owner(AuthoredInvoiceItem $source, int $owner): void {
-        if ($source->InvoiceId !== 0 && $source->InvoiceId !== $owner) { throw new Exception('Incorrect owner at App.Invoices.Items.InvoiceId'); }
+        if ((int)$source->InvoiceId !== 0 && (int)$source->InvoiceId !== $owner) { throw new Exception('Incorrect owner at App.Invoices.Items.InvoiceId'); }
     }
     public static function bind_authored(AuthoredInvoiceItem $source, InvoiceItemResolvedScalars $fields, InvoiceInsertBatch $batch, InvoiceSaveSelection $selection): void {
-        if ($source->InvoiceId !== 0) { throw new Exception('Expected an unassigned owner at App.Invoices.Items.InvoiceId'); }
+        if ((int)$source->InvoiceId !== 0) { throw new Exception('Expected an unassigned owner at App.Invoices.Items.InvoiceId'); }
         if (($selection->word(true, 0) & 1) !== 0) {
             $batch->values[] = $source->Description;
         }
@@ -159,7 +159,7 @@ class InvoiceItemWriteFields {
         $start = count($pending->records) - count($owners);
         for ($i = 0; $i < count($owners); $i += 1) {
             $source = $pending->records[$start + $i];
-            if ($source->InvoiceId !== 0) { throw new Exception('Expected an unassigned owner at App.Invoices.Items.InvoiceId'); }
+            if ((int)$source->InvoiceId !== 0) { throw new Exception('Expected an unassigned owner at App.Invoices.Items.InvoiceId'); }
             if ($bind_Description) {
                 $value_Description = $source->Description;
                 $column_Description[] = $value_Description;
@@ -207,7 +207,7 @@ class InvoiceItemWriteFields {
         return $batch;
     }
     public function copy_fields(AuthoredInvoiceItem $source): void {
-        if ($source->InvoiceId !== 0) { throw new Exception('Expected an unassigned owner at App.Invoices.Items.InvoiceId'); }
+        if ((int)$source->InvoiceId !== 0) { throw new Exception('Expected an unassigned owner at App.Invoices.Items.InvoiceId'); }
         $this->Description = $source->Description;
         $this->Quantity = invoice_decimal_text($source->Quantity);
         $this->UnitPrice = invoice_decimal_text($source->UnitPrice);

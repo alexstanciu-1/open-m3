@@ -25,7 +25,7 @@ class OpenM3Read_InvoiceItem {
         break;
       case 1:
         if ($missing) { throw new Exception("SQL NULL for InvoiceItem.InvoiceId"); }
-        else { $object->InvoiceId = $row->get_int($column); }
+        else { $object->InvoiceId = (uint32)$row->get_int($column); }
         break;
       case 2:
         if ($missing) { $object->Quantity = null; }
