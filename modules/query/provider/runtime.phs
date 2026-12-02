@@ -1,26 +1,61 @@
+/** Owns one prepared statement for the currently selected connection and SQL shape. */
+class OpenM3QuerySession
+{
+	private function<mysqli()> $connection;
+	private ?SaveStatement $last_statement;
+	private string $last_sql;
+
+	public function __construct(mysqli $db)
+	{
+		$this->connection = fn() => $db;
+	}
+
+	/** Bind fresh values on every execution and return a buffered result. */
+	public function rows(string $sql, string $types, dynamic $values): mysqli_result
+	{
+		$cached = $this->last_statement;
+		if ($cached === null || $this->last_sql !== $sql) {
+			$get = $this->connection;
+			$db = $get();
+			$prepared = $db->prepare($sql);
+			if (!$prepared) { throw new Exception($db->error); }
+			$handle mysqli_stmt = $prepared;
+			$cached = new SaveStatement($handle);
+			$this->last_statement = $cached;
+			$this->last_sql = $sql;
+		}
+
+		$statement = $cached->handle;
+		$stmt = $statement();
+		if (!db_execute($stmt, $types, $values)) {
+			$this->last_statement = null;
+			throw new Exception($stmt->error);
+		}
+		$result = $stmt->get_result();
+		if (!$result) {
+			$this->last_statement = null;
+			throw new Exception($stmt->error);
+		}
+		$rows mysqli_result = $result;
+		return $rows;
+	}
+}
+
 /** Supplies the application's connection to compiled query expressions. */
 class OpenM3Query {
-	private static function<mysqli()> $connection;
+	private static function<OpenM3QuerySession()> $session;
 
 	public static function use_connection(mysqli $db): void
 	{
-		self::$connection = fn() => $db;
+		$session = new OpenM3QuerySession($db);
+		self::$session = fn() => $session;
 	}
 
-	/** Execute the planned statement on the connection selected by the application. */
 	public static function rows(string $sql, string $types, dynamic $values): mysqli_result
 	{
-		$get = self::$connection;
+		$get = self::$session;
 		if (!isset($get)) { throw new Exception("Set the OpenM3 query connection before reading"); }
-		$db = $get();
-		$prepared = $db->prepare($sql);
-		if (!$prepared) { throw new Exception($db->error); }
-		$stmt mysqli_stmt = $prepared;
-		if (!db_execute($stmt, $types, $values)) { throw new Exception($stmt->error); }
-		$result = $stmt->get_result();
-		if (!$result) { throw new Exception($stmt->error); }
-		$rows mysqli_result = $result;
-		$stmt->close();
-		return $rows;
+		$session = $get();
+		return $session->rows($sql, $types, $values);
 	}
 }

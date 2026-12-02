@@ -1,3 +1,11 @@
+function prepared_count(mysqli $db): int
+{
+	$result mysqli_result = $db->query("SHOW SESSION STATUS LIKE 'Com_stmt_prepare'");
+	$row = $result->fetch_row();
+	$value string = $row[1];
+	return (int)$value;
+}
+
 $args = cli_arguments();
 $socket string = $args[1];
 $db = new mysqli("localhost", "root", "", "invoice_test", 0, $socket);
@@ -6,4 +14,21 @@ $id = 6 + 1;
 $rows = query { Invoices.{Number WHERE Id=$id} };
 $app = query { ROOT Invoices.{Number WHERE Id=$id} };
 echo $rows[0]->Number, " ", $app->Invoices[0]->Number, " ", jsLookup(11), "\n";
+if (prepared_count($db) !== 1) { throw new Exception("Expected PHP, ROOT and JS to share one statement"); }
+$second = new mysqli("localhost", "root", "", "invoice_test", 0, $socket);
+OpenM3Query::use_connection($second);
+if (jsLookup(11) !== "Eleven" || prepared_count($second) !== 1) { throw new Exception("Wrong statement connection"); }
+$values dynamic = [];
+$prior = OpenM3Query::rows("SELECT 17", "", $values);
+$next = OpenM3Query::rows("SELECT 17", "", $values);
+$old_row = $prior->fetch_row();
+if ((int)$old_row[0] !== 17 || prepared_count($second) !== 2) { throw new Exception("Expected independent results"); }
+$failed = false;
+try {
+	OpenM3Query::rows("SELECT 17", "i", $values);
+} catch (Exception $error) {
+	$failed = true;
+}
+$retry = OpenM3Query::rows("SELECT 17", "", $values);
+if (!$failed || prepared_count($second) !== 3) { throw new Exception("Expected fresh prepare after execution failure"); }
 return 0;

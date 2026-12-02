@@ -154,6 +154,11 @@ the save/rollback tests and the prepare/close counts in the transport benchmark.
 Direct mysqli and mysqli_stmt properties on these two classes also emit
 `::::scpp::mysqli` and `::::scpp::mysqli_stmt`, rejected by Clang. Each
 object retains its handle in a typed closure until native fields compile.
+On the provider pin `8c9b1a5ad`, `OpenM3QuerySession` in
+`modules/query/provider/runtime.phs` uses the same connection closure and
+`SaveStatement` holder for its single cached read statement. When direct
+handle fields are available, retest connection switching, result ownership
+and eviction with the invoice provider regression before simplifying these fields.
 
 ## Qualified ORM entry type in an expression companion
 

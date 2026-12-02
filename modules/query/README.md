@@ -242,3 +242,38 @@ python3 -B samples/invoice/tests/query/provider/check.py "$SCPP_ROOT" /tmp/openm
 The test checks source diagnostics, changes the mapped invoice table, checks
 incremental publication, and executes PHP, JS and whole-root expressions against
 a disposable MariaDB.
+
+### One-ID invoice statement reuse
+
+`OpenM3Query::use_connection($db)` starts a query session. Within that session,
+consecutive reads with identical SQL reuse the most recent prepared statement
+and bind fresh values on each call. A different SQL shape replaces the cached
+handle. Selecting a connection starts a fresh cache, including when reselecting
+the same handle. An execution or result-fetch setup failure evicts the statement.
+Each successful call returns its own buffered result.
+
+On local MariaDB 10.11.14 over a Unix socket, the benchmark alternated IDs 7
+and 11 and verified the hydrated ID and Number on every read. Both builds used
+Simple C++ `8c9b1a5ad`, Clang `-O1`, and byte-identical generated query
+companions. Each trial used one connection, 32 warm-up reads, and 2,000 timed
+reads. The build order was fixed and execution order alternated across 12 pairs.
+
+| Per timed trial | Prepare every call | Reuse |
+|---|---:|---:|
+| Median elapsed µs/read (DB, driver and ORM combined) | 276.3 | 145.1 |
+| Server prepares | 2,000 | 0 |
+| Server executes | 2,000 | 2,000 |
+| Server closes | 2,000 | 0 |
+
+The median paired latency reduction was **47.8%**. The first prepare for reuse
+occurred during warm-up. Elapsed time spans the lookup loop and result checks,
+using a server timestamp at each end. It excludes connection setup. This run
+did not separately instrument driver, server or decoding time.
+
+To reproduce from the repository root:
+
+```sh
+git show ca82cb6:modules/query/provider/runtime.phs > /tmp/openm3-query-baseline.phs
+python3 -B samples/invoice/bench/query_reuse.py "$SCPP_ROOT" \
+    /tmp/openm3-provider/openm3-query-provider /tmp/openm3-query-baseline.phs
+```

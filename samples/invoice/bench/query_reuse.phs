@@ -1,0 +1,42 @@
+function session_count(mysqli $db, string $counter): int
+{
+	$result mysqli_result = $db->query("SHOW SESSION STATUS LIKE '$counter'");
+	$row = $result->fetch_row();
+	$value string = $row[1];
+	return (int)$value;
+}
+
+function timestamp_us(mysqli $db): int
+{
+	$result mysqli_result = $db->query("SELECT TIMESTAMPDIFF(MICROSECOND, '2020-01-01', NOW(6))");
+	$row = $result->fetch_row();
+	return (int)$row[0];
+}
+
+/** Consume the compiled projection and check that each new bind reaches the database. */
+function lookup(int $sequence): void
+{
+	$id = 7;
+	$expected = "Seven";
+	if ($sequence % 2 === 1) { $id = 11; $expected = "Eleven"; }
+	$rows = query { Invoices.{Number WHERE Id=$id} };
+	if (count($rows) !== 1 || $rows[0]->Id !== $id || $rows[0]->Number !== $expected) {
+		throw new Exception("Unexpected invoice");
+	}
+}
+
+$args = cli_arguments();
+$socket string = $args[1];
+$count = (int)$args[2];
+$db = new mysqli("localhost", "root", "", "invoice_test", 0, $socket);
+OpenM3Query::use_connection($db);
+for ($i = 0; $i < 32; $i++) { lookup($i); }
+$prepares = session_count($db, "Com_stmt_prepare");
+$closes = session_count($db, "Com_stmt_close");
+$executes = session_count($db, "Com_stmt_execute");
+$start = timestamp_us($db);
+for ($i = 0; $i < $count; $i++) { lookup($i); }
+$elapsed = timestamp_us($db) - $start;
+echo $elapsed, " ", session_count($db, "Com_stmt_prepare") - $prepares, " ",
+	session_count($db, "Com_stmt_execute") - $executes, " ", session_count($db, "Com_stmt_close") - $closes, "\n";
+return 0;
