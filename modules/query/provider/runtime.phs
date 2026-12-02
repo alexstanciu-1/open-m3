@@ -59,6 +59,16 @@ class OpenM3QuerySession
 		$this->last_statement = null;
 	}
 
+	/** Open a forward-only result on the cached statement. */
+	public function cursor(string $sql, string $types, dynamic $values): mysqli_cursor
+	{
+		$stmt = $this->execute($sql, $types, $values);
+		$opened = $stmt->open_cursor();
+		if ($opened === false) { throw new Exception($stmt->error); }
+		$cursor mysqli_cursor = $opened;
+		return $cursor;
+	}
+
 	/** Buffer the result for callers that consume dynamic rows. */
 	public function rows(string $sql, string $types, dynamic $values): mysqli_result
 	{
@@ -71,6 +81,14 @@ class OpenM3QuerySession
 		$rows mysqli_result = $result;
 		return $rows;
 	}
+}
+
+/** Return false only for clean exhaustion. */
+function openm3_next_row(mysqli_cursor $cursor, dynamic &$row): bool
+{
+	$status = $cursor->next($row);
+	if ($status < 0) { throw new Exception($cursor->error); }
+	return $status === 1;
 }
 
 /** Supplies the application's connection to compiled query expressions. */

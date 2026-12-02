@@ -260,9 +260,10 @@ class ProviderPlan {
 				'$root->' . $this->property . '[] = $item;' . "\n" . 'return $root;';
 		}
 		return $code . '$root = new ' . $this->root_type . "();\n" .
-			'$rows = OpenM3Query::rows(' . provider_literal($this->sql) . ", " . provider_literal($this->bindings) . ', $values);' . "\n" .
-			'for ($i = 0; $i < $rows->num_rows; $i++) {' . "\n" .
-			'$row = $rows->fetch_row();' . "\n" . '$item = new ' . $this->item_type . "();\n" .
+			'$session = OpenM3Query::active_session();' . "\n" .
+			'$cursor = $session->cursor(' . provider_literal($this->sql) . ", " . provider_literal($this->bindings) . ', $values);' . "\n" .
+			'$row dynamic = null;' . "\n" . 'while (openm3_next_row($cursor, $row)) {' . "\n" .
+			'$item = new ' . $this->item_type . "();\n" .
 			$this->hydrate . '$root->' . $this->property . '[] = $item;' . "\n}\n" . 'return $root;';
 	}
 }

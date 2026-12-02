@@ -226,3 +226,14 @@ A separate control ran the identical unmodified writer with Connector/C 3.3.17
 on the same server. No OpenM3 workaround or shared library change was installed.
 
 Resolved in the [upstream fix](https://github.com/alexstanciu-1/simplecpp/commit/9f29ef0d03728d8856aa931ae0c57a13f4c85c86), now the invoice toolchain pin. On dev002 the first bulk execution and the 501-item tail passed with native 3.4.10. The runtime regression also checks that duplicate-key error 1062 propagates. The writer uses the ordinary upstream API. [Fixed-runtime comparison](../samples/invoice/bench/profile.md#dev002-upstream-fix-verification)
+
+
+## Passing the graph step to a streaming row consumer
+
+At `5524a021e`, calling `$run->consume($index, $this, $row)` inside an
+`OpenM3GraphStep` method fails with “Owning this values for classes are deferred”.
+The consumer needs the live step handle for its relationship layout. In
+`modules/query/provider/graph_runtime.phs`, `openm3_read_batch` accepts the
+step handle explicitly and scopes the cursor to one batch. Retest the direct
+method call when owning class receivers are supported. The loop may then move
+onto the step while retaining cursor cleanup before rollback.

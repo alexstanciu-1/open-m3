@@ -147,4 +147,17 @@ if (count($managed) !== 2 || (int)$flags[0] !== 1 || (int)$flags[1] !== 0) {
 if (!$db->rollback()) { throw new Exception($db->error); }
 $db->query("SET autocommit=1");
 $db->query("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+// A failed hydration must release unread rows before rolling back our snapshot.
+$maxId = 16;
+$failed = false;
+try {
+	$broken = query { Invoices.{Number, Items.{Description} WHERE Id<=$maxId ORDER BY Id} };
+} catch (Exception $error) {
+	$failed = $error->get_message() === "SQL NULL for required graph field";
+}
+$state = $db->query("SELECT @@in_transaction");
+$flags = $state->fetch_row();
+if (!$failed || (int)$flags[0] !== 0 || count(compiled_graph(10.0, 3.0)) !== 2) {
+	throw new Exception("Cursor cleanup after graph hydration failure");
+}
 return 0;

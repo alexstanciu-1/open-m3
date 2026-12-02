@@ -45,7 +45,7 @@ def protocol(provider, app):
                           body_flavor="php", result_property=expected, site="same-site")
             body = request("generate", flavor, **fields)["body"]
             assert "$leftId" in body and "$rightId" in body and "WHERE `Id` = ? OR `Id` = ?" in body
-            assert "$rows->fetch_row()" in body and "db_read_one_int_string" not in body
+            assert "openm3_next_row($cursor, $row)" in body and "db_read_one_int_string" not in body
             params[1]["type"] = "string"
             err = request("generate", flavor, **fields)["error"]
             assert err["offset"] == raw.rindex(capture.encode()) and "integer capture" in err["message"], err

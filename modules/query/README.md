@@ -273,7 +273,7 @@ consecutive reads with identical SQL reuse the most recent prepared statement
 and bind fresh values on each call. A different SQL shape replaces the cached
 handle. Selecting a connection starts a fresh cache, including when reselecting
 the same handle. An execution or result-fetch setup failure evicts the statement.
-Each successful call returns its own buffered result.
+Model-returning queries drain a forward-only cursor before returning.
 
 On local MariaDB 10.11.14 over a Unix socket, the benchmark alternated IDs 7
 and 11 and verified the hydrated ID and Number on every read. Both builds used
@@ -303,7 +303,7 @@ python3 -B samples/invoice/bench/query_reuse.py "$SCPP_ROOT" \
 
 The [typed result prototype](../../prototypes/mysqli_typed_result/README.md)
 specializes the one-ID invoice projection when the build toolchain publishes
-a typed mysqli fetch. The stock pin continues to use buffered dynamic rows.
+a typed mysqli fetch. The current pin uses streamed dynamic rows for the general model-returning path.
 
 ### Computed and grouped projections
 
@@ -385,8 +385,7 @@ covers incremental compilation of companions. A common executor drives
 the steps, reuses prepared handles on the active connection and batches up
 to 500 root identities. Each execution shares a single identity map per
 model across all occurrences and batches, so selecting additional fields
-through a second route enriches the same object. SQL results currently use
-buffered mysqli rows. The model's `orm_relation_state("Items")` reports
+through a second route enriches the same object. Each graph step opens a prepared-result cursor and hydrates rows through EOF before executing the next batch. A fetch or hydration error releases the cursor on stack unwind before the executor rolls back an owned snapshot. SQL projections remain buffered so callers can retain or interleave them. The model's `orm_relation_state("Items")` reports
 `filtered`, `complete` or `unloaded` independently of the collection size.
 
 This path supports sibling relationships, scalar wildcards and local or

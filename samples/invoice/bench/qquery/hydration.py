@@ -70,13 +70,8 @@ def instrument(work):
     for path in (work / "cpp/units").glob("*.cpp"):
         original = path.read_text()
         code = original
-        # The source has a root consumer site and a batched child consumer site.
-        mark = "page_profile::Timer row_timer"
-        if mark in code:
-            assert code.count(mark) == 2
-            for index in (0, 1):
-                code = code.replace(mark, f"::invoice_profile::select({index}); page_profile::Timer measured_row", 1)
-                consumers += 1
+        code, count = page.sample_consumer(code, "::invoice_profile::select(INDEX); ")
+        consumers += count
         pattern = r"(^owner_\w+ method_\d+_OpenM3Read_Invoice(?:Item)?_load\([^\n]*\)\n\{\n)(.*?)(\n\})"
         def loader(match):
             nonlocal loaders
@@ -110,7 +105,7 @@ def instrument(work):
                                      item[0] + " }")
         if code != original:
             path.write_text(f'#include "{header}"\n' + code)
-    assert (loaders, consumers, owners) == (2, 2, 1)
+    assert (loaders, consumers, owners) == (2, 1, 1)
     subprocess.run(["ninja", "--quiet", "-C", work / "native"], check=True)
 
 
@@ -138,8 +133,8 @@ def measure(program, socket, reads, mode):
     return row
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def run_profile(description, add_probes, read_sample):
+    parser = argparse.ArgumentParser(description=description)
     for name in ("compiler", "reader", "provider"):
         parser.add_argument(name, type=lambda s: Path(s).resolve())
     args = parser.parse_args()
@@ -152,7 +147,7 @@ def main():
         shutil.copy2(executable, programs["plain"])
         page.profile_native(work)
         shutil.copy2(executable, programs["coarse"])
-        instrument(work)
+        add_probes(work)
         with page.temporary_db(work) as socket:
             expected = page.seed(socket)
             for program in programs.values():
@@ -161,11 +156,11 @@ def main():
             for trial in range(9):
                 modes = list(programs)
                 for mode in modes[trial % 3:] + modes[:trial % 3]:
-                    results[mode].append(measure(programs[mode], socket, 50, mode))
+                    results[mode].append(read_sample(programs[mode], socket, 50, mode))
             for mode, rows in results.items():
                 print(json.dumps(dict(mode=mode, medians={k: statistics.median(r[k] for r in rows) for k in rows[0]},
                                       trials=rows)), flush=True)
 
 
 if __name__ == "__main__":
-    main()
+    run_profile(__doc__, instrument, measure)
