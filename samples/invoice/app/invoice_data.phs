@@ -129,12 +129,14 @@ function invoice_create_input(AuthoredInvoice $record, InvoiceSaveSelection $sel
 	$invoice = new InvoiceData($record->Number, $record->CustomerName);
 	$invoice->source = $record;
 	$invoice->copy_fields($record);
-	if (!$selection->unrestricted) { return $invoice; }
-	foreach ($record->Recipients as $recipient) {
-		$id = $recipient->Id;
-		if ($id === null) { throw new Exception("Missing App.Invoices.Recipients.Id"); }
-		$invoice->RecipientIds[] = $id;
+	if ($selection->unrestricted) {
+		foreach ($record->Recipients as $recipient) {
+			$id = $recipient->Id;
+			if ($id === null) { throw new Exception("Missing App.Invoices.Recipients.Id"); }
+			$invoice->RecipientIds[] = $id;
+		}
 	}
+	if (!$selection->note_text) { return $invoice; }
 	$note = $record->DeliveryNote;
 	if ($note !== null) {
 		if ($note->Id !== null) { throw new Exception("Expected a new note at App.Invoices.DeliveryNote"); }

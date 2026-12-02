@@ -687,6 +687,19 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 			}
 			if (count($items->update) > 0) { $edits->ItemEdits[] = $items; }
 		}
+		if ($selection->note_text)
+		{
+			$note = $record->DeliveryNote;
+			if ($note !== null && $note->Id !== null) {
+				if ($note->Id !== $id) { throw new Exception("Incorrect owner at App.Invoices.DeliveryNote"); }
+				$note_ids[] = (string)$id;
+			}
+			if ($note !== null && (($note->Id === null && $record->orm_has("DeliveryNote")) || $note->orm_has("Text"))) {
+				$edits->set_delivery_note($id, $note->Text);
+			} else if ($note === null && $record->orm_has("DeliveryNote")) {
+				$edits->remove_delivery_note($id);
+			}
+		}
 		if (!$selection->unrestricted) { continue; }
 		$recipients vector<int> = [];
 		foreach ($record->Recipients as $customer) {
@@ -715,16 +728,6 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 		}
 		else if (count($recipients) > 0) {
 			$edits->RecipientEdits[] = new InvoiceRecipientEdit($id, [], $recipients);
-		}
-		$note = $record->DeliveryNote;
-		if ($note !== null && $note->Id !== null) {
-			if ($note->Id !== $id) { throw new Exception("Incorrect owner at App.Invoices.DeliveryNote"); }
-			$note_ids[] = (string)$id;
-		}
-		if ($note !== null && (($note->Id === null && $record->orm_has("DeliveryNote")) || $note->orm_has("Text"))) {
-			$edits->set_delivery_note($id, $note->Text);
-		} else if ($note === null && $record->orm_has("DeliveryNote")) {
-			$edits->remove_delivery_note($id);
 		}
 	}
 	reconcile_recipients($db, $model->recipients, $membership, $edits);
@@ -1127,7 +1130,7 @@ class OrmTransaction {
 				}
 				$ids = allocate_invoice_ids($db, $count);
 				insert_invoice_graph($statements, $invoices, $ids, $authored_items, $customers, $selection);
-				if ($selection->unrestricted) { insert_invoice_relations($statements, $invoices, $ids); }
+				if ($selection->unrestricted || $selection->note_text) { insert_invoice_relations($statements, $invoices, $ids); }
 				for ($slot = 1; $slot <= $count; $slot += 1) { $batch->allocated[] = $ids[$slot]; }
 			}
 			$authored_items->flush($statements);

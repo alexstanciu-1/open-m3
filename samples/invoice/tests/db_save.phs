@@ -392,6 +392,28 @@ function authored_item_retry(mysqli $db): void
 	}
 	Orm::db_save($db, $app);
 }
+/** Exercise selected note intent with an unrelated invoice scalar also supplied. */
+function save_selected_note(mysqli $db, int $id, int $other_id, string $mode): void
+{
+	$graph = new AuthoredApp();
+	$invoice = new AuthoredInvoice();
+	$invoice->Id = $id;
+	$invoice->set_Number("Excluded number");
+	$graph->Invoices[] = $invoice;
+	if ($mode === "remove") {
+		$invoice->set_DeliveryNote(null);
+	}
+	else if ($mode !== "omit")
+	{
+		$note = new AuthoredDeliveryNote();
+		if ($mode === "wrong-owner") { $note->Id = $other_id; }
+		if ($mode === "edit" || $mode === "omit-text") { $note->Id = $id; }
+		if ($mode !== "omit-text") { $note->set_Text("Selected note"); }
+		$invoice->set_DeliveryNote($note);
+	}
+	Orm::db_save($db, $graph, Orm::MERGE, InvoiceWriteModel::get()->selectors->delivery_note_text);
+}
+
 /** Save a partial existing root and a new root, optionally retrying the same graph after a late failure. */
 function save_selected_roots(mysqli $db, int $id, int $item_id, string $mode): void
 {
@@ -790,6 +812,10 @@ try {
 	if ($db->connect_errno !== 0) { throw new Exception($db->connect_error); }
 	if (count($args) === 3 && $args[2] === "--two-routes") { verify_occurrence_binders(); return 0; }
 	$schema = invoice_delete_schema();
+	if (count($args) === 6 && $args[2] === "--selected-note") {
+		save_selected_note($db, (int)$args[3], (int)$args[4], $args[5]);
+		return 0;
+	}
 	if (count($args) === 6 && $args[2] === "--selected-roots") {
 		save_selected_roots($db, (int)$args[3], (int)$args[4], $args[5]);
 		return 0;

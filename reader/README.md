@@ -183,6 +183,11 @@ bind their selected scalar values and receive sequence IDs. The writer attaches
 selected items using those IDs and publishes all generated IDs after commit.
 Unselected references, recipient links and delivery notes are skipped.
 
+For an existing invoice, `Invoice::{DeliveryNote.{Text}}` is available as
+`InvoiceWriteModel::get()->selectors->delivery_note_text`. A supplied note text
+updates the owned row. Omitting the note preserves it. Calling `set_DeliveryNote(null)`
+explicitly deletes it. A supplied invoice number is outside this selection.
+
 Partial saves use `AppData` to record which fields, links and owned rows the
 caller intends to change. Assign the generated root to `$changes->graph` to
 combine new invoices and explicit edits in the same `db_save`. Generated

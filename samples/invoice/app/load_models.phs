@@ -68,7 +68,7 @@ class WriterOccurrence {
 	}
 }
 
-/** Immutable scalar slots for the invoice and its owned Items occurrence. */
+/** Prepared selection for invoice scalars and owned items and delivery notes. */
 class InvoiceSaveSelection
 {
 	/** PROPERTIES */
@@ -76,14 +76,17 @@ class InvoiceSaveSelection
 	private vector<int> $invoice_words;
 	private vector<int> $item_words;
 	public readonly bool $items;
+	public readonly bool $note_text;
 
 	/** CONSTRUCTOR */
-	public function __construct(bool $unrestricted, vector<int> $invoice_words, vector<int> $item_words, bool $items)
+	public function __construct(bool $unrestricted, vector<int> $invoice_words, vector<int> $item_words, bool $items,
+		bool $note_text = false)
 	{
 		$this->unrestricted = $unrestricted;
 		$this->invoice_words = $invoice_words;
 		$this->item_words = $item_words;
 		$this->items = $items;
+		$this->note_text = $unrestricted || $note_text;
 	}
 
 	/** METHODS */

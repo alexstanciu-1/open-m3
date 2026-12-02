@@ -474,6 +474,24 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             query(f"DELETE FROM InvoiceItems WHERE InvoiceId IN ({root},{new})")
             query(f"DELETE FROM Invoices WHERE Id IN ({root},{new})")
         print("Verified selected new and existing roots, all item owners, rollback before ID publication and same-object retry.")
+        first, other = query("INSERT INTO Invoices (Number,CustomerName) VALUES "
+                             "('Keep number','First'),('Other number','Other') RETURNING Id")
+        query(f"INSERT INTO InvoiceDeliveryNotes VALUES ({first},'Original'),({other},'Other note')")
+        for mode, expected in [("omit", "Original"), ("omit-text", "Original"), ("edit", "Selected note"),
+                               ("wrong-owner", "Selected note"), ("remove", None), ("create", "Selected note")]:
+            result = subprocess.run([work / "native/program", socket, "--selected-note", first, other, mode],
+                                    cwd=work, capture_output=True, text=True)
+            if mode == "wrong-owner":
+                assert result.returncode and "Incorrect owner at App.Invoices.DeliveryNote" in result.stdout, result
+            else:
+                result.check_returncode()
+            assert query(f"SELECT Text FROM InvoiceDeliveryNotes WHERE Id={first}") == ([expected] if expected else [])
+            assert query(f"SELECT Text FROM InvoiceDeliveryNotes WHERE Id={other}") == ["Other note"]
+            assert query(f"SELECT Number FROM Invoices WHERE Id IN ({first},{other}) ORDER BY Id") == [
+                "Keep number", "Other number"]
+        query(f"DELETE FROM InvoiceDeliveryNotes WHERE Id IN ({first},{other})")
+        query(f"DELETE FROM Invoices WHERE Id IN ({first},{other})")
+        print("Verified selected one-to-one note edits, omission, removal, creation and owner isolation.")
         before_merge = invoice_rows()
         for parent, child, mode, message in (
                 ("2147483647", line, "normal", "Unknown invoice"),
