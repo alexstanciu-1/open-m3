@@ -1,0 +1,32 @@
+# Invoice read with archived Omi-frame
+
+Run [omi.php](omi.php) to read the same invoice page as the compiled OpenM3
+fixture. Both readers consume [selector.qquery](selector.qquery).
+
+```php
+QQuery('Invoices.{Id, Number, Items.{Id, Description WHERE UnitPrice>10} ORDER BY Id LIMIT 2}',
+    null, $app, $data, true, null, $db);
+```
+
+The example reads the invoice and item table names, scalar types and Items
+owner column from the [v0.1 invoice model](../../../../../v0.1/samples/invoice_project/src/model/invoice.json)
+and its sibling item model. It calls the archived QQuery parser, planner, SQL
+executor and hydrator. The fixture supplies model setters, type IDs and the SQL
+metadata cache normally supplied by an installed application. The two readers
+use the same seeded tables and ordinary integer IDs.
+
+The first returned invoice, INV-007, has items 71 (paper) and 72 (ink).
+The child predicate excludes item 73. INV-011 remains on the page with no
+qualifying items. The third invoice has a qualifying item outside the page.
+
+On a **disposable local MariaDB socket** the following runs just the Omi sample.
+The fixture creates a new database named `invoice_read`.
+
+```sh
+mariadb --no-defaults -uroot --socket="$SOCKET" < samples/invoice/tests/query/omi/fixture.sql
+php -d 'error_reporting=E_ERROR|E_PARSE' samples/invoice/tests/query/omi/omi.php "$SOCKET"
+```
+
+For the automated comparison, the [benchmark runner](../../../bench/qquery/compare.py)
+creates its own temporary server, verifies the complete results and times
+repeated reads over the same Unix socket.

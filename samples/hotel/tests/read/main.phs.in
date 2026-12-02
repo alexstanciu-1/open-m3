@@ -1,0 +1,19 @@
+$args = cli_arguments();
+$socket string = $args[1];
+$db = new mysqli("localhost", "root", "", "hotel_read", 0, $socket);
+OpenM3Query::use_connection($db);
+$hotels = query { HOTEL_SELECTOR };
+$first ?HotelRead\HotelFacility = null;
+foreach ($hotels as $hotel) {
+	echo "hotel ", ($hotel->Id ?? 0), "\n";
+	if ($hotel->orm_relation_state("FacilitiesLinks") !== "filtered") { throw new Exception("Missing filtered collection state"); }
+	foreach ($hotel->FacilitiesLinks as $link) {
+		$f = $link->Facility;
+		if ($f === null) { throw new Exception("Missing Facility"); }
+		if ($first === null) { $first = $f; }
+		$same = 0;
+		if ($first === $f) { $same = 1; }
+		echo "link ", ($link->Id ?? 0), " ", ($f->Id ?? 0), " ", $f->Name, " ", $same, "\n";
+	}
+}
+return 0;

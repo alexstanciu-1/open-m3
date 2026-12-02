@@ -1,0 +1,1 @@
+Hotels.{Id, FacilitiesLinks.{Id, Facility.{Id, Name} WHERE Popular=1} ORDER BY Id LIMIT 1,3}

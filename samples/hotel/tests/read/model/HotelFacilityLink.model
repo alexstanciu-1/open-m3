@@ -1,0 +1,10 @@
+{
+  name: "HotelFacilityLink",
+  namespace: "HotelRead",
+  storage: { table: "Hotels_Facilities" },
+  properties: {
+    Hotels: { type: "integer", required: true },
+    Popular: { type: "integer", required: true },
+    Facility: { type: "HotelFacility", "struct.weakref": true, storage: { reference: "Facilities" } }
+  }
+}
