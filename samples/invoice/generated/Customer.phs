@@ -13,16 +13,25 @@ data class Customer {
     $this->Id = $id;
     $this->orm_insert_pending = false;
   }
-  private hash<bool,string> $orm_supplied;
-  public function orm_has(string $field): bool { return hash_contains($this->orm_supplied, $field); }
+  private int $orm_supplied_0 = 0;
+  public function orm_bits(int $word): int {
+    if ($word === 0) { return $this->orm_supplied_0; }
+    return 0;
+  }
+  public function orm_has(string $field): bool {
+    if ($field === 'Name') { return ($this->orm_supplied_0 & 2) !== 0; }
+    if ($field === 'Email') { return ($this->orm_supplied_0 & 1) !== 0; }
+    if ($field === 'TaxId') { return ($this->orm_supplied_0 & 4) !== 0; }
+    return false;
+  }
   #[openm3.field(model_type: 'string', required: true, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public string $Name;
-  public function set_Name(string $value): void { $this->Name = $value; $this->orm_supplied['Name'] = true; }
+  public function set_Name(string $value): void { $this->Name = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 2; }
   #[openm3.field(model_type: 'string', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public nullable<string> $Email;
-  public function set_Email(nullable<string> $value): void { $this->Email = $value; $this->orm_supplied['Email'] = true; }
+  public function set_Email(nullable<string> $value): void { $this->Email = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 1; }
   #[openm3.field(model_type: 'string', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public nullable<string> $TaxId;
-  public function set_TaxId(nullable<string> $value): void { $this->TaxId = $value; $this->orm_supplied['TaxId'] = true; }
+  public function set_TaxId(nullable<string> $value): void { $this->TaxId = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 4; }
 }
 }

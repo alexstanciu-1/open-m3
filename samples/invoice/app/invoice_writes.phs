@@ -595,7 +595,7 @@ function reconcile_recipients(mysqli $db, WriterOccurrence $relation, hash<Recip
 
 /** Merge supplied fields and reconcile the requested collection memberships. */
 function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice> $records, AppData $edits,
-	bool $replace_items, bool $replace_recipients): void
+	bool $replace_items, bool $replace_recipients, InvoiceSaveSelection $selection): void
 {
 	$db = $statements->db();
 	$model = InvoiceWriteModel::get();
@@ -613,8 +613,8 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 	$groups hash<ScalarColumnUpdate,string> = [];
 	foreach ($records as $record) {
 		$id int = $record->Id;
-		$supplied_fields = InvoiceWriteFields::supplied($record);
-		if ($record->orm_has("Customer"))
+		$supplied_fields = InvoiceWriteFields::supplied($record, $selection, false);
+		if ($selection->unrestricted && $record->orm_has("Customer"))
 		{
 			$value ?string = null;
 			$customer = $record->Customer;
@@ -637,34 +637,38 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 			$group->pairs[] = (string)$id;
 			$group->values[] = resolved_text_binding($model->invoice->fields[$field], $entry->value);
 		}
-		$items = new InvoiceItemEdit($id);
-		if ($replace_items)
+		if ($selection->items)
 		{
-			$supplied = $record->orm_has("Items");
-			$state = $record->orm_relation_state("Items");
-			if (!$supplied && $state === "filtered") {
-				throw new Exception("Cannot replace filtered App.Invoices.Items");
-			}
-			if ($supplied || $state === "complete" || count($record->Items) > 0) {
-				$replace_owners[] = (string)$id;
-			}
-		}
-		foreach ($record->Items as $line) {
-			$line_id = $line->Id;
-			if ($line_id !== null) {
-				InvoiceItemWriteFields::check_owner($line, $id);
-				$patch = new InvoiceItemPatch($line_id);
-				if ($replace_items) {
-					if (hash_contains($kept, $patch->id)) {
-						throw new Exception("Invalid or repeated Id at App.Invoices.Items");
-					}
-					$kept[$patch->id] = $id;
+			$items = new InvoiceItemEdit($id);
+			if ($replace_items)
+			{
+				$supplied = $record->orm_has("Items");
+				$state = $record->orm_relation_state("Items");
+				if (!$supplied && $state === "filtered") {
+					throw new Exception("Cannot replace filtered App.Invoices.Items");
 				}
-				$patch->fields = InvoiceItemWriteFields::supplied($line);
-				$items->update[] = $patch;
+				if ($supplied || $state === "complete" || count($record->Items) > 0) {
+					$replace_owners[] = (string)$id;
+				}
 			}
+			foreach ($record->Items as $line) {
+				$line_id = $line->Id;
+				if ($line_id !== null) {
+					InvoiceItemWriteFields::check_owner($line, $id);
+					$patch = new InvoiceItemPatch($line_id);
+					if ($replace_items) {
+						if (hash_contains($kept, $patch->id)) {
+							throw new Exception("Invalid or repeated Id at App.Invoices.Items");
+						}
+						$kept[$patch->id] = $id;
+					}
+					$patch->fields = InvoiceItemWriteFields::supplied($line, $selection, true);
+					$items->update[] = $patch;
+				}
+			}
+			if (count($items->update) > 0) { $edits->ItemEdits[] = $items; }
 		}
-		if (count($items->update) > 0) { $edits->ItemEdits[] = $items; }
+		if (!$selection->unrestricted) { continue; }
 		$recipients vector<int> = [];
 		foreach ($record->Recipients as $customer) {
 			$customer_id = $customer->Id;
@@ -905,7 +909,8 @@ class Orm {
 	}
 
 	/** Merge by default, replacing membership only for the selected occurrence paths. */
-	public static function db_save(mysqli $connection, AppRoot $input, dynamic $replace_paths = "merge"): void
+	public static function db_save(mysqli $connection, AppRoot $input, dynamic $replace_paths = "merge",
+		?InvoiceSaveSelection $selector = null): void
 	{
 		if ($input instanceof AppData && is_string($replace_paths)) {
 			$mode string = $replace_paths;
@@ -913,8 +918,8 @@ class Orm {
 			if ($mode === Orm::MERGE && $data->graph === null && count($data->Invoices) === 0 && count($data->InvoiceNumbers) === 0
 				&& count($data->RecipientEdits) === 0 && count($data->ItemEdits) === 0 && count($data->DeliveryNoteEdits) === 0) { return; }
 		}
-		q_transaction($connection, function(OrmTransaction $tx) use ($input, $replace_paths): void {
-			$tx->db_save($input, $replace_paths);
+		q_transaction($connection, function(OrmTransaction $tx) use ($input, $replace_paths, $selector): void {
+			$tx->db_save($input, $replace_paths, $selector);
 		});
 	}
 }
@@ -987,10 +992,13 @@ class OrmTransaction {
 	}
 
 	/** Resolve replacement intent once before graph or database mutations. */
-	public function db_save(AppRoot $input, dynamic $replace_paths = "merge"): void
+	public function db_save(AppRoot $input, dynamic $replace_paths = "merge",
+		?InvoiceSaveSelection $selector = null): void
 	{
 		$tx = $this->transaction;
-		$tx->execute(function(mysqli $db) use ($tx, $input, $replace_paths): void {
+		$tx->execute(function(mysqli $db) use ($tx, $input, $replace_paths, $selector): void {
+			$selection = InvoiceWriteModel::get()->selectors->all;
+			if ($selector !== null) { $selection = $selector; }
 			$replace_items = false;
 			$replace_recipients = false;
 			if (is_string($replace_paths))
@@ -1025,6 +1033,9 @@ class OrmTransaction {
 				throw new Exception("Expected replacement collection paths in db_save");
 			}
 			$statements = new SaveStatements($db);
+			if (!$selection->unrestricted && $input instanceof AppData) {
+				throw new Exception("A field selector requires an authored invoice graph");
+			}
 			$data = invoice_save_command($input);
 			$invoices = $data->Invoices;
 			$graph = $data->graph;
@@ -1032,16 +1043,19 @@ class OrmTransaction {
 			$seen hash<bool,int> = [];
 			$customers ?PendingCustomers = null;
 			if ($graph !== null) {
-				if (count($graph->Customers) > 0) {
+				if ($selection->unrestricted && count($graph->Customers) > 0) {
 					$customers = PendingCustomers::begin($tx);
 				}
-				foreach ($graph->Customers as $customer) {
-					$customers->collect($customer, 0);
+				if ($customers !== null) {
+					foreach ($graph->Customers as $customer) {
+						$customers->collect($customer, 0);
+					}
 				}
 				foreach ($graph->Invoices as $record) {
 					$id = $record->Id;
 					if ($id === null)
 					{
+						if (!$selection->unrestricted) { throw new Exception("Field-selected save requires an existing App.Invoices.Id"); }
 						$invoices[] = invoice_create_input($record);
 						$reference = $record->Customer;
 						if ($reference !== null)
@@ -1065,11 +1079,11 @@ class OrmTransaction {
 			foreach ($existing as $record) {
 				$batch_records[] = $record;
 				if (count($batch_records) === 500) {
-					merge_invoice_batch($statements, $batch_records, $merge, $replace_items, $replace_recipients);
+					merge_invoice_batch($statements, $batch_records, $merge, $replace_items, $replace_recipients, $selection);
 					$batch_records = [];
 				}
 			}
-			if (count($batch_records) > 0) { merge_invoice_batch($statements, $batch_records, $merge, $replace_items, $replace_recipients); }
+			if (count($batch_records) > 0) { merge_invoice_batch($statements, $batch_records, $merge, $replace_items, $replace_recipients, $selection); }
 			if ($customers !== null) {
 				$customers->insert($statements, $invoices, $merge, $data);
 			}
@@ -1077,9 +1091,13 @@ class OrmTransaction {
 			// Validate every supplied identity before a new row could acquire that ID.
 			$authored_items = new AuthoredItemInserts($tx);
 			foreach ($existing as $record) {
+				if (!$selection->items) { break; }
 				$id int = $record->Id;
 				foreach ($record->Items as $line) {
-					if ($line->Id === null) { $authored_items->add($statements, $id, $line); }
+					if ($line->Id === null) {
+						if (!$selection->unrestricted) { throw new Exception("Field-selected save requires an existing App.Invoices.Items.Id"); }
+						$authored_items->add($statements, $id, $line);
+					}
 				}
 			}
 			$count = count($invoices);

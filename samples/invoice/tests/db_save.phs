@@ -392,6 +392,32 @@ function authored_item_retry(mysqli $db): void
 	}
 	Orm::db_save($db, $app);
 }
+/** Exercise selected scalar patches through both transaction entry points. */
+function save_selected_fields(mysqli $db, int $id, int $item_id, string $test): void
+{
+	$graph = new AuthoredApp();
+	$invoice = new AuthoredInvoice();
+	$invoice->Id = $id;
+	$invoice->set_Number("Selected number");
+	$invoice->set_DeliveryNote(null);
+	$line = new AuthoredInvoiceItem();
+	$line->Id = $item_id;
+	$line->set_Description("Selected description");
+	if ($test !== "omitted") { $line->set_Quantity(6.75); }
+	if ($test === "required") { $line->set_Quantity(null); }
+	$invoice->Items[] = $line;
+	$graph->Invoices[] = $invoice;
+	$selectors = InvoiceWriteModel::get()->selectors;
+	if ($test === "wildcard") {
+		q_transaction($db, function(OrmTransaction $tx) use ($graph, $selectors): void {
+			$tx->db_save($graph, Orm::MERGE, $selectors->number_items);
+		});
+	}
+	else {
+		Orm::db_save($db, $graph, Orm::MERGE, $selectors->item_quantity);
+	}
+}
+
 function authored_merge(mysqli $db, int $id, int $item_id, string $scenario): void
 {
 	$graph = new AuthoredApp();
@@ -671,6 +697,10 @@ try {
 	if ($db->connect_errno !== 0) { throw new Exception($db->connect_error); }
 	if (count($args) === 3 && $args[2] === "--two-routes") { verify_occurrence_binders(); return 0; }
 	$schema = invoice_delete_schema();
+	if (count($args) === 6 && $args[2] === "--selected") {
+		save_selected_fields($db, (int)$args[3], (int)$args[4], $args[5]);
+		return 0;
+	}
 	if (count($args) === 3 && $args[2] === "--authored-graph") {
 		authored_invoice_save($db);
 		return 0;

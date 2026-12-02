@@ -13,19 +13,29 @@ data class InvoiceItem {
     $this->Id = $id;
     $this->orm_insert_pending = false;
   }
-  private hash<bool,string> $orm_supplied;
-  public function orm_has(string $field): bool { return hash_contains($this->orm_supplied, $field); }
+  private int $orm_supplied_0 = 0;
+  public function orm_bits(int $word): int {
+    if ($word === 0) { return $this->orm_supplied_0; }
+    return 0;
+  }
+  public function orm_has(string $field): bool {
+    if ($field === 'InvoiceId') { return ($this->orm_supplied_0 & 2) !== 0; }
+    if ($field === 'Description') { return ($this->orm_supplied_0 & 1) !== 0; }
+    if ($field === 'Quantity') { return ($this->orm_supplied_0 & 4) !== 0; }
+    if ($field === 'UnitPrice') { return ($this->orm_supplied_0 & 8) !== 0; }
+    return false;
+  }
   #[openm3.field(model_type: 'integer', required: true, weak_ref: false, sub: false, indexed: false, not_null: true)]
   public int $InvoiceId;
-  public function set_InvoiceId(int $value): void { $this->InvoiceId = $value; $this->orm_supplied['InvoiceId'] = true; }
+  public function set_InvoiceId(int $value): void { $this->InvoiceId = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 2; }
   #[openm3.field(model_type: 'string', required: true, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public string $Description;
-  public function set_Description(string $value): void { $this->Description = $value; $this->orm_supplied['Description'] = true; }
+  public function set_Description(string $value): void { $this->Description = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 1; }
   #[openm3.field(model_type: 'float', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public nullable<float> $Quantity;
-  public function set_Quantity(nullable<float> $value): void { $this->Quantity = $value; $this->orm_supplied['Quantity'] = true; }
+  public function set_Quantity(nullable<float> $value): void { $this->Quantity = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 4; }
   #[openm3.field(model_type: 'float', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public nullable<float> $UnitPrice;
-  public function set_UnitPrice(nullable<float> $value): void { $this->UnitPrice = $value; $this->orm_supplied['UnitPrice'] = true; }
+  public function set_UnitPrice(nullable<float> $value): void { $this->UnitPrice = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 8; }
 }
 }

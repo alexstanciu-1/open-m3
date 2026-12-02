@@ -180,9 +180,25 @@ function generate_model(string $model, string $source, string $metadata, string 
 ';
 	}
 	if ($php && $definition->table !== "") {
-		$out->code .= '  private hash<bool,string> $orm_supplied;
-  public function orm_has(string $field): bool { return hash_contains($this->orm_supplied, $field); }
-';
+		$words = 0;
+		foreach ($definition->properties as $key => $property) {
+			if ($words % 16 === 0) {
+				$out->code .= "  private int \$orm_supplied_" . (string)($words >> 4) . " = 0;\n";
+			}
+			$words++;
+		}
+		$out->code .= "  public function orm_bits(int \$word): int {\n";
+		for ($slot = 0; $slot < $words; $slot += 16) {
+			$word = (string)($slot >> 4);
+			$out->code .= "    if (\$word === " . $word . ") { return \$this->orm_supplied_" . $word . "; }\n";
+		}
+		$out->code .= "    return 0;\n  }\n  public function orm_has(string \$field): bool {\n";
+		foreach ($definition->properties as $key => $property) {
+			$slot = writer_property_slot($definition, $key);
+			$out->code .= "    if (\$field === " . attribute_string($key) . ") { return (\$this->orm_supplied_"
+				. (string)($slot >> 4) . " & " . (string)(1 << ($slot % 16)) . ") !== 0; }\n";
+		}
+		$out->code .= "    return false;\n  }\n";
 	}
 	if ($php && $definition->table !== "") {
 		foreach ($definition->properties as $field) {
@@ -205,8 +221,10 @@ function generate_model(string $model, string $source, string $metadata, string 
 		$declaration = "  " . $key . ": " . $type . ";\n";
 		if ($php) $declaration = field_attributes($property, $key) . "  public " . $type . " $" . $key . ";\n";
 		if ($php && $definition->table !== "") {
+			$slot = writer_property_slot($definition, $key);
+			$word = "\$this->orm_supplied_" . (string)($slot >> 4);
 			$declaration .= "  public function set_" . $key . "(" . $type . " \$value): void { \$this->" . $key
-				. " = \$value; \$this->orm_supplied[" . attribute_string($key) . "] = true; }\n";
+				. " = \$value; " . $word . " = " . $word . " | " . (string)(1 << ($slot % 16)) . "; }\n";
 		}
 		$out->write($declaration, $name . "." . $key,
 			origin_offset($member, "key"), origin_offset($member, "end"), false);
@@ -264,4 +282,14 @@ function storage_records(string $entry, string $model_namespace, string $manifes
 			. "," . json_encode($row->reference_column) . ",[" . implode(",", $columns) . "]]";
 	}
 	return "[" . implode(",", $lines) . "]";
+}
+
+/** Match the graph adapter's alphabetical property slots across authoring orders. */
+function writer_property_slot(ModelDefinition $definition, string $key): int
+{
+	$slot = 0;
+	foreach ($definition->properties as $name => $property) {
+		if (strcmp($name, $key) < 0) { $slot++; }
+	}
+	return $slot;
 }

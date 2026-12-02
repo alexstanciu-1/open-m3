@@ -155,6 +155,27 @@ rows. For supplied Recipients it removes obsolete links and preserves customer
 rows. Explicitly setting a list to `[]` clears it. A reader-filtered collection
 must be explicitly supplied via its setter before replacement.
 
+For scalar patches on existing authored invoices, declare a reusable selector in
+`samples/invoice/src/selectors` and regenerate the writer. For example,
+`item_quantity.phs` contains `return Invoice::{Items.{Quantity}};`. The
+generator consumes the pinned compiler's parsed selector and resolves it to
+numeric masks against the authored model. Each declared selector is available
+on the cached write model:
+
+```php
+$selection = InvoiceWriteModel::get()->selectors->item_quantity;
+Orm::db_save($db, $app, Orm::MERGE, $selection);
+```
+
+The transaction method takes the selector after the replacement mode too. The
+default selects all writable fields. A narrow selector updates the intersection
+of selected and supplied scalars. IDs still match rows and verify ownership.
+`Invoice::{Id,Number,Items.{*}}` includes the parent number and directly writable
+item scalars. Omitted siblings survive merge. This first selector slice handles
+existing invoice and item scalar patches. A selected unsaved invoice or item
+raises an error and rolls back. The default writer continues to handle creates
+and mixed graphs.
+
 Partial saves use `AppData` to record which fields, links and owned rows the
 caller intends to change. Assign the generated root to `$changes->graph` to
 combine new invoices and explicit edits in the same `db_save`. Generated

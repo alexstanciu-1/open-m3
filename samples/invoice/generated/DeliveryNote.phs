@@ -13,10 +13,17 @@ data class DeliveryNote {
     $this->Id = $id;
     $this->orm_insert_pending = false;
   }
-  private hash<bool,string> $orm_supplied;
-  public function orm_has(string $field): bool { return hash_contains($this->orm_supplied, $field); }
+  private int $orm_supplied_0 = 0;
+  public function orm_bits(int $word): int {
+    if ($word === 0) { return $this->orm_supplied_0; }
+    return 0;
+  }
+  public function orm_has(string $field): bool {
+    if ($field === 'Text') { return ($this->orm_supplied_0 & 1) !== 0; }
+    return false;
+  }
   #[openm3.field(model_type: 'string', required: true, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public string $Text;
-  public function set_Text(string $value): void { $this->Text = $value; $this->orm_supplied['Text'] = true; }
+  public function set_Text(string $value): void { $this->Text = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 1; }
 }
 }

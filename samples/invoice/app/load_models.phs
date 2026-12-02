@@ -68,12 +68,43 @@ class WriterOccurrence {
 	}
 }
 
+/** Immutable scalar slots for the invoice and its owned Items occurrence. */
+class InvoiceSaveSelection
+{
+	/** PROPERTIES */
+	public readonly bool $unrestricted;
+	private vector<int> $invoice_words;
+	private vector<int> $item_words;
+	public readonly bool $items;
+
+	/** CONSTRUCTOR */
+	public function __construct(bool $unrestricted, vector<int> $invoice_words, vector<int> $item_words, bool $items)
+	{
+		$this->unrestricted = $unrestricted;
+		$this->invoice_words = $invoice_words;
+		$this->item_words = $item_words;
+		$this->items = $items;
+	}
+
+	/** METHODS */
+	/** Return a prepared field mask for a group of sixteen alphabetical property slots. */
+	public function word(bool $item, int $index): int
+	{
+		if ($this->unrestricted) { return 65535; }
+		if ($item) {
+			return $index < count($this->item_words) ? $this->item_words[$index] : 0;
+		}
+		return $index < count($this->invoice_words) ? $this->invoice_words[$index] : 0;
+	}
+}
+
 // The typed graph adapter retains handles into the application mapping.
 class InvoiceWriteModel {
 	/** STATIC PROPERTIES */
 	private static function<InvoiceWriteModel()> $cached;
 
 	/** PROPERTIES */
+	public readonly InvoiceSaveSelectors $selectors;
 	public InvoiceResolvedScalars $invoice_scalars;
 	public WriterOccurrence $invoice;
 	public InvoiceItemResolvedScalars $item_scalars;
@@ -94,6 +125,7 @@ class InvoiceWriteModel {
 	/** Bind the prepared occurrences used by the typed invoice writer. */
 	public function __construct()
 	{
+		$this->selectors = new InvoiceSaveSelectors();
 		$this->invoice = writer_occurrence("App.Invoices");
 		$this->invoice_scalars = new InvoiceResolvedScalars($this->invoice);
 		$this->item_returning = new mysqli_layout("ii");

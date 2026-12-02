@@ -39,13 +39,14 @@ class InvoiceWriteFields {
         $this->DueDate = $source->DueDate;
         $this->TaxRate = invoice_decimal_text($source->TaxRate);
     }
-    public static function supplied(AuthoredInvoice $source): hash<ItemFieldValue,string> {
+    public static function supplied(AuthoredInvoice $source, InvoiceSaveSelection $selection, bool $item): hash<ItemFieldValue,string> {
         $fields hash<ItemFieldValue,string> = [];
-        if ($source->orm_has('Number')) { $fields['Number'] = new ItemFieldValue($source->Number); }
-        if ($source->orm_has('CustomerName')) { $fields['CustomerName'] = new ItemFieldValue($source->CustomerName); }
-        if ($source->orm_has('IssueDate')) { $fields['IssueDate'] = new ItemFieldValue($source->IssueDate); }
-        if ($source->orm_has('DueDate')) { $fields['DueDate'] = new ItemFieldValue($source->DueDate); }
-        if ($source->orm_has('TaxRate')) { $fields['TaxRate'] = new ItemFieldValue(invoice_decimal_text($source->TaxRate)); }
+        $bits0 = $source->orm_bits(0) & $selection->word($item, 0);
+        if (($bits0 & 64) !== 0) { $fields['Number'] = new ItemFieldValue($source->Number); }
+        if (($bits0 & 2) !== 0) { $fields['CustomerName'] = new ItemFieldValue($source->CustomerName); }
+        if (($bits0 & 16) !== 0) { $fields['IssueDate'] = new ItemFieldValue($source->IssueDate); }
+        if (($bits0 & 8) !== 0) { $fields['DueDate'] = new ItemFieldValue($source->DueDate); }
+        if (($bits0 & 256) !== 0) { $fields['TaxRate'] = new ItemFieldValue(invoice_decimal_text($source->TaxRate)); }
         return $fields;
     }
 }
@@ -138,11 +139,12 @@ class InvoiceItemWriteFields {
         $this->Quantity = invoice_decimal_text($source->Quantity);
         $this->UnitPrice = invoice_decimal_text($source->UnitPrice);
     }
-    public static function supplied(AuthoredInvoiceItem $source): hash<ItemFieldValue,string> {
+    public static function supplied(AuthoredInvoiceItem $source, InvoiceSaveSelection $selection, bool $item): hash<ItemFieldValue,string> {
         $fields hash<ItemFieldValue,string> = [];
-        if ($source->orm_has('Description')) { $fields['Description'] = new ItemFieldValue($source->Description); }
-        if ($source->orm_has('Quantity')) { $fields['Quantity'] = new ItemFieldValue(invoice_decimal_text($source->Quantity)); }
-        if ($source->orm_has('UnitPrice')) { $fields['UnitPrice'] = new ItemFieldValue(invoice_decimal_text($source->UnitPrice)); }
+        $bits0 = $source->orm_bits(0) & $selection->word($item, 0);
+        if (($bits0 & 1) !== 0) { $fields['Description'] = new ItemFieldValue($source->Description); }
+        if (($bits0 & 4) !== 0) { $fields['Quantity'] = new ItemFieldValue(invoice_decimal_text($source->Quantity)); }
+        if (($bits0 & 8) !== 0) { $fields['UnitPrice'] = new ItemFieldValue(invoice_decimal_text($source->UnitPrice)); }
         return $fields;
     }
 }
@@ -163,9 +165,10 @@ class DeliveryNoteWriteFields {
     public function copy_fields(AuthoredDeliveryNote $source): void {
         $this->Text = $source->Text;
     }
-    public static function supplied(AuthoredDeliveryNote $source): hash<ItemFieldValue,string> {
+    public static function supplied(AuthoredDeliveryNote $source, InvoiceSaveSelection $selection, bool $item): hash<ItemFieldValue,string> {
         $fields hash<ItemFieldValue,string> = [];
-        if ($source->orm_has('Text')) { $fields['Text'] = new ItemFieldValue($source->Text); }
+        $bits0 = $source->orm_bits(0) & $selection->word($item, 0);
+        if (($bits0 & 1) !== 0) { $fields['Text'] = new ItemFieldValue($source->Text); }
         return $fields;
     }
 }
@@ -196,11 +199,22 @@ class CustomerWriteFields {
         $this->Email = $source->Email;
         $this->TaxId = $source->TaxId;
     }
-    public static function supplied(AuthoredCustomer $source): hash<ItemFieldValue,string> {
+    public static function supplied(AuthoredCustomer $source, InvoiceSaveSelection $selection, bool $item): hash<ItemFieldValue,string> {
         $fields hash<ItemFieldValue,string> = [];
-        if ($source->orm_has('Name')) { $fields['Name'] = new ItemFieldValue($source->Name); }
-        if ($source->orm_has('Email')) { $fields['Email'] = new ItemFieldValue($source->Email); }
-        if ($source->orm_has('TaxId')) { $fields['TaxId'] = new ItemFieldValue($source->TaxId); }
+        $bits0 = $source->orm_bits(0) & $selection->word($item, 0);
+        if (($bits0 & 2) !== 0) { $fields['Name'] = new ItemFieldValue($source->Name); }
+        if (($bits0 & 1) !== 0) { $fields['Email'] = new ItemFieldValue($source->Email); }
+        if (($bits0 & 4) !== 0) { $fields['TaxId'] = new ItemFieldValue($source->TaxId); }
         return $fields;
+    }
+}
+class InvoiceSaveSelectors {
+    public readonly InvoiceSaveSelection $all;
+    public readonly InvoiceSaveSelection $item_quantity;
+    public readonly InvoiceSaveSelection $number_items;
+    public function __construct() {
+        $this->all = new InvoiceSaveSelection(true, [], [], true);
+        $this->item_quantity = new InvoiceSaveSelection(false, [0], [4], true);
+        $this->number_items = new InvoiceSaveSelection(false, [64], [13], true);
     }
 }

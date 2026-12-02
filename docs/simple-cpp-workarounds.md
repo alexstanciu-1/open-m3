@@ -237,3 +237,14 @@ The consumer needs the live step handle for its relationship layout. In
 step handle explicitly and scopes the cursor to one batch. Retest the direct
 method call when owning class receivers are supported. The loop may then move
 onto the step while retaining cursor cleanup before rollback.
+
+## Choosing a default selector from a readonly member
+
+On Simple C++ `36474bbf3`, `$selector ?? InvoiceWriteModel::get()->selectors->all`
+in `OrmTransaction::db_save` reports “Coalescing requires identical shared class
+handle types”. The operands are a nullable InvoiceSaveSelection and a readonly
+InvoiceSaveSelection member. The intended result is a nonnull selection.
+The writer initializes from the cached default and overrides it after an explicit
+null check. Retest the original expression on the next compiler update and
+restore it when both omitted and explicit selectors pass the writer suite.
+[Save entry point](../samples/invoice/app/invoice_writes.phs)

@@ -33,6 +33,13 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             raise RuntimeError(build.stderr or build.stdout)
 
     if len(sys.argv) > 4:
+        invalid = work / "invalid-selectors"
+        invalid.mkdir()
+        (invalid / "typo.phs").write_text("return Invoice::{Items.{Quanity}};")
+        invalid_output = work / "invalid-output"
+        rejected = subprocess.run([sys.executable, sample / "refresh_writer.py", Path(sys.argv[4]).resolve(), compiler,
+                                   "--selectors", invalid, "--output", invalid_output], capture_output=True, text=True)
+        assert rejected.returncode and "App.Invoices.Items.Quanity" in rejected.stderr and not invalid_output.exists()
         route_models = work / "route-models"
         shutil.copytree(sample / "src/model", route_models)
         root = route_models / "app.model"
@@ -389,6 +396,30 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         query(f"INSERT INTO InvoiceItems (InvoiceId,Description,Quantity) VALUES ({authored},'Unseen',9)")
         foreign, = query(f"SELECT MIN(Id) FROM InvoiceItems WHERE InvoiceId<>{authored}")
         query("ALTER TABLE InvoiceDeliveryNotes ADD CONSTRAINT reject_merge_note CHECK (Text <> 'rejected merge note')")
+        def selected(mode, item_id=line):
+            return subprocess.run([work / "native/program", socket, "--selected", authored, item_id, mode],
+                                  cwd=work, capture_output=True, text=True)
+
+        original_number, = query(f"SELECT Number FROM Invoices WHERE Id={authored}")
+        original = invoice_rows()
+        selected("omitted").check_returncode()
+        assert invoice_rows() == original
+        for mode, key, message in [("required", line, "App.Invoices.Items.Quantity"),
+                                   ("narrow", foreign, "incorrect owner")]:
+            failed = selected(mode, key)
+            assert failed.returncode and message in failed.stdout, failed
+            assert invoice_rows() == original
+        selected("narrow").check_returncode()
+        assert query(f"SELECT Number FROM Invoices WHERE Id={authored}") == [original_number]
+        assert query(f"SELECT Description,Quantity FROM InvoiceItems WHERE InvoiceId={authored} ORDER BY Id") == [
+            "Authored item\t6.7500", "Unseen\t9.0000"]
+        selected("wildcard").check_returncode()
+        assert query(f"SELECT Number FROM Invoices WHERE Id={authored}") == ["Selected number"]
+        assert query(f"SELECT Description,Quantity,UnitPrice FROM InvoiceItems WHERE Id={line}") == [
+            "Selected description\t6.7500\t19.9876"]
+        assert query(f"SELECT Text FROM InvoiceDeliveryNotes WHERE Id={authored}") == ["Authored note"]
+        query(f"UPDATE InvoiceItems SET Description='Authored item', Quantity=2.125 WHERE Id={line}")
+        print("Verified prepared narrow and wildcard saves, omission, ownership and occurrence validation.")
         before_merge = invoice_rows()
         for parent, child, mode, message in (
                 ("2147483647", line, "normal", "Unknown invoice"),
