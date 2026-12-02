@@ -1,55 +1,58 @@
 // Relations point from physical dependent rows to their owner. Both ends of a
 // weak association own link rows only. Descend before removing each owner.
-function delete_owned_rows(mysqli $db, Schema $schema, string $parent, string $parent_ids): void {
-    foreach ($schema->tables as $child_name => $child) {
-        foreach ($child->relations as $column => $relation) {
-            if ($relation->parent_table !== $parent) { continue; }
-            $table = mysql_identifier($child_name);
-            $predicate = mysql_identifier($column) . " IN ($parent_ids)";
-            if (count($child->pair_key) === 0) {
-                delete_owned_rows($db, $schema, $child_name, "SELECT `Id` FROM $table WHERE $predicate");
-            }
-            $db->query("DELETE FROM $table WHERE $predicate");
-            if ($db->errno !== 0) { throw new Exception("Delete $child_name: " . $db->error); }
-        }
-    }
+function delete_owned_rows(mysqli $db, Schema $schema, string $parent, string $parent_ids): void
+{
+	foreach ($schema->tables as $child_name => $child) {
+		foreach ($child->relations as $column => $relation) {
+			if ($relation->parent_table !== $parent) { continue; }
+			$table = mysql_identifier($child_name);
+			$predicate = mysql_identifier($column) . " IN ($parent_ids)";
+			if (count($child->pair_key) === 0) {
+				delete_owned_rows($db, $schema, $child_name, "SELECT `Id` FROM $table WHERE $predicate");
+			}
+			$db->query("DELETE FROM $table WHERE $predicate");
+			if ($db->errno !== 0) { throw new Exception("Delete $child_name: " . $db->error); }
+		}
+	}
 }
 
-function delete_root_batch(mysqli $db, Schema $schema, string $root, vector<string> $ids): void {
-    $table = mysql_identifier($root);
-    $keys = implode(",", $ids);
-    $locked = $db->query("SELECT `Id` FROM $table WHERE `Id` IN ($keys) ORDER BY `Id` FOR UPDATE");
-    if ($db->errno !== 0) { throw new Exception($db->error); }
-    $result mysqli_result = $locked;
-    $present vector<string> = [];
-    for ($i = 0; $i < $result->num_rows; $i += 1) {
-        $row = $result->fetch_row();
-        $id int = $row[0];
-        $present[] = (string)$id;
-    }
-    if (count($present) === 0) { return; }
-    $keys = implode(",", $present);
-    delete_owned_rows($db, $schema, $root, $keys);
-    $db->query("DELETE FROM $table WHERE `Id` IN ($keys)");
-    if ($db->errno !== 0) { throw new Exception("Delete $root: " . $db->error); }
+function delete_root_batch(mysqli $db, Schema $schema, string $root, vector<string> $ids): void
+{
+	$table = mysql_identifier($root);
+	$keys = implode(",", $ids);
+	$locked = $db->query("SELECT `Id` FROM $table WHERE `Id` IN ($keys) ORDER BY `Id` FOR UPDATE");
+	if ($db->errno !== 0) { throw new Exception($db->error); }
+	$result mysqli_result = $locked;
+	$present vector<string> = [];
+	for ($i = 0; $i < $result->num_rows; $i += 1) {
+		$row = $result->fetch_row();
+		$id int = $row[0];
+		$present[] = (string)$id;
+	}
+	if (count($present) === 0) { return; }
+	$keys = implode(",", $present);
+	delete_owned_rows($db, $schema, $root, $keys);
+	$db->query("DELETE FROM $table WHERE `Id` IN ($keys)");
+	if ($db->errno !== 0) { throw new Exception("Delete $root: " . $db->error); }
 }
 
-function delete_graph_rows(mysqli $connection, Schema $schema, string $collection, vector<int> $ids): void {
-    if (!hash_contains($schema->roots, $collection)) { throw new Exception("Unknown top-level collection $collection"); }
-    if (count($ids) === 0) { return; }
-    $unique hash<bool,int> = [];
-    foreach ($ids as $id) {
-        if ($id < 1 || $id > 2147483647) { throw new Exception("Invalid Id at App.$collection"); }
-        $unique[$id] = true;
-    }
-    $batch vector<string> = [];
-    $n = 0;
-    foreach ($unique as $key => $used) {
-        $batch[] = (string)$key;
-        $n += 1;
-        if (count($batch) === 500 || $n === count($unique)) {
-            delete_root_batch($connection, $schema, $schema->roots[$collection], $batch);
-            $batch = [];
-        }
-    }
+function delete_graph_rows(mysqli $connection, Schema $schema, string $collection, vector<int> $ids): void
+{
+	if (!hash_contains($schema->roots, $collection)) { throw new Exception("Unknown top-level collection $collection"); }
+	if (count($ids) === 0) { return; }
+	$unique hash<bool,int> = [];
+	foreach ($ids as $id) {
+		if ($id < 1 || $id > 2147483647) { throw new Exception("Invalid Id at App.$collection"); }
+		$unique[$id] = true;
+	}
+	$batch vector<string> = [];
+	$n = 0;
+	foreach ($unique as $key => $used) {
+		$batch[] = (string)$key;
+		$n += 1;
+		if (count($batch) === 500 || $n === count($unique)) {
+			delete_root_batch($connection, $schema, $schema->roots[$collection], $batch);
+			$batch = [];
+		}
+	}
 }

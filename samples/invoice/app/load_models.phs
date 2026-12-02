@@ -1,52 +1,55 @@
-function load_invoice_models(string $model_namespace): hash<ModelDefinition,string> {
-    $types hash<ModelDefinition,string> = [];
-    $files vector<string> = ["app.json", "customer.json", "invoice.json", "invoice_item.json", "delivery_note.json"];
-    foreach ($files as $file) {
-        $model = read_model("model/$file", $model_namespace);
-        $name = $model->name;
-        if (hash_contains($types, $name)) { throw new Exception("Duplicate model $name"); }
-        $types[$name] = $model;
-    }
-    if (!hash_contains($types, "App")) { throw new Exception("Missing App in $model_namespace"); }
-    validate_model_refinements($types);
-    return $types;
+function load_invoice_models(string $model_namespace): hash<ModelDefinition,string>
+{
+	$types hash<ModelDefinition,string> = [];
+	$files vector<string> = ["app.json", "customer.json", "invoice.json", "invoice_item.json", "delivery_note.json"];
+	foreach ($files as $file) {
+		$model = read_model("model/$file", $model_namespace);
+		$name = $model->name;
+		if (hash_contains($types, $name)) { throw new Exception("Duplicate model $name"); }
+		$types[$name] = $model;
+	}
+	if (!hash_contains($types, "App")) { throw new Exception("Missing App in $model_namespace"); }
+	validate_model_refinements($types);
+	return $types;
 }
 
 // The typed graph adapter retains handles into the application mapping.
 class InvoiceWriteModel {
-    public InvoiceResolvedScalars $invoice_scalars;
-    public StorageOccurrence $invoice;
-    public InvoiceItemResolvedScalars $item_scalars;
-    public StorageOccurrence $item;
-    public StorageOccurrence $recipients;
-    public DeliveryNoteResolvedScalars $note_scalars;
-    public StorageOccurrence $note;
-    public vector<string> $invoice_columns;
-    public vector<string> $item_columns;
-    public vector<string> $note_columns;
-    public Schema $schema;
-    private static function<InvoiceWriteModel()> $cached;
+	public InvoiceResolvedScalars $invoice_scalars;
+	public StorageOccurrence $invoice;
+	public InvoiceItemResolvedScalars $item_scalars;
+	public StorageOccurrence $item;
+	public StorageOccurrence $recipients;
+	public DeliveryNoteResolvedScalars $note_scalars;
+	public StorageOccurrence $note;
+	public vector<string> $invoice_columns;
+	public vector<string> $item_columns;
+	public vector<string> $note_columns;
+	public Schema $schema;
+	private static function<InvoiceWriteModel()> $cached;
 
-    public function __construct(StorageMapping $mapping) {
-        $this->schema = $mapping->schema;
-        $this->invoice = $mapping->occurrences["App.Invoices"];
-        $this->invoice_scalars = new InvoiceResolvedScalars($this->invoice);
-        $this->item = $mapping->occurrences["App.Invoices.Items"];
-        $this->item_scalars = new InvoiceItemResolvedScalars($this->item);
-        $this->recipients = $mapping->occurrences["App.Invoices.Recipients"];
-        $this->note = $mapping->occurrences["App.Invoices.DeliveryNote"];
-        $this->note_scalars = new DeliveryNoteResolvedScalars($this->note);
-    }
+	public function __construct(StorageMapping $mapping)
+	{
+		$this->schema = $mapping->schema;
+		$this->invoice = $mapping->occurrences["App.Invoices"];
+		$this->invoice_scalars = new InvoiceResolvedScalars($this->invoice);
+		$this->item = $mapping->occurrences["App.Invoices.Items"];
+		$this->item_scalars = new InvoiceItemResolvedScalars($this->item);
+		$this->recipients = $mapping->occurrences["App.Invoices.Recipients"];
+		$this->note = $mapping->occurrences["App.Invoices.DeliveryNote"];
+		$this->note_scalars = new DeliveryNoteResolvedScalars($this->note);
+	}
 
-    public static function get(): InvoiceWriteModel {
-        $get = self::$cached;
-        if (isset($get)) { return $get(); }
-        $types = reflected_invoice_models("Omi\\OpenM3\\InvoiceProject");
-        $model = new InvoiceWriteModel(new StorageMapping($types, "App"));
-        $model->invoice_columns = InvoiceWriteFields::columns($model->invoice->identity);
-        $model->item_columns = InvoiceItemWriteFields::columns($model->item->owner_column);
-        $model->note_columns = DeliveryNoteWriteFields::columns($model->note->owner_column);
-        self::$cached = fn() => $model;
-        return $model;
-    }
+	public static function get(): InvoiceWriteModel
+	{
+		$get = self::$cached;
+		if (isset($get)) { return $get(); }
+		$types = reflected_invoice_models("Omi\\OpenM3\\InvoiceProject");
+		$model = new InvoiceWriteModel(new StorageMapping($types, "App"));
+		$model->invoice_columns = InvoiceWriteFields::columns($model->invoice->identity);
+		$model->item_columns = InvoiceItemWriteFields::columns($model->item->owner_column);
+		$model->note_columns = DeliveryNoteWriteFields::columns($model->note->owner_column);
+		self::$cached = fn() => $model;
+		return $model;
+	}
 }

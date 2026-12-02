@@ -1,84 +1,93 @@
 // Feed the TravelFuse session table shape to the production MariaDB batch writer.
 class SearchHotelRow {
-    public vector<string> $cells;
-    public function __construct(vector<string> $cells) { $this->cells = $cells; }
+	public vector<string> $cells;
+	public function __construct(vector<string> $cells)
+	{
+		$this->cells = $cells;
+	}
 }
 
-function search_query(mysqli $db, string $sql): mysqli_result {
-    $result = $db->query($sql);
-    if ($db->errno !== 0) { throw new Exception($db->error); }
-    $rows mysqli_result = $result;
-    return $rows;
+function search_query(mysqli $db, string $sql): mysqli_result
+{
+	$result = $db->query($sql);
+	if ($db->errno !== 0) { throw new Exception($db->error); }
+	$rows mysqli_result = $result;
+	return $rows;
 }
 
-function clock_value(mysqli $db): string {
-    $row = search_query($db, "SELECT CAST(UNIX_TIMESTAMP(NOW(6)) AS CHAR)")->fetch_row();
-    $text string = $row[0];
-    return $text;
+function clock_value(mysqli $db): string
+{
+	$row = search_query($db, "SELECT CAST(UNIX_TIMESTAMP(NOW(6)) AS CHAR)")->fetch_row();
+	$text string = $row[0];
+	return $text;
 }
 
 class SearchMerchIds {
-    public hash<int,int> $from_operator;
-    public hash<int,int> $to_operator;
-    public function __construct() { $this->from_operator = []; $this->to_operator = []; }
+	public hash<int,int> $from_operator;
+	public hash<int,int> $to_operator;
+	public function __construct()
+	{
+		$this->from_operator = []; $this->to_operator = [];
+	}
 }
 
-function write_search_chunk(SaveStatements $writer, vector<SearchHotelRow> $group, SearchMerchIds $all_ids): void {
-    $db = $writer->db();
-    $ids vector<string> = [];
-    $parents dynamic = [];
-    foreach ($group as $hotel) {
-        $id = (int)$hotel->cells[1];
-        $ids[] = (string)$id;
-        $parents[] = 1; $parents[] = $id; $parents[] = $id; $parents[] = 1;
-        $parents[] = $hotel->cells[2]; $parents[] = 1; $parents[] = 7; $parents[] = 1;
-    }
-    $parent_cols vector<string> = ['`$Request`','`$DB_Merch`','`$Master_Or_Self`','`DB_Merch_Active`','`Data`','`Data_Is_Plain`','`$TourOperator`','`Keep`'];
-    $dup = ' ON DUPLICATE KEY UPDATE `$Master_Or_Self`=VALUES(`$Master_Or_Self`),`DB_Merch_Active`=VALUES(`DB_Merch_Active`),`Data`=VALUES(`Data`),`Data_Is_Plain`=VALUES(`Data_Is_Plain`),`$TourOperator`=VALUES(`$TourOperator`),`Keep`=VALUES(`Keep`)';
-    execute_create_batch($writer, "Merch_bench", $parent_cols, "iiiisiii", count($group), $parents, $dup);
-    $lookup = search_query($db, 'SELECT `$id`,`$DB_Merch` FROM Merch_bench WHERE `$Request`=1 AND `$DB_Merch` IN (' . implode(",", $ids) . ")");
-    $owners hash<int,int> = [];
-    $keys vector<string> = [];
-    for ($i = 0; $i < $lookup->num_rows; $i++) {
-        $row = $lookup->fetch_row();
-        $owner int = $row[0];
-        $key int = $row[1];
-        $owners[$key] = $owner;
-        $all_ids->from_operator[$key] = $owner;
-        $all_ids->to_operator[$owner] = $key;
-        $keys[] = (string)$owner;
-    }
-    $maxima = search_query($db, 'SELECT `$Merch`,MAX(`Index`) FROM Offers_bench WHERE `$Merch` IN (' . implode(",", $keys) . ') GROUP BY `$Merch`');
-    $offsets hash<int,int> = [];
-    for ($i = 0; $i < $maxima->num_rows; $i++) {
-        $row = $maxima->fetch_row();
-        $owner int = $row[0];
-        $offset int = $row[1];
-        $offsets[$owner] = $offset;
-    }
-    $offers dynamic = [];
-    $payloads dynamic = [];
-    foreach ($group as $hotel) {
-        $owner = $owners[(int)$hotel->cells[1]];
-        $offset = 0;
-        if (hash_contains($offsets, $owner)) { $offset = $offsets[$owner]; }
-        for ($j = 0; $j < 3; $j++) {
-            $pos = 3 + $j * 4;
-            $index = $offset + $j + 1;
-            $offers[] = $owner; $offers[] = $index; $offers[] = $hotel->cells[$pos];
-            $offers[] = $hotel->cells[$pos]; $offers[] = "yes"; $offers[] = "EUR";
-            $offers[] = $hotel->cells[$pos+1]; $offers[] = 1; $offers[] = "";
-            $payloads[] = $owner; $payloads[] = $index; $payloads[] = $hotel->cells[$pos+2];
-            $payloads[] = 1; $payloads[] = $hotel->cells[$pos+3];
-        }
-    }
-    $offer_cols vector<string> = ['`$Merch`','`Index`','`Price`','`InitialPrice`','`Availability`','`Currency`','`Meal`','`Keep`','`Type`'];
-    $data_cols vector<string> = ['`$Merch`','`Index`','`Code`','`Data_Is_Plain`','`Data`'];
-    $n = 3 * count($group);
-    execute_create_batch($writer, "Offers_bench", $offer_cols, "iisssssis", $n, $offers);
-    execute_create_batch($writer, "Offers_Data_bench", $data_cols, "iisis", $n, $payloads);
-    $db->query('UPDATE Search_Sessions SET Offers_Ready_Count=COALESCE(Offers_Ready_Count,0)+' . (string)$n . ', Offers_Ready_MTime=NOW() WHERE `$id`=1');
-    if ($db->errno !== 0) { throw new Exception($db->error); }
+function write_search_chunk(SaveStatements $writer, vector<SearchHotelRow> $group, SearchMerchIds $all_ids): void
+{
+	$db = $writer->db();
+	$ids vector<string> = [];
+	$parents dynamic = [];
+	foreach ($group as $hotel) {
+		$id = (int)$hotel->cells[1];
+		$ids[] = (string)$id;
+		$parents[] = 1; $parents[] = $id; $parents[] = $id; $parents[] = 1;
+		$parents[] = $hotel->cells[2]; $parents[] = 1; $parents[] = 7; $parents[] = 1;
+	}
+	$parent_cols vector<string> = ['`$Request`','`$DB_Merch`','`$Master_Or_Self`','`DB_Merch_Active`','`Data`','`Data_Is_Plain`','`$TourOperator`','`Keep`'];
+	$dup = ' ON DUPLICATE KEY UPDATE `$Master_Or_Self`=VALUES(`$Master_Or_Self`),`DB_Merch_Active`=VALUES(`DB_Merch_Active`),`Data`=VALUES(`Data`),`Data_Is_Plain`=VALUES(`Data_Is_Plain`),`$TourOperator`=VALUES(`$TourOperator`),`Keep`=VALUES(`Keep`)';
+	execute_create_batch($writer, "Merch_bench", $parent_cols, "iiiisiii", count($group), $parents, $dup);
+	$lookup = search_query($db, 'SELECT `$id`,`$DB_Merch` FROM Merch_bench WHERE `$Request`=1 AND `$DB_Merch` IN (' . implode(",", $ids) . ")");
+	$owners hash<int,int> = [];
+	$keys vector<string> = [];
+	for ($i = 0; $i < $lookup->num_rows; $i++) {
+		$row = $lookup->fetch_row();
+		$owner int = $row[0];
+		$key int = $row[1];
+		$owners[$key] = $owner;
+		$all_ids->from_operator[$key] = $owner;
+		$all_ids->to_operator[$owner] = $key;
+		$keys[] = (string)$owner;
+	}
+	$maxima = search_query($db, 'SELECT `$Merch`,MAX(`Index`) FROM Offers_bench WHERE `$Merch` IN (' . implode(",", $keys) . ') GROUP BY `$Merch`');
+	$offsets hash<int,int> = [];
+	for ($i = 0; $i < $maxima->num_rows; $i++) {
+		$row = $maxima->fetch_row();
+		$owner int = $row[0];
+		$offset int = $row[1];
+		$offsets[$owner] = $offset;
+	}
+	$offers dynamic = [];
+	$payloads dynamic = [];
+	foreach ($group as $hotel) {
+		$owner = $owners[(int)$hotel->cells[1]];
+		$offset = 0;
+		if (hash_contains($offsets, $owner)) { $offset = $offsets[$owner]; }
+		for ($j = 0; $j < 3; $j++) {
+			$pos = 3 + $j * 4;
+			$index = $offset + $j + 1;
+			$offers[] = $owner; $offers[] = $index; $offers[] = $hotel->cells[$pos];
+			$offers[] = $hotel->cells[$pos]; $offers[] = "yes"; $offers[] = "EUR";
+			$offers[] = $hotel->cells[$pos+1]; $offers[] = 1; $offers[] = "";
+			$payloads[] = $owner; $payloads[] = $index; $payloads[] = $hotel->cells[$pos+2];
+			$payloads[] = 1; $payloads[] = $hotel->cells[$pos+3];
+		}
+	}
+	$offer_cols vector<string> = ['`$Merch`','`Index`','`Price`','`InitialPrice`','`Availability`','`Currency`','`Meal`','`Keep`','`Type`'];
+	$data_cols vector<string> = ['`$Merch`','`Index`','`Code`','`Data_Is_Plain`','`Data`'];
+	$n = 3 * count($group);
+	execute_create_batch($writer, "Offers_bench", $offer_cols, "iisssssis", $n, $offers);
+	execute_create_batch($writer, "Offers_Data_bench", $data_cols, "iisis", $n, $payloads);
+	$db->query('UPDATE Search_Sessions SET Offers_Ready_Count=COALESCE(Offers_Ready_Count,0)+' . (string)$n . ', Offers_Ready_MTime=NOW() WHERE `$id`=1');
+	if ($db->errno !== 0) { throw new Exception($db->error); }
 }
 
 $args = cli_arguments();
@@ -86,21 +95,21 @@ $input = file_get_contents($args[2]);
 if (!$input) { throw new Exception("Missing fixture"); }
 $records vector<SearchHotelRow> = [];
 foreach (explode("\n", (string)$input) as $line) {
-    if ($line !== "") { $records[] = new SearchHotelRow(explode("\t", $line)); }
+	if ($line !== "") { $records[] = new SearchHotelRow(explode("\t", $line)); }
 }
 $db = new mysqli("localhost", "root", "", "session_bench", 0, $args[1]);
 $start = clock_value($db);
 DatabaseTransaction::run($db, function(DatabaseTransaction $tx) use ($records): void {
-    $tx->execute(function(mysqli $connection) use ($records): void {
-        $writer = new SaveStatements($connection);
-        $all_ids = new SearchMerchIds();
-        $group vector<SearchHotelRow> = [];
-        foreach ($records as $hotel) {
-            $group[] = $hotel;
-            if ($hotel->cells[0] === "1") { write_search_chunk($writer, $group, $all_ids); $group = []; }
-        }
-        $writer->close();
-    });
+	$tx->execute(function(mysqli $connection) use ($records): void {
+		$writer = new SaveStatements($connection);
+		$all_ids = new SearchMerchIds();
+		$group vector<SearchHotelRow> = [];
+		foreach ($records as $hotel) {
+			$group[] = $hotel;
+			if ($hotel->cells[0] === "1") { write_search_chunk($writer, $group, $all_ids); $group = []; }
+		}
+		$writer->close();
+	});
 });
 echo $start, " ", clock_value($db), "\n";
 return 0;

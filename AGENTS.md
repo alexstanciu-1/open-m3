@@ -8,6 +8,10 @@ This repository uses local specs as the primary project context.
 
 Read the task-relevant specs before making non-trivial changes.
 
+## Coding style
+
+Follow the [OpenM3 coding style](docs/code-style.md) when writing or reviewing handwritten implementation, helpers, tests and tools.
+
 ## Core Rule
 
 Do not guess. Inspect the relevant specs and code first, then change the smallest correct surface.

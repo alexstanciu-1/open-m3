@@ -5,675 +5,689 @@ use Omi\OpenM3\InvoiceProject\InvoiceItem as AuthoredInvoiceItem;
 use Omi\OpenM3\InvoiceProject\DeliveryNote as AuthoredDeliveryNote;
 
 // The test runner creates the schema and a CHECK constraint for the late failure.
-function invoice_graph(int $count, int $items): AppData {
-    $data = new AppData();
-    for ($i = 0; $i < $count; $i += 1) {
-        $invoice = new InvoiceData("same invoice number", "Customer " . (string)$i);
-        $invoice->IssueDate = "2026-11-30";
-        for ($j = 0; $j < $items; $j += 1) {
-            $item = new InvoiceItemData("Line " . (string)$i . "/" . (string)$j);
-            $item->Quantity = "1.2500";
-            $invoice->Items[] = $item;
-        }
-        $data->Invoices[] = $invoice;
-    }
-    return $data;
+function invoice_graph(int $count, int $items): AppData
+{
+	$data = new AppData();
+	for ($i = 0; $i < $count; $i += 1) {
+		$invoice = new InvoiceData("same invoice number", "Customer " . (string)$i);
+		$invoice->IssueDate = "2026-11-30";
+		for ($j = 0; $j < $items; $j += 1) {
+			$item = new InvoiceItemData("Line " . (string)$i . "/" . (string)$j);
+			$item->Quantity = "1.2500";
+			$invoice->Items[] = $item;
+		}
+		$data->Invoices[] = $invoice;
+	}
+	return $data;
 }
 
-function mixed_invoice_save(mysqli $db): void {
-    $rows mysqli_result = $db->query("SELECT InvoiceId, MIN(Id), MAX(Id) FROM InvoiceItems WHERE InvoiceId BETWEEN 200001 AND 200050 GROUP BY InvoiceId ORDER BY InvoiceId DESC");
-    if ($rows->num_rows !== 50) { throw new Exception("Expected 50 existing graphs"); }
-    $data = new AppData();
-    $graph = new AuthoredApp();
-    $data->graph = $graph;
-    for ($slot = 1; $slot <= 50; $slot += 1) {
-        $row = $rows->fetch_row();
-        $owner int = $row[0];
-        $first int = $row[1];
-        $last int = $row[2];
-        $i = $owner - 200000;
-        $data->set_invoice_number($owner, "Revised " . (string)$i);
-        $items = new InvoiceItemEdit($owner);
-        $items->remove[] = $first;
-        $change = new InvoiceItemPatch($last);
-        $change->set_field("Description", "Changed " . (string)$i);
-        $items->update[] = $change;
-        $added = new InvoiceItemData("Added " . (string)$i);
-        $added->Quantity = "1.0000";
-        $items->add[] = $added;
-        $data->ItemEdits[] = $items;
-        $data->RecipientEdits[] = new InvoiceRecipientEdit($owner, [1], [1000 + $i]);
-        $data->set_delivery_note($owner, "Edited note " . (string)$i);
+function mixed_invoice_save(mysqli $db): void
+{
+	$rows mysqli_result = $db->query("SELECT InvoiceId, MIN(Id), MAX(Id) FROM InvoiceItems WHERE InvoiceId BETWEEN 200001 AND 200050 GROUP BY InvoiceId ORDER BY InvoiceId DESC");
+	if ($rows->num_rows !== 50) { throw new Exception("Expected 50 existing graphs"); }
+	$data = new AppData();
+	$graph = new AuthoredApp();
+	$data->graph = $graph;
+	for ($slot = 1; $slot <= 50; $slot += 1) {
+		$row = $rows->fetch_row();
+		$owner int = $row[0];
+		$first int = $row[1];
+		$last int = $row[2];
+		$i = $owner - 200000;
+		$data->set_invoice_number($owner, "Revised " . (string)$i);
+		$items = new InvoiceItemEdit($owner);
+		$items->remove[] = $first;
+		$change = new InvoiceItemPatch($last);
+		$change->set_field("Description", "Changed " . (string)$i);
+		$items->update[] = $change;
+		$added = new InvoiceItemData("Added " . (string)$i);
+		$added->Quantity = "1.0000";
+		$items->add[] = $added;
+		$data->ItemEdits[] = $items;
+		$data->RecipientEdits[] = new InvoiceRecipientEdit($owner, [1], [1000 + $i]);
+		$data->set_delivery_note($owner, "Edited note " . (string)$i);
 
-        $invoice = new AuthoredInvoice();
-        $invoice->Number = "Shared number";
-        $invoice->CustomerName = "Mixed new " . (string)$slot;
-        for ($j = 1; $j <= 3; $j += 1) {
-            $line = new AuthoredInvoiceItem();
-            $line->Description = "New line " . (string)$slot . "/" . (string)$j;
-            $line->Quantity = 1.0;
-            $invoice->Items[] = $line;
-        }
-        foreach ([1, 2000 + $slot] as $customer_id) {
-            $ref = new AuthoredCustomer();
-            $ref->Id = $customer_id;
-            $invoice->Recipients[] = $ref;
-        }
-        $note = new AuthoredDeliveryNote();
-        $note->Text = "New note " . (string)$slot;
-        $invoice->DeliveryNote = $note;
-        $graph->Invoices[] = $invoice;
-    }
-    Orm::db_save($db, $data);
-    foreach ($graph->Invoices as $invoice) {
-        $id int = $invoice->Id;
-        echo "created ", (string)$id, "\n";
-    }
-    $stats mysqli_result = $db->query("SHOW SESSION STATUS WHERE Variable_name IN ('Com_insert','Com_update','Com_delete','Com_commit','Com_rollback')");
-    for ($i = 0; $i < $stats->num_rows; $i += 1) {
-        $stat = $stats->fetch_row();
-        $key string = $stat[0];
-        $value string = $stat[1];
-        echo $key, " ", $value, "\n";
-    }
+		$invoice = new AuthoredInvoice();
+		$invoice->Number = "Shared number";
+		$invoice->CustomerName = "Mixed new " . (string)$slot;
+		for ($j = 1; $j <= 3; $j += 1) {
+			$line = new AuthoredInvoiceItem();
+			$line->Description = "New line " . (string)$slot . "/" . (string)$j;
+			$line->Quantity = 1.0;
+			$invoice->Items[] = $line;
+		}
+		foreach ([1, 2000 + $slot] as $customer_id) {
+			$ref = new AuthoredCustomer();
+			$ref->Id = $customer_id;
+			$invoice->Recipients[] = $ref;
+		}
+		$note = new AuthoredDeliveryNote();
+		$note->Text = "New note " . (string)$slot;
+		$invoice->DeliveryNote = $note;
+		$graph->Invoices[] = $invoice;
+	}
+	Orm::db_save($db, $data);
+	foreach ($graph->Invoices as $invoice) {
+		$id int = $invoice->Id;
+		echo "created ", (string)$id, "\n";
+	}
+	$stats mysqli_result = $db->query("SHOW SESSION STATUS WHERE Variable_name IN ('Com_insert','Com_update','Com_delete','Com_commit','Com_rollback')");
+	for ($i = 0; $i < $stats->num_rows; $i += 1) {
+		$stat = $stats->fetch_row();
+		$key string = $stat[0];
+		$value string = $stat[1];
+		echo $key, " ", $value, "\n";
+	}
 }
 
-function grouped_invoice_saves(mysqli $db): void {
-    $first = invoice_graph(1, 1);
-    $second = invoice_graph(1, 1);
-    $second->Invoices[0]->Items[0]->Description = "reject-test-row";
-    $rejected = false;
-    try {
-        q_transaction($db, function(OrmTransaction $tx) use ($first, $second): void {
-            $tx->db_save($first);
-            if ($first->Invoices[0]->Id !== null) { throw new Exception("Premature Id publication"); }
-            try { $tx->db_save($second); }
-            catch (Exception $e) {
-                if (!str_contains($e->get_message(), "reject_description")) { throw $e; }
-            }
-        });
-    } catch (Exception $e) { $rejected = str_contains($e->get_message(), "Cannot commit after a failed ORM operation"); }
-    if (!$rejected || $first->Invoices[0]->Id !== null || $second->Invoices[0]->Id !== null) {
-        throw new Exception("Failed group published IDs or committed");
-    }
-    $second->Invoices[0]->Items[0]->Description = "Second group line";
-    q_transaction($db, function(OrmTransaction $tx) use ($first, $second): void {
-        $tx->db_save($first);
-        $tx->db_save($second);
-    });
-    foreach ($first->Invoices as $invoice) { $id int = $invoice->Id; echo (string)$id, "\n"; }
-    foreach ($second->Invoices as $invoice) { $id int = $invoice->Id; echo (string)$id, "\n"; }
+function grouped_invoice_saves(mysqli $db): void
+{
+	$first = invoice_graph(1, 1);
+	$second = invoice_graph(1, 1);
+	$second->Invoices[0]->Items[0]->Description = "reject-test-row";
+	$rejected = false;
+	try {
+		q_transaction($db, function(OrmTransaction $tx) use ($first, $second): void {
+			$tx->db_save($first);
+			if ($first->Invoices[0]->Id !== null) { throw new Exception("Premature Id publication"); }
+			try { $tx->db_save($second); }
+			catch (Exception $e) {
+				if (!str_contains($e->get_message(), "reject_description")) { throw $e; }
+			}
+		});
+	} catch (Exception $e) { $rejected = str_contains($e->get_message(), "Cannot commit after a failed ORM operation"); }
+	if (!$rejected || $first->Invoices[0]->Id !== null || $second->Invoices[0]->Id !== null) {
+		throw new Exception("Failed group published IDs or committed");
+	}
+	$second->Invoices[0]->Items[0]->Description = "Second group line";
+	q_transaction($db, function(OrmTransaction $tx) use ($first, $second): void {
+		$tx->db_save($first);
+		$tx->db_save($second);
+	});
+	foreach ($first->Invoices as $invoice) { $id int = $invoice->Id; echo (string)$id, "\n"; }
+	foreach ($second->Invoices as $invoice) { $id int = $invoice->Id; echo (string)$id, "\n"; }
 }
 
-function grouped_invoice_delete(mysqli $db, Schema $schema, int $victim, bool $fail): void {
-    $created = invoice_graph(1, 1);
-    $last = invoice_graph(1, 1);
-    $last->Invoices[0]->Items[0]->Description = "reject-test-row";
-    try {
-        q_transaction($db, function(OrmTransaction $tx) use ($schema, $db, $victim, $created, $last, $fail): void {
-            $tx->db_save($created);
-            $tx->db_delete($schema, "Invoices", [$victim]);
-            $key = (string)$victim;
-            $rows mysqli_result = $db->query("SELECT (SELECT COUNT(*) FROM Invoices WHERE Id=$key) + (SELECT COUNT(*) FROM InvoiceItems WHERE InvoiceId=$key) + (SELECT COUNT(*) FROM InvoiceDeliveryNotes WHERE Id=$key) + (SELECT COUNT(*) FROM InvoiceRecipients WHERE InvoiceId=$key)");
-            $row = $rows->fetch_row();
-            $remaining int = $row[0];
-            if ($remaining !== 0) { throw new Exception("Incomplete delete inside transaction"); }
-            if ($fail) { $tx->db_save($last); }
-        });
-    } catch (Exception $e) {
-        if (!$fail || !str_contains($e->get_message(), "reject_description")) { throw $e; }
-        if ($created->Invoices[0]->Id !== null || $last->Invoices[0]->Id !== null) { throw new Exception("Rollback published an Id"); }
-        return;
-    }
-    if ($fail) { throw new Exception("Expected last save to fail"); }
-    $id int = $created->Invoices[0]->Id;
-    echo (string)$id, "\n";
+function grouped_invoice_delete(mysqli $db, Schema $schema, int $victim, bool $fail): void
+{
+	$created = invoice_graph(1, 1);
+	$last = invoice_graph(1, 1);
+	$last->Invoices[0]->Items[0]->Description = "reject-test-row";
+	try {
+		q_transaction($db, function(OrmTransaction $tx) use ($schema, $db, $victim, $created, $last, $fail): void {
+			$tx->db_save($created);
+			$tx->db_delete($schema, "Invoices", [$victim]);
+			$key = (string)$victim;
+			$rows mysqli_result = $db->query("SELECT (SELECT COUNT(*) FROM Invoices WHERE Id=$key) + (SELECT COUNT(*) FROM InvoiceItems WHERE InvoiceId=$key) + (SELECT COUNT(*) FROM InvoiceDeliveryNotes WHERE Id=$key) + (SELECT COUNT(*) FROM InvoiceRecipients WHERE InvoiceId=$key)");
+			$row = $rows->fetch_row();
+			$remaining int = $row[0];
+			if ($remaining !== 0) { throw new Exception("Incomplete delete inside transaction"); }
+			if ($fail) { $tx->db_save($last); }
+		});
+	} catch (Exception $e) {
+		if (!$fail || !str_contains($e->get_message(), "reject_description")) { throw $e; }
+		if ($created->Invoices[0]->Id !== null || $last->Invoices[0]->Id !== null) { throw new Exception("Rollback published an Id"); }
+		return;
+	}
+	if ($fail) { throw new Exception("Expected last save to fail"); }
+	$id int = $created->Invoices[0]->Id;
+	echo (string)$id, "\n";
 }
 
-function caught_delete_failure(mysqli $db, Schema $schema, int $victim): void {
-    $created = invoice_graph(1, 1);
-    $invoice = $created->Invoices[0];
-    $invoice->Number = "Caught delete rollback";
-    try {
-        q_transaction($db, function(OrmTransaction $tx) use ($db, $schema, $created, $victim): void {
-            $tx->db_save($created);
-            try { $tx->db_delete($schema, "Invoices", [$victim]); }
-            catch (Exception $e) {
-                if (!str_contains($e->get_message(), "Delete Invoices:") || !str_contains($e->get_message(), "denied")) { throw $e; }
-                $key = (string)$victim;
-                $rows mysqli_result = $db->query("SELECT (SELECT COUNT(*) FROM Invoices WHERE Id=$key), (SELECT COUNT(*) FROM InvoiceItems WHERE InvoiceId=$key), (SELECT COUNT(*) FROM Invoices WHERE Number='Caught delete rollback')");
-                $row = $rows->fetch_row();
-                $parent int = $row[0];
-                $items int = $row[1];
-                $saved int = $row[2];
-                if ($parent !== 1 || $items !== 0 || $saved !== 1) { throw new Exception("Expected partial delete and earlier save inside transaction"); }
-                return;
-            }
-            throw new Exception("Expected parent DELETE denial");
-        });
-    } catch (Exception $e) {
-        if ($e->get_message() !== "Cannot commit after a failed ORM operation") { throw $e; }
-        $rows mysqli_result = $db->query("SELECT @@in_transaction");
-        $row = $rows->fetch_row();
-        $active int = $row[0];
-        if ($active !== 0 || $invoice->Id !== null) { throw new Exception("Rollback left transaction open or published an Id"); }
-        return;
-    }
-    throw new Exception("Group committed after a caught delete failure");
+function caught_delete_failure(mysqli $db, Schema $schema, int $victim): void
+{
+	$created = invoice_graph(1, 1);
+	$invoice = $created->Invoices[0];
+	$invoice->Number = "Caught delete rollback";
+	try {
+		q_transaction($db, function(OrmTransaction $tx) use ($db, $schema, $created, $victim): void {
+			$tx->db_save($created);
+			try { $tx->db_delete($schema, "Invoices", [$victim]); }
+			catch (Exception $e) {
+				if (!str_contains($e->get_message(), "Delete Invoices:") || !str_contains($e->get_message(), "denied")) { throw $e; }
+				$key = (string)$victim;
+				$rows mysqli_result = $db->query("SELECT (SELECT COUNT(*) FROM Invoices WHERE Id=$key), (SELECT COUNT(*) FROM InvoiceItems WHERE InvoiceId=$key), (SELECT COUNT(*) FROM Invoices WHERE Number='Caught delete rollback')");
+				$row = $rows->fetch_row();
+				$parent int = $row[0];
+				$items int = $row[1];
+				$saved int = $row[2];
+				if ($parent !== 1 || $items !== 0 || $saved !== 1) { throw new Exception("Expected partial delete and earlier save inside transaction"); }
+				return;
+			}
+			throw new Exception("Expected parent DELETE denial");
+		});
+	} catch (Exception $e) {
+		if ($e->get_message() !== "Cannot commit after a failed ORM operation") { throw $e; }
+		$rows mysqli_result = $db->query("SELECT @@in_transaction");
+		$row = $rows->fetch_row();
+		$active int = $row[0];
+		if ($active !== 0 || $invoice->Id !== null) { throw new Exception("Rollback left transaction open or published an Id"); }
+		return;
+	}
+	throw new Exception("Group committed after a caught delete failure");
 }
 
-function nested_invoice_groups(mysqli $db): void {
-    $first = invoice_graph(1, 1);
-    $second = invoice_graph(1, 1);
-    $first_invoice = $first->Invoices[0];
-    $second_invoice = $second->Invoices[0];
-    $first_invoice->Number = "Nested outer";
-    $second_invoice->Number = "Nested inner";
-    // Retry the same objects on the same connection after each rollback.
-    for ($attempt = 0; $attempt < 3; $attempt += 1) {
-        $line = $second_invoice->Items[0];
-        $line->Description = "Nested line";
-        if ($attempt === 0) { $line->Description = "reject-test-row"; }
-        try {
-            q_transaction($db, function(OrmTransaction $outer) use ($db, $first, $second, $attempt): void {
-                $outer->db_save($first);
-                try {
-                    q_transaction($db, function(OrmTransaction $inner) use ($second, $attempt): void {
-                        $inner->db_save($second);
-                        if ($attempt === 1) { throw new Exception("Nested callback failed"); }
-                    });
-                } catch (Exception $e) {
-                    if ($attempt === 0 && !str_contains($e->get_message(), "reject_description")) { throw $e; }
-                    if ($attempt === 1 && $e->get_message() !== "Nested callback failed") { throw $e; }
-                    if ($attempt === 2) { throw $e; }
-                }
-                if ($first->Invoices[0]->Id !== null || $second->Invoices[0]->Id !== null) { throw new Exception("Inner group published IDs"); }
-            });
-            if ($attempt !== 2) { throw new Exception("Outer group committed after a caught inner error"); }
-        } catch (Exception $e) {
-            if ($attempt === 2 || $e->get_message() !== "Cannot commit after a failed ORM operation") { throw $e; }
-            $rows mysqli_result = $db->query("SELECT @@in_transaction, COUNT(*) FROM Invoices WHERE Number IN ('Nested outer','Nested inner')");
-            $row = $rows->fetch_row();
-            $active int = $row[0];
-            $saved int = $row[1];
-            if ($active !== 0 || $saved !== 0 || $first_invoice->Id !== null || $second_invoice->Id !== null) {
-                throw new Exception("Nested rollback left pending data");
-            }
-        }
-    }
-    $outer_id int = $first_invoice->Id;
-    $inner_id int = $second_invoice->Id;
-    echo (string)$outer_id, "\n", (string)$inner_id, "\n";
+function nested_invoice_groups(mysqli $db): void
+{
+	$first = invoice_graph(1, 1);
+	$second = invoice_graph(1, 1);
+	$first_invoice = $first->Invoices[0];
+	$second_invoice = $second->Invoices[0];
+	$first_invoice->Number = "Nested outer";
+	$second_invoice->Number = "Nested inner";
+	// Retry the same objects on the same connection after each rollback.
+	for ($attempt = 0; $attempt < 3; $attempt += 1) {
+		$line = $second_invoice->Items[0];
+		$line->Description = "Nested line";
+		if ($attempt === 0) { $line->Description = "reject-test-row"; }
+		try {
+			q_transaction($db, function(OrmTransaction $outer) use ($db, $first, $second, $attempt): void {
+				$outer->db_save($first);
+				try {
+					q_transaction($db, function(OrmTransaction $inner) use ($second, $attempt): void {
+						$inner->db_save($second);
+						if ($attempt === 1) { throw new Exception("Nested callback failed"); }
+					});
+				} catch (Exception $e) {
+					if ($attempt === 0 && !str_contains($e->get_message(), "reject_description")) { throw $e; }
+					if ($attempt === 1 && $e->get_message() !== "Nested callback failed") { throw $e; }
+					if ($attempt === 2) { throw $e; }
+				}
+				if ($first->Invoices[0]->Id !== null || $second->Invoices[0]->Id !== null) { throw new Exception("Inner group published IDs"); }
+			});
+			if ($attempt !== 2) { throw new Exception("Outer group committed after a caught inner error"); }
+		} catch (Exception $e) {
+			if ($attempt === 2 || $e->get_message() !== "Cannot commit after a failed ORM operation") { throw $e; }
+			$rows mysqli_result = $db->query("SELECT @@in_transaction, COUNT(*) FROM Invoices WHERE Number IN ('Nested outer','Nested inner')");
+			$row = $rows->fetch_row();
+			$active int = $row[0];
+			$saved int = $row[1];
+			if ($active !== 0 || $saved !== 0 || $first_invoice->Id !== null || $second_invoice->Id !== null) {
+				throw new Exception("Nested rollback left pending data");
+			}
+		}
+	}
+	$outer_id int = $first_invoice->Id;
+	$inner_id int = $second_invoice->Id;
+	echo (string)$outer_id, "\n", (string)$inner_id, "\n";
 }
 
-function independent_nested_groups(mysqli $db, string $socket): void {
-    $inner_db = new mysqli("localhost", "root", "", "invoice_test", 0, $socket);
-    $observer = new mysqli("localhost", "root", "", "invoice_test", 0, $socket);
-    $outer_data = invoice_graph(1, 2);
-    $outer_invoice = $outer_data->Invoices[0];
-    $outer_invoice->Number = "Independent outer";
-    $inner_data = invoice_graph(1, 3);
-    $inner_invoice = $inner_data->Invoices[0];
-    $inner_invoice->Number = "Independent inner";
-    $bad = invoice_graph(1, 1);
-    $bad->Invoices[0]->Items[0]->Description = "reject-test-row";
-    try {
-        q_transaction($db, function(OrmTransaction $outer) use ($outer_data, $inner_db, $inner_data, $observer, $bad): void {
-            $outer->db_save($outer_data);
-            q_transaction($inner_db, function(OrmTransaction $inner) use ($inner_data): void {
-                $inner->db_save($inner_data);
-            });
-            $id int = $inner_data->Invoices[0]->Id;
-            $key = (string)$id;
-            $rows mysqli_result = $observer->query("SELECT (SELECT COUNT(*) FROM Invoices WHERE Number='Independent outer'), (SELECT COUNT(*) FROM InvoiceItems t JOIN Invoices i ON i.Id=t.InvoiceId WHERE i.Id=$key AND i.Number='Independent inner')");
-            $row = $rows->fetch_row();
-            $visible_outer int = $row[0];
-            $inner_items int = $row[1];
-            if ($visible_outer !== 0 || $inner_items !== 3) { throw new Exception("Unexpected visibility before outer rollback"); }
-            $outer->db_save($bad);
-        });
-    } catch (Exception $e) {
-        if (!str_contains($e->get_message(), "reject_description")) { throw $e; }
-        if ($outer_invoice->Id !== null || $bad->Invoices[0]->Id !== null) { throw new Exception("Outer rollback published IDs"); }
-        $status mysqli_result = $db->query("SELECT @@in_transaction");
-        $row = $status->fetch_row();
-        $active int = $row[0];
-        if ($active !== 0) { throw new Exception("Outer transaction still open"); }
-        $id int = $inner_invoice->Id;
-        echo (string)$id, "\n";
-        return;
-    }
-    throw new Exception("Expected final outer save to fail");
+function independent_nested_groups(mysqli $db, string $socket): void
+{
+	$inner_db = new mysqli("localhost", "root", "", "invoice_test", 0, $socket);
+	$observer = new mysqli("localhost", "root", "", "invoice_test", 0, $socket);
+	$outer_data = invoice_graph(1, 2);
+	$outer_invoice = $outer_data->Invoices[0];
+	$outer_invoice->Number = "Independent outer";
+	$inner_data = invoice_graph(1, 3);
+	$inner_invoice = $inner_data->Invoices[0];
+	$inner_invoice->Number = "Independent inner";
+	$bad = invoice_graph(1, 1);
+	$bad->Invoices[0]->Items[0]->Description = "reject-test-row";
+	try {
+		q_transaction($db, function(OrmTransaction $outer) use ($outer_data, $inner_db, $inner_data, $observer, $bad): void {
+			$outer->db_save($outer_data);
+			q_transaction($inner_db, function(OrmTransaction $inner) use ($inner_data): void {
+				$inner->db_save($inner_data);
+			});
+			$id int = $inner_data->Invoices[0]->Id;
+			$key = (string)$id;
+			$rows mysqli_result = $observer->query("SELECT (SELECT COUNT(*) FROM Invoices WHERE Number='Independent outer'), (SELECT COUNT(*) FROM InvoiceItems t JOIN Invoices i ON i.Id=t.InvoiceId WHERE i.Id=$key AND i.Number='Independent inner')");
+			$row = $rows->fetch_row();
+			$visible_outer int = $row[0];
+			$inner_items int = $row[1];
+			if ($visible_outer !== 0 || $inner_items !== 3) { throw new Exception("Unexpected visibility before outer rollback"); }
+			$outer->db_save($bad);
+		});
+	} catch (Exception $e) {
+		if (!str_contains($e->get_message(), "reject_description")) { throw $e; }
+		if ($outer_invoice->Id !== null || $bad->Invoices[0]->Id !== null) { throw new Exception("Outer rollback published IDs"); }
+		$status mysqli_result = $db->query("SELECT @@in_transaction");
+		$row = $status->fetch_row();
+		$active int = $row[0];
+		if ($active !== 0) { throw new Exception("Outer transaction still open"); }
+		$id int = $inner_invoice->Id;
+		echo (string)$id, "\n";
+		return;
+	}
+	throw new Exception("Expected final outer save to fail");
 }
 
-function transaction_active(mysqli $db): int {
-    $status mysqli_result = $db->query("SELECT @@in_transaction");
-    $row = $status->fetch_row();
-    $active int = $row[0];
-    return $active;
+function transaction_active(mysqli $db): int
+{
+	$status mysqli_result = $db->query("SELECT @@in_transaction");
+	$row = $status->fetch_row();
+	$active int = $row[0];
+	return $active;
 }
 
-function save_on_two_connections(mysqli $db, AppData $outer_data, mysqli $inner_db, AppData $inner_data): void {
-    q_transaction($db, function(OrmTransaction $outer) use ($outer_data, $inner_db, $inner_data): void {
-        $outer->db_save($outer_data);
-        q_transaction($inner_db, function(OrmTransaction $inner) use ($inner_data): void {
-            $inner->db_save($inner_data);
-        });
-    });
+function save_on_two_connections(mysqli $db, AppData $outer_data, mysqli $inner_db, AppData $inner_data): void
+{
+	q_transaction($db, function(OrmTransaction $outer) use ($outer_data, $inner_db, $inner_data): void {
+		$outer->db_save($outer_data);
+		q_transaction($inner_db, function(OrmTransaction $inner) use ($inner_data): void {
+			$inner->db_save($inner_data);
+		});
+	});
 }
 
-function independent_inner_failure(mysqli $db, string $socket, string $mode): void {
-    $inner_db = new mysqli("localhost", "root", "", "invoice_test", 0, $socket);
-    $outer_data = invoice_graph(1, 2);
-    $outer_invoice = $outer_data->Invoices[0];
-    $outer_invoice->Number = "Committed outer";
-    // Fail the second item batch, after the inner invoice and 500 items were written.
-    $inner_data = invoice_graph(1, 501);
-    $inner_invoice = $inner_data->Invoices[0];
-    $inner_invoice->Number = "Rejected inner";
-    $inner_invoice->Items[500]->Description = "reject-test-row";
-    if ($mode !== "--independent-inner-failure") {
-        $outer_invoice->Items[0]->Description = "Outer line 0";
-        $outer_invoice->Items[1]->Description = "Outer line 1";
-        try {
-            save_on_two_connections($db, $outer_data, $inner_db, $inner_data);
-        } catch (Exception $e) {
-            if (transaction_active($db) !== 0 || transaction_active($inner_db) !== 0) {
-                throw new Exception("Uncaught inner failure left a transaction open");
-            }
-            if ($outer_invoice->Id !== null || $inner_invoice->Id !== null) {
-                throw new Exception("Uncaught inner failure published an invoice Id");
-            }
-            if ($mode !== "--retry-inner-failure" || !str_contains($e->get_message(), "reject_description")) { throw $e; }
-            $inner_invoice->Items[500]->Description = "Corrected inner line 500";
-            save_on_two_connections($db, $outer_data, $inner_db, $inner_data);
-            $outer_id int = $outer_invoice->Id;
-            $inner_id int = $inner_invoice->Id;
-            echo (string)$outer_id, "\n", (string)$inner_id, "\n";
-            return;
-        }
-        throw new Exception("Expected the inner item error to escape the outer transaction");
-    }
-    q_transaction($db, function(OrmTransaction $outer) use ($db, $outer_data, $inner_db, $inner_data): void {
-        $outer->db_save($outer_data);
-        try {
-            q_transaction($inner_db, function(OrmTransaction $inner) use ($inner_data): void {
-                $inner->db_save($inner_data);
-            });
-        } catch (Exception $e) {
-            if (!str_contains($e->get_message(), "reject_description")) { throw $e; }
-            if (transaction_active($inner_db) !== 0 || transaction_active($db) !== 1) { throw new Exception("Unexpected transaction state after inner failure"); }
-            return;
-        }
-        throw new Exception("Expected the inner item batch to fail");
-    });
-    if ($inner_invoice->Id !== null) { throw new Exception("Failed inner save published an Id"); }
-    $id int = $outer_invoice->Id;
-    echo (string)$id, "\n";
+function independent_inner_failure(mysqli $db, string $socket, string $mode): void
+{
+	$inner_db = new mysqli("localhost", "root", "", "invoice_test", 0, $socket);
+	$outer_data = invoice_graph(1, 2);
+	$outer_invoice = $outer_data->Invoices[0];
+	$outer_invoice->Number = "Committed outer";
+	// Fail the second item batch, after the inner invoice and 500 items were written.
+	$inner_data = invoice_graph(1, 501);
+	$inner_invoice = $inner_data->Invoices[0];
+	$inner_invoice->Number = "Rejected inner";
+	$inner_invoice->Items[500]->Description = "reject-test-row";
+	if ($mode !== "--independent-inner-failure") {
+		$outer_invoice->Items[0]->Description = "Outer line 0";
+		$outer_invoice->Items[1]->Description = "Outer line 1";
+		try {
+			save_on_two_connections($db, $outer_data, $inner_db, $inner_data);
+		} catch (Exception $e) {
+			if (transaction_active($db) !== 0 || transaction_active($inner_db) !== 0) {
+				throw new Exception("Uncaught inner failure left a transaction open");
+			}
+			if ($outer_invoice->Id !== null || $inner_invoice->Id !== null) {
+				throw new Exception("Uncaught inner failure published an invoice Id");
+			}
+			if ($mode !== "--retry-inner-failure" || !str_contains($e->get_message(), "reject_description")) { throw $e; }
+			$inner_invoice->Items[500]->Description = "Corrected inner line 500";
+			save_on_two_connections($db, $outer_data, $inner_db, $inner_data);
+			$outer_id int = $outer_invoice->Id;
+			$inner_id int = $inner_invoice->Id;
+			echo (string)$outer_id, "\n", (string)$inner_id, "\n";
+			return;
+		}
+		throw new Exception("Expected the inner item error to escape the outer transaction");
+	}
+	q_transaction($db, function(OrmTransaction $outer) use ($db, $outer_data, $inner_db, $inner_data): void {
+		$outer->db_save($outer_data);
+		try {
+			q_transaction($inner_db, function(OrmTransaction $inner) use ($inner_data): void {
+				$inner->db_save($inner_data);
+			});
+		} catch (Exception $e) {
+			if (!str_contains($e->get_message(), "reject_description")) { throw $e; }
+			if (transaction_active($inner_db) !== 0 || transaction_active($db) !== 1) { throw new Exception("Unexpected transaction state after inner failure"); }
+			return;
+		}
+		throw new Exception("Expected the inner item batch to fail");
+	});
+	if ($inner_invoice->Id !== null) { throw new Exception("Failed inner save published an Id"); }
+	$id int = $outer_invoice->Id;
+	echo (string)$id, "\n";
 }
 
-function authored_invoice_save(mysqli $db): void {
-    $graph = new AuthoredApp();
-    $invoice = new AuthoredInvoice();
-    $invoice->Number = "Reflected";
-    $invoice->CustomerName = "Authored graph";
-    $line = new AuthoredInvoiceItem();
-    $line->Description = "Authored item";
-    $line->Quantity = 2.125;
-    $line->UnitPrice = 19.9876;
-    $invoice->Items[] = $line;
-    $note = new AuthoredDeliveryNote();
-    $note->Text = "Authored note";
-    $invoice->DeliveryNote = $note;
-    $recipient = new AuthoredCustomer();
-    $recipient->Id = 1;
-    $invoice->Recipients[] = $recipient;
-    $graph->Invoices[] = $invoice;
-    $failed = false;
-    try {
-        q_transaction($db, function(OrmTransaction $tx) use ($graph, $invoice): void {
-            $tx->db_save($graph);
-            if ($invoice->Id !== null) { throw new Exception("Published an uncommitted Id"); }
-            $tx->db_save($graph);
-        });
-    } catch (Exception $e) { $failed = str_contains($e->get_message(), "distinct unsaved"); }
-    if (!$failed || $invoice->Id !== null) { throw new Exception("Generated rollback failed"); }
-    Orm::db_save($db, $graph);
-    $id int = $invoice->Id;
-    echo (string)$id, "\n";
+function authored_invoice_save(mysqli $db): void
+{
+	$graph = new AuthoredApp();
+	$invoice = new AuthoredInvoice();
+	$invoice->Number = "Reflected";
+	$invoice->CustomerName = "Authored graph";
+	$line = new AuthoredInvoiceItem();
+	$line->Description = "Authored item";
+	$line->Quantity = 2.125;
+	$line->UnitPrice = 19.9876;
+	$invoice->Items[] = $line;
+	$note = new AuthoredDeliveryNote();
+	$note->Text = "Authored note";
+	$invoice->DeliveryNote = $note;
+	$recipient = new AuthoredCustomer();
+	$recipient->Id = 1;
+	$invoice->Recipients[] = $recipient;
+	$graph->Invoices[] = $invoice;
+	$failed = false;
+	try {
+		q_transaction($db, function(OrmTransaction $tx) use ($graph, $invoice): void {
+			$tx->db_save($graph);
+			if ($invoice->Id !== null) { throw new Exception("Published an uncommitted Id"); }
+			$tx->db_save($graph);
+		});
+	} catch (Exception $e) { $failed = str_contains($e->get_message(), "distinct unsaved"); }
+	if (!$failed || $invoice->Id !== null) { throw new Exception("Generated rollback failed"); }
+	Orm::db_save($db, $graph);
+	$id int = $invoice->Id;
+	echo (string)$id, "\n";
 }
 
-function authored_item_retry(mysqli $db): void {
-    $app = new AuthoredApp();
-    for ($i = 0; $i < 2; $i += 1) {
-        $invoice = new AuthoredInvoice();
-        $invoice->Number = "Identity batch " . (string)$i;
-        $invoice->CustomerName = "Identity test";
-        for ($j = 0; $j < 251; $j += 1) {
-            $line = new AuthoredInvoiceItem();
-            $line->Description = (string)$j;
-            $line->Quantity = 1.0;
-            $invoice->Items[] = $line;
-        }
-        $app->Invoices[] = $invoice;
-    }
-    $failed = false;
-    try {
-        q_transaction($db, function(OrmTransaction $tx) use ($app): void {
-            $tx->db_save($app);
-            throw new Exception("rollback identity batch");
-        });
-    } catch (Exception $error) { $failed = $error->get_message() === "rollback identity batch"; }
-    if (!$failed) { throw new Exception("Expected rollback of authored identity batch"); }
-    foreach ($app->Invoices as $invoice) {
-        if ($invoice->Id !== null) { throw new Exception("Unexpected invoice identity after rollback"); }
-        foreach ($invoice->Items as $line) {
-            if ($line->Id !== null) { throw new Exception("Unexpected item identity after rollback"); }
-        }
-    }
-    Orm::db_save($db, $app);
-    foreach ($app->Invoices as $invoice) {
-        foreach ($invoice->Items as $line) {
-            $id int = $line->Id;
-            $line->set_Description($line->Description . "/" . (string)$id);
-        }
-    }
-    Orm::db_save($db, $app);
+function authored_item_retry(mysqli $db): void
+{
+	$app = new AuthoredApp();
+	for ($i = 0; $i < 2; $i += 1) {
+		$invoice = new AuthoredInvoice();
+		$invoice->Number = "Identity batch " . (string)$i;
+		$invoice->CustomerName = "Identity test";
+		for ($j = 0; $j < 251; $j += 1) {
+			$line = new AuthoredInvoiceItem();
+			$line->Description = (string)$j;
+			$line->Quantity = 1.0;
+			$invoice->Items[] = $line;
+		}
+		$app->Invoices[] = $invoice;
+	}
+	$failed = false;
+	try {
+		q_transaction($db, function(OrmTransaction $tx) use ($app): void {
+			$tx->db_save($app);
+			throw new Exception("rollback identity batch");
+		});
+	} catch (Exception $error) { $failed = $error->get_message() === "rollback identity batch"; }
+	if (!$failed) { throw new Exception("Expected rollback of authored identity batch"); }
+	foreach ($app->Invoices as $invoice) {
+		if ($invoice->Id !== null) { throw new Exception("Unexpected invoice identity after rollback"); }
+		foreach ($invoice->Items as $line) {
+			if ($line->Id !== null) { throw new Exception("Unexpected item identity after rollback"); }
+		}
+	}
+	Orm::db_save($db, $app);
+	foreach ($app->Invoices as $invoice) {
+		foreach ($invoice->Items as $line) {
+			$id int = $line->Id;
+			$line->set_Description($line->Description . "/" . (string)$id);
+		}
+	}
+	Orm::db_save($db, $app);
 }
-function authored_merge(mysqli $db, int $id, int $item_id, string $scenario): void {
-    $graph = new AuthoredApp();
-    $invoice = new AuthoredInvoice();
-    $invoice->Id = $id;
-    $invoice->set_Number("Merged");
-    $invoice->set_IssueDate(null);
-    $line = new AuthoredInvoiceItem();
-    $line->Id = $item_id;
-    $line->set_Quantity(4.5);
-    if ($scenario === "required") { $line->set_Quantity(null); }
-    $added = new AuthoredInvoiceItem();
-    $added->Description = "Merge addition";
-    $added->Quantity = 3.0;
-    $invoice->Items = [$line, $added];
-    $graph->Invoices[] = $invoice;
-    if ($scenario === "last-write") {
-        $note = new AuthoredDeliveryNote();
-        $note->set_Text("rejected merge note");
-        $invoice->set_DeliveryNote($note);
-    }
-    if ($scenario === "late") {
-        $recipient = new AuthoredCustomer();
-        $recipient->Id = 2147483647;
-        $invoice->Recipients[] = $recipient;
-    }
-    try {
-        q_transaction($db, function(OrmTransaction $tx) use ($graph, $added): void {
-            $tx->db_save($graph);
-            if ($added->Id !== null) { throw new Exception("Published an uncommitted item Id"); }
-        });
-    } catch (Exception $error) {
-        if ($added->Id !== null) { throw new Exception("Published a rolled back item Id"); }
-        throw $error;
-    }
-    $new_id int = $added->Id;
-    Orm::db_save($db, $graph);
-    echo (string)$new_id, "\n";
+function authored_merge(mysqli $db, int $id, int $item_id, string $scenario): void
+{
+	$graph = new AuthoredApp();
+	$invoice = new AuthoredInvoice();
+	$invoice->Id = $id;
+	$invoice->set_Number("Merged");
+	$invoice->set_IssueDate(null);
+	$line = new AuthoredInvoiceItem();
+	$line->Id = $item_id;
+	$line->set_Quantity(4.5);
+	if ($scenario === "required") { $line->set_Quantity(null); }
+	$added = new AuthoredInvoiceItem();
+	$added->Description = "Merge addition";
+	$added->Quantity = 3.0;
+	$invoice->Items = [$line, $added];
+	$graph->Invoices[] = $invoice;
+	if ($scenario === "last-write") {
+		$note = new AuthoredDeliveryNote();
+		$note->set_Text("rejected merge note");
+		$invoice->set_DeliveryNote($note);
+	}
+	if ($scenario === "late") {
+		$recipient = new AuthoredCustomer();
+		$recipient->Id = 2147483647;
+		$invoice->Recipients[] = $recipient;
+	}
+	try {
+		q_transaction($db, function(OrmTransaction $tx) use ($graph, $added): void {
+			$tx->db_save($graph);
+			if ($added->Id !== null) { throw new Exception("Published an uncommitted item Id"); }
+		});
+	} catch (Exception $error) {
+		if ($added->Id !== null) { throw new Exception("Published a rolled back item Id"); }
+		throw $error;
+	}
+	$new_id int = $added->Id;
+	Orm::db_save($db, $graph);
+	echo (string)$new_id, "\n";
 }
 
-function verify_occurrence_binders(): void {
-    $types = reflected_invoice_models("Omi\\OpenM3\\InvoiceProject");
-    $app = $types["App"];
-    $app->properties["OtherInvoices"] = $app->properties["Invoices"];
-    $app->required_overrides["Invoices.Items.Quantity"] = true;
-    $app->required_overrides["OtherInvoices.Items.Quantity"] = false;
-    $mapping = new StorageMapping($types, "App");
-    $model = new InvoiceWriteModel($mapping);
-    $alternate = new InvoiceItemResolvedScalars($mapping->occurrences["App.OtherInvoices.Items"]);
-    $batch = new InvoiceInsertBatch($model->item->table, InvoiceItemWriteFields::columns($model->item->owner_column));
-    $authored = new AuthoredInvoiceItem();
-    $authored->Description = "Optional quantity";
-    InvoiceItemWriteFields::bind_authored($authored, $alternate, $batch);
-    $missing = false;
-    try { InvoiceItemWriteFields::bind_authored($authored, $model->item_scalars, $batch); }
-    catch (Exception $e) {
-        if ($e->get_message() !== "Missing App.Invoices.Items.Quantity") { throw $e; }
-        $missing = true;
-    }
-    if (!$missing) { throw new Exception("Authored item ignored the required quantity"); }
-    $item = new InvoiceItemData("Optional quantity");
-    $item->bind_fields($alternate, $batch);
-    try { $item->bind_fields($model->item_scalars, $batch); }
-    catch (Exception $e) {
-        if ($e->get_message() === "Missing App.Invoices.Items.Quantity") { return; }
-        throw $e;
-    }
-    throw new Exception("Expected occurrence-specific quantity validation");
+function verify_occurrence_binders(): void
+{
+	$types = reflected_invoice_models("Omi\\OpenM3\\InvoiceProject");
+	$app = $types["App"];
+	$app->properties["OtherInvoices"] = $app->properties["Invoices"];
+	$app->required_overrides["Invoices.Items.Quantity"] = true;
+	$app->required_overrides["OtherInvoices.Items.Quantity"] = false;
+	$mapping = new StorageMapping($types, "App");
+	$model = new InvoiceWriteModel($mapping);
+	$alternate = new InvoiceItemResolvedScalars($mapping->occurrences["App.OtherInvoices.Items"]);
+	$batch = new InvoiceInsertBatch($model->item->table, InvoiceItemWriteFields::columns($model->item->owner_column));
+	$authored = new AuthoredInvoiceItem();
+	$authored->Description = "Optional quantity";
+	InvoiceItemWriteFields::bind_authored($authored, $alternate, $batch);
+	$missing = false;
+	try { InvoiceItemWriteFields::bind_authored($authored, $model->item_scalars, $batch); }
+	catch (Exception $e) {
+		if ($e->get_message() !== "Missing App.Invoices.Items.Quantity") { throw $e; }
+		$missing = true;
+	}
+	if (!$missing) { throw new Exception("Authored item ignored the required quantity"); }
+	$item = new InvoiceItemData("Optional quantity");
+	$item->bind_fields($alternate, $batch);
+	try { $item->bind_fields($model->item_scalars, $batch); }
+	catch (Exception $e) {
+		if ($e->get_message() === "Missing App.Invoices.Items.Quantity") { return; }
+		throw $e;
+	}
+	throw new Exception("Expected occurrence-specific quantity validation");
 }
 
 $args = cli_arguments();
 $socket string = $args[1];
 $db = new mysqli("localhost", "root", "", "invoice_test", 0, $socket);
 try {
-    if ($db->connect_errno !== 0) { throw new Exception($db->connect_error); }
-    if (count($args) === 2) { verify_occurrence_binders(); }
-    $schema = InvoiceWriteModel::get()->schema;
-    if (count($args) === 3 && $args[2] === "--authored-graph") {
-        authored_invoice_save($db);
-        return 0;
-    }
-    if (count($args) === 3 && $args[2] === "--identity-retry") { authored_item_retry($db); return 0; }
-    if (count($args) === 6 && $args[2] === "--merge") {
-        authored_merge($db, (int)$args[3], (int)$args[4], $args[5]);
-        return 0;
-    }
-    if (count($args) === 4 && $args[2] === "--delete-authored") {
-        $record = new AuthoredInvoice();
-        $record->Id = (int)$args[3];
-        Orm::db_delete_records($db, [$record]);
-        return 0;
-    }
-    if (count($args) === 3 && $args[2] === "--delete-shared-customer") {
-        Orm::db_delete($db, $schema, "Customers", [2]);
-        return 0;
-    }
-    if (count($args) === 6 && $args[2] === "--edit-recipients") {
-        $patch = new AppData();
-        $patch->RecipientEdits[] = new InvoiceRecipientEdit((int)$args[3], [(int)$args[4]], [(int)$args[5]]);
-        Orm::db_save($db, $patch);
-        return 0;
-    }
-    if (count($args) === 7 && $args[2] === "--edit-items") {
-        $item_edit = new InvoiceItemEdit((int)$args[3]);
-        $item_edit->remove[] = (int)$args[4];
-        $change = new InvoiceItemPatch((int)$args[5]);
-        $change->set_field("Description", "Revised line");
-        $change->set_field("UnitPrice", null);
-        $item_edit->update[] = $change;
-        $added = new InvoiceItemData($args[6]);
-        $added->Quantity = "2.5000";
-        $item_edit->add[] = $added;
-        $changes = new AppData();
-        $changes->ItemEdits[] = $item_edit;
-        Orm::db_save($db, $changes);
-        return 0;
-    }
-    if (count($args) === 5 && $args[2] === "--set-note") {
-        $changes = new AppData();
-        $changes->set_delivery_note((int)$args[3], $args[4]);
-        Orm::db_save($db, $changes);
-        return 0;
-    }
-    if (count($args) === 4 && $args[2] === "--remove-note") {
-        $changes = new AppData();
-        $changes->remove_delivery_note((int)$args[3]);
-        Orm::db_save($db, $changes);
-        return 0;
-    }
-    if (count($args) === 7 && $args[2] === "--edit-invoice") {
-        $owner = (int)$args[3];
-        $changes = new AppData();
-        $changes->set_invoice_number($owner, "INV-revised");
-        $changes->RecipientEdits[] = new InvoiceRecipientEdit($owner, [1], [3]);
-        $items = new InvoiceItemEdit($owner);
-        $items->remove[] = (int)$args[4];
-        $line = new InvoiceItemPatch((int)$args[5]);
-        $line->set_field("Quantity", "7.5000");
-        $items->update[] = $line;
-        $added = new InvoiceItemData("Combined edit line");
-        $added->Quantity = "1.0000";
-        $items->add[] = $added;
-        $changes->ItemEdits[] = $items;
-        $changes->set_delivery_note($owner, $args[6]);
-        Orm::db_save($db, $changes);
-        return 0;
-    }
-    if (count($args) === 3 && $args[2] === "--mixed-save") { mixed_invoice_save($db); return 0; }
-    if (count($args) === 3 && $args[2] === "--grouped-saves") { grouped_invoice_saves($db); return 0; }
-    if (count($args) === 5 && $args[2] === "--grouped-delete") {
-        grouped_invoice_delete($db, $schema, (int)$args[3], $args[4] === "rollback");
-        return 0;
-    }
-    if (count($args) === 4 && $args[2] === "--caught-delete-failure") {
-        $limited = new mysqli("localhost", "child_delete", "", "invoice_test", 0, $socket);
-        caught_delete_failure($limited, $schema, (int)$args[3]);
-        return 0;
-    }
-    if (count($args) === 3 && $args[2] === "--nested-groups") {
-        nested_invoice_groups($db);
-        return 0;
-    }
-    if (count($args) === 3 && $args[2] === "--independent-groups") {
-        independent_nested_groups($db, $socket);
-        return 0;
-    }
-    if (count($args) === 3 && ($args[2] === "--independent-inner-failure" || $args[2] === "--propagate-inner-failure" || $args[2] === "--retry-inner-failure")) {
-        independent_inner_failure($db, $socket, $args[2]);
-        return 0;
-    }
-    if (count($args) === 3 && $args[2] === "--missing-authored-quantity") {
-        $graph = new AuthoredApp();
-        $invoice = new AuthoredInvoice();
-        $invoice->Number = "Late validation";
-        $invoice->CustomerName = "Authored graph";
-        for ($i = 0; $i <= 500; $i++) {
-            $line = new AuthoredInvoiceItem();
-            $line->Description = "Late validation";
-            if ($i < 500) { $line->Quantity = 1.0; }
-            $invoice->Items[] = $line;
-        }
-        $graph->Invoices[] = $invoice;
-        try { Orm::db_save($db, $graph); }
-        catch (Exception $e) {
-            if ($invoice->Id !== null || transaction_active($db) !== 0) { throw new Exception("Incomplete rollback"); }
-            throw $e;
-        }
-        return 0;
-    }
-    if (count($args) === 3 && $args[2] === "--missing-quantity") {
-        $batch = invoice_graph(1, 500);
-        $parent = $batch->Invoices[0];
-        $parent->Items[] = new InvoiceItemData("No quantity");
-        try { Orm::db_save($db, $batch); }
-        catch (Exception $e) {
-            if ($parent->Id !== null || transaction_active($db) !== 0) { throw new Exception("Incomplete rollback"); }
-            throw $e;
-        }
-        $id int = $parent->Id;
-        echo (string)$id, "\n";
-        return 0;
-    }
-    $alias = invoice_graph(1, 0);
-    $alias->Invoices[] = $alias->Invoices[0];
-    $duplicate_rejected = false;
-    try { Orm::db_save($db, $alias); }
-    catch (Exception $e) { $duplicate_rejected = str_contains($e->get_message(), "distinct unsaved"); }
-    if (!$duplicate_rejected) { throw new Exception("Duplicate invoice accepted"); }
+	if ($db->connect_errno !== 0) { throw new Exception($db->connect_error); }
+	if (count($args) === 2) { verify_occurrence_binders(); }
+	$schema = InvoiceWriteModel::get()->schema;
+	if (count($args) === 3 && $args[2] === "--authored-graph") {
+		authored_invoice_save($db);
+		return 0;
+	}
+	if (count($args) === 3 && $args[2] === "--identity-retry") { authored_item_retry($db); return 0; }
+	if (count($args) === 6 && $args[2] === "--merge") {
+		authored_merge($db, (int)$args[3], (int)$args[4], $args[5]);
+		return 0;
+	}
+	if (count($args) === 4 && $args[2] === "--delete-authored") {
+		$record = new AuthoredInvoice();
+		$record->Id = (int)$args[3];
+		Orm::db_delete_records($db, [$record]);
+		return 0;
+	}
+	if (count($args) === 3 && $args[2] === "--delete-shared-customer") {
+		Orm::db_delete($db, $schema, "Customers", [2]);
+		return 0;
+	}
+	if (count($args) === 6 && $args[2] === "--edit-recipients") {
+		$patch = new AppData();
+		$patch->RecipientEdits[] = new InvoiceRecipientEdit((int)$args[3], [(int)$args[4]], [(int)$args[5]]);
+		Orm::db_save($db, $patch);
+		return 0;
+	}
+	if (count($args) === 7 && $args[2] === "--edit-items") {
+		$item_edit = new InvoiceItemEdit((int)$args[3]);
+		$item_edit->remove[] = (int)$args[4];
+		$change = new InvoiceItemPatch((int)$args[5]);
+		$change->set_field("Description", "Revised line");
+		$change->set_field("UnitPrice", null);
+		$item_edit->update[] = $change;
+		$added = new InvoiceItemData($args[6]);
+		$added->Quantity = "2.5000";
+		$item_edit->add[] = $added;
+		$changes = new AppData();
+		$changes->ItemEdits[] = $item_edit;
+		Orm::db_save($db, $changes);
+		return 0;
+	}
+	if (count($args) === 5 && $args[2] === "--set-note") {
+		$changes = new AppData();
+		$changes->set_delivery_note((int)$args[3], $args[4]);
+		Orm::db_save($db, $changes);
+		return 0;
+	}
+	if (count($args) === 4 && $args[2] === "--remove-note") {
+		$changes = new AppData();
+		$changes->remove_delivery_note((int)$args[3]);
+		Orm::db_save($db, $changes);
+		return 0;
+	}
+	if (count($args) === 7 && $args[2] === "--edit-invoice") {
+		$owner = (int)$args[3];
+		$changes = new AppData();
+		$changes->set_invoice_number($owner, "INV-revised");
+		$changes->RecipientEdits[] = new InvoiceRecipientEdit($owner, [1], [3]);
+		$items = new InvoiceItemEdit($owner);
+		$items->remove[] = (int)$args[4];
+		$line = new InvoiceItemPatch((int)$args[5]);
+		$line->set_field("Quantity", "7.5000");
+		$items->update[] = $line;
+		$added = new InvoiceItemData("Combined edit line");
+		$added->Quantity = "1.0000";
+		$items->add[] = $added;
+		$changes->ItemEdits[] = $items;
+		$changes->set_delivery_note($owner, $args[6]);
+		Orm::db_save($db, $changes);
+		return 0;
+	}
+	if (count($args) === 3 && $args[2] === "--mixed-save") { mixed_invoice_save($db); return 0; }
+	if (count($args) === 3 && $args[2] === "--grouped-saves") { grouped_invoice_saves($db); return 0; }
+	if (count($args) === 5 && $args[2] === "--grouped-delete") {
+		grouped_invoice_delete($db, $schema, (int)$args[3], $args[4] === "rollback");
+		return 0;
+	}
+	if (count($args) === 4 && $args[2] === "--caught-delete-failure") {
+		$limited = new mysqli("localhost", "child_delete", "", "invoice_test", 0, $socket);
+		caught_delete_failure($limited, $schema, (int)$args[3]);
+		return 0;
+	}
+	if (count($args) === 3 && $args[2] === "--nested-groups") {
+		nested_invoice_groups($db);
+		return 0;
+	}
+	if (count($args) === 3 && $args[2] === "--independent-groups") {
+		independent_nested_groups($db, $socket);
+		return 0;
+	}
+	if (count($args) === 3 && ($args[2] === "--independent-inner-failure" || $args[2] === "--propagate-inner-failure" || $args[2] === "--retry-inner-failure")) {
+		independent_inner_failure($db, $socket, $args[2]);
+		return 0;
+	}
+	if (count($args) === 3 && $args[2] === "--missing-authored-quantity") {
+		$graph = new AuthoredApp();
+		$invoice = new AuthoredInvoice();
+		$invoice->Number = "Late validation";
+		$invoice->CustomerName = "Authored graph";
+		for ($i = 0; $i <= 500; $i++) {
+			$line = new AuthoredInvoiceItem();
+			$line->Description = "Late validation";
+			if ($i < 500) { $line->Quantity = 1.0; }
+			$invoice->Items[] = $line;
+		}
+		$graph->Invoices[] = $invoice;
+		try { Orm::db_save($db, $graph); }
+		catch (Exception $e) {
+			if ($invoice->Id !== null || transaction_active($db) !== 0) { throw new Exception("Incomplete rollback"); }
+			throw $e;
+		}
+		return 0;
+	}
+	if (count($args) === 3 && $args[2] === "--missing-quantity") {
+		$batch = invoice_graph(1, 500);
+		$parent = $batch->Invoices[0];
+		$parent->Items[] = new InvoiceItemData("No quantity");
+		try { Orm::db_save($db, $batch); }
+		catch (Exception $e) {
+			if ($parent->Id !== null || transaction_active($db) !== 0) { throw new Exception("Incomplete rollback"); }
+			throw $e;
+		}
+		$id int = $parent->Id;
+		echo (string)$id, "\n";
+		return 0;
+	}
+	$alias = invoice_graph(1, 0);
+	$alias->Invoices[] = $alias->Invoices[0];
+	$duplicate_rejected = false;
+	try { Orm::db_save($db, $alias); }
+	catch (Exception $e) { $duplicate_rejected = str_contains($e->get_message(), "distinct unsaved"); }
+	if (!$duplicate_rejected) { throw new Exception("Duplicate invoice accepted"); }
 
-    $db->begin_transaction();
-    $nested_rejected = false;
-    try { Orm::db_save($db, invoice_graph(1, 0)); }
-    catch (Exception $e) { $nested_rejected = str_contains($e->get_message(), "idle autocommit"); }
-    if (!$nested_rejected) { throw new Exception("Nested transaction accepted"); }
-    $db->rollback();
-    $bad = invoice_graph(1, 501);
-    $bad->Invoices[0]->Items[500]->Description = "reject-test-row";
-    $failed = false;
-    try { Orm::db_save($db, $bad); }
-    catch (Exception $error) {
-        $failed = str_contains($error->get_message(), "reject_description");
-        if (!$failed) { throw $error; }
-    }
-    if (!$failed || $bad->Invoices[0]->Id !== null) { throw new Exception("Rollback published an Id"); }
-    $counts mysqli_result = $db->query("SELECT (SELECT COUNT(*) FROM Invoices), (SELECT COUNT(*) FROM InvoiceItems)");
-    $row = $counts->fetch_row();
-    $parents int = $row[0];
-    $items int = $row[1];
-    if ($parents !== 0 || $items !== 0) { throw new Exception("Rollback left rows"); }
+	$db->begin_transaction();
+	$nested_rejected = false;
+	try { Orm::db_save($db, invoice_graph(1, 0)); }
+	catch (Exception $e) { $nested_rejected = str_contains($e->get_message(), "idle autocommit"); }
+	if (!$nested_rejected) { throw new Exception("Nested transaction accepted"); }
+	$db->rollback();
+	$bad = invoice_graph(1, 501);
+	$bad->Invoices[0]->Items[500]->Description = "reject-test-row";
+	$failed = false;
+	try { Orm::db_save($db, $bad); }
+	catch (Exception $error) {
+		$failed = str_contains($error->get_message(), "reject_description");
+		if (!$failed) { throw $error; }
+	}
+	if (!$failed || $bad->Invoices[0]->Id !== null) { throw new Exception("Rollback published an Id"); }
+	$counts mysqli_result = $db->query("SELECT (SELECT COUNT(*) FROM Invoices), (SELECT COUNT(*) FROM InvoiceItems)");
+	$row = $counts->fetch_row();
+	$parents int = $row[0];
+	$items int = $row[1];
+	if ($parents !== 0 || $items !== 0) { throw new Exception("Rollback left rows"); }
 
-    $missing = invoice_graph(1, 1);
-    $missing_invoice = $missing->Invoices[0];
-    $missing_invoice->DeliveryNote = new DeliveryNoteData("should roll back");
-    $missing_invoice->RecipientIds = [999];
-    $rejected = false;
-    try { Orm::db_save($db, $missing); }
-    catch (Exception $e) { $rejected = str_contains($e->get_message(), "Unknown Customer"); }
-    if (!$rejected || $missing->Invoices[0]->Id !== null) { throw new Exception("Unknown recipient accepted"); }
+	$missing = invoice_graph(1, 1);
+	$missing_invoice = $missing->Invoices[0];
+	$missing_invoice->DeliveryNote = new DeliveryNoteData("should roll back");
+	$missing_invoice->RecipientIds = [999];
+	$rejected = false;
+	try { Orm::db_save($db, $missing); }
+	catch (Exception $e) { $rejected = str_contains($e->get_message(), "Unknown Customer"); }
+	if (!$rejected || $missing->Invoices[0]->Id !== null) { throw new Exception("Unknown recipient accepted"); }
 
-    $data = invoice_graph(100, 3);
-    $first = $data->Invoices[0];
-    $second = $data->Invoices[1];
-    $first->RecipientIds = [1, 2];
-    $first->DeliveryNote = new DeliveryNoteData("Reception");
-    $second->RecipientIds = [2];
-    Orm::db_save($db, $data);
-    $rows mysqli_result = $db->query("SELECT p.Id, p.CustomerName, c.Description, CAST(c.Quantity AS CHAR), c.UnitPrice FROM Invoices p JOIN InvoiceItems c ON c.InvoiceId=p.Id ORDER BY p.Id,c.Id");
-    if ($rows->num_rows !== 300) { throw new Exception("Expected 300 item rows"); }
-    foreach ($data->Invoices as $invoice) {
-        foreach ($invoice->Items as $item) {
-            $record = $rows->fetch_row();
-            $id int = $record[0];
-            $customer string = $record[1];
-            $description string = $record[2];
-            $quantity string = $record[3];
-            if ($invoice->Id !== $id || $customer !== $invoice->CustomerName || $description !== $item->Description
-                || $quantity !== "1.2500" || $record[4] !== null) { throw new Exception("Owner or value mismatch"); }
-        }
-    }
-    $doomed = invoice_graph(2, 2);
-    foreach ($doomed->Invoices as $target) {
-        $target->RecipientIds = [2];
-        $target->DeliveryNote = new DeliveryNoteData("Test delete");
-    }
-    Orm::db_save($db, $doomed);
-    $id int = $doomed->Invoices[0]->Id;
-    $restricted = new mysqli("localhost", "child_delete", "", "invoice_test", 0, $socket);
-    $denied = false;
-    try { Orm::db_delete($restricted, $schema, "Invoices", [$id]); }
-    catch (Exception $e) { $denied = str_contains($e->get_message(), "Delete Invoices:"); }
-    if (!$denied) { throw new Exception("Expected parent DELETE denial"); }
-    $sql_id = (string)$id;
-    $check mysqli_result = $db->query("SELECT (SELECT COUNT(*) FROM InvoiceItems WHERE InvoiceId=$sql_id), (SELECT COUNT(*) FROM InvoiceDeliveryNotes WHERE Id=$sql_id), (SELECT COUNT(*) FROM InvoiceRecipients WHERE InvoiceId=$sql_id)");
-    $restored = $check->fetch_row();
-    $lines int = $restored[0];
-    $notes int = $restored[1];
-    $links int = $restored[2];
-    if ($lines !== 2 || $notes !== 1 || $links !== 1) { throw new Exception("Partial cascade survived rollback"); }
+	$data = invoice_graph(100, 3);
+	$first = $data->Invoices[0];
+	$second = $data->Invoices[1];
+	$first->RecipientIds = [1, 2];
+	$first->DeliveryNote = new DeliveryNoteData("Reception");
+	$second->RecipientIds = [2];
+	Orm::db_save($db, $data);
+	$rows mysqli_result = $db->query("SELECT p.Id, p.CustomerName, c.Description, CAST(c.Quantity AS CHAR), c.UnitPrice FROM Invoices p JOIN InvoiceItems c ON c.InvoiceId=p.Id ORDER BY p.Id,c.Id");
+	if ($rows->num_rows !== 300) { throw new Exception("Expected 300 item rows"); }
+	foreach ($data->Invoices as $invoice) {
+		foreach ($invoice->Items as $item) {
+			$record = $rows->fetch_row();
+			$id int = $record[0];
+			$customer string = $record[1];
+			$description string = $record[2];
+			$quantity string = $record[3];
+			if ($invoice->Id !== $id || $customer !== $invoice->CustomerName || $description !== $item->Description
+				|| $quantity !== "1.2500" || $record[4] !== null) { throw new Exception("Owner or value mismatch"); }
+		}
+	}
+	$doomed = invoice_graph(2, 2);
+	foreach ($doomed->Invoices as $target) {
+		$target->RecipientIds = [2];
+		$target->DeliveryNote = new DeliveryNoteData("Test delete");
+	}
+	Orm::db_save($db, $doomed);
+	$id int = $doomed->Invoices[0]->Id;
+	$restricted = new mysqli("localhost", "child_delete", "", "invoice_test", 0, $socket);
+	$denied = false;
+	try { Orm::db_delete($restricted, $schema, "Invoices", [$id]); }
+	catch (Exception $e) { $denied = str_contains($e->get_message(), "Delete Invoices:"); }
+	if (!$denied) { throw new Exception("Expected parent DELETE denial"); }
+	$sql_id = (string)$id;
+	$check mysqli_result = $db->query("SELECT (SELECT COUNT(*) FROM InvoiceItems WHERE InvoiceId=$sql_id), (SELECT COUNT(*) FROM InvoiceDeliveryNotes WHERE Id=$sql_id), (SELECT COUNT(*) FROM InvoiceRecipients WHERE InvoiceId=$sql_id)");
+	$restored = $check->fetch_row();
+	$lines int = $restored[0];
+	$notes int = $restored[1];
+	$links int = $restored[2];
+	if ($lines !== 2 || $notes !== 1 || $links !== 1) { throw new Exception("Partial cascade survived rollback"); }
 
-    Orm::db_delete($db, $schema, "Invoices", [$id, $id]);
-    $remaining int = $doomed->Invoices[1]->Id;
-    $other_id = (string)$remaining;
-    $after mysqli_result = $db->query("SELECT (SELECT COUNT(*) FROM Invoices WHERE Id=$sql_id), (SELECT COUNT(*) FROM InvoiceItems WHERE InvoiceId=$sql_id), (SELECT COUNT(*) FROM InvoiceItems WHERE InvoiceId=$other_id), (SELECT COUNT(*) FROM InvoiceRecipients WHERE InvoiceId=$other_id)");
-    $counts_after = $after->fetch_row();
-    $removed int = $counts_after[0];
-    $removed_items int = $counts_after[1];
-    $kept_items int = $counts_after[2];
-    $kept_links int = $counts_after[3];
-    if ($removed !== 0 || $removed_items !== 0 || $kept_items !== 2 || $kept_links !== 1) { throw new Exception("Incorrect ID-based cascade"); }
-    // Includes the already deleted row. Object deletion uses only persistent IDs.
-    Orm::db_delete_objects($db, $schema, "Invoices", $doomed->Invoices);
-    echo "Verified explicit delete by ID and invoice object, selective cascade and transaction rollback.\n";
-    echo "Verified 100 caller IDs, 300 item owners and rollback after 500 child inserts.\n";
+	Orm::db_delete($db, $schema, "Invoices", [$id, $id]);
+	$remaining int = $doomed->Invoices[1]->Id;
+	$other_id = (string)$remaining;
+	$after mysqli_result = $db->query("SELECT (SELECT COUNT(*) FROM Invoices WHERE Id=$sql_id), (SELECT COUNT(*) FROM InvoiceItems WHERE InvoiceId=$sql_id), (SELECT COUNT(*) FROM InvoiceItems WHERE InvoiceId=$other_id), (SELECT COUNT(*) FROM InvoiceRecipients WHERE InvoiceId=$other_id)");
+	$counts_after = $after->fetch_row();
+	$removed int = $counts_after[0];
+	$removed_items int = $counts_after[1];
+	$kept_items int = $counts_after[2];
+	$kept_links int = $counts_after[3];
+	if ($removed !== 0 || $removed_items !== 0 || $kept_items !== 2 || $kept_links !== 1) { throw new Exception("Incorrect ID-based cascade"); }
+	// Includes the already deleted row. Object deletion uses only persistent IDs.
+	Orm::db_delete_objects($db, $schema, "Invoices", $doomed->Invoices);
+	echo "Verified explicit delete by ID and invoice object, selective cascade and transaction rollback.\n";
+	echo "Verified 100 caller IDs, 300 item owners and rollback after 500 child inserts.\n";
 } catch (Exception $e) {
-    echo $e->get_message(), "\n";
-    return 1;
+	echo $e->get_message(), "\n";
+	return 1;
 }
 return 0;

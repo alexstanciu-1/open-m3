@@ -4,123 +4,141 @@ use Omi\OpenM3\InvoiceProject\Invoice as AuthoredInvoice;
 
 // Invoice sample. DECIMAL values are bound as text to retain precision.
 class InvoiceItemData extends InvoiceItemWriteFields {
-    public function __construct(string $description) {
-        $this->Description = $description;
-    }
+	public function __construct(string $description)
+	{
+		$this->Description = $description;
+	}
 }
 
 class DeliveryNoteData extends DeliveryNoteWriteFields {
-    public function __construct(string $text) { $this->Text = $text; }
+	public function __construct(string $text)
+	{
+		$this->Text = $text;
+	}
 }
 
 class InvoiceData extends InvoiceWriteFields {
-    public ?int $Id;
-    public ?AuthoredInvoice $source;
-    private bool $in_create_list = false;
-    public vector<int> $RecipientIds;
-    public ?DeliveryNoteData $DeliveryNote;
-    public vector<InvoiceItemData> $Items;
+	public ?int $Id;
+	public ?AuthoredInvoice $source;
+	private bool $in_create_list = false;
+	public vector<int> $RecipientIds;
+	public ?DeliveryNoteData $DeliveryNote;
+	public vector<InvoiceItemData> $Items;
 
-    public function __construct(string $number, string $customer) {
-        $this->Number = $number;
-        $this->CustomerName = $customer;
-        $this->Items = [];
-        $this->RecipientIds = [];
-    }
+	public function __construct(string $number, string $customer)
+	{
+		$this->Number = $number;
+		$this->CustomerName = $customer;
+		$this->Items = [];
+		$this->RecipientIds = [];
+	}
 
-    public function claim_create_slot(): bool {
-        if ($this->in_create_list || $this->Id !== null) { return false; }
-        $source = $this->source;
-        if ($source !== null && !$source->orm_claim_insert()) { return false; }
-        $this->in_create_list = true;
-        return true;
-    }
+	public function claim_create_slot(): bool
+	{
+		if ($this->in_create_list || $this->Id !== null) { return false; }
+		$source = $this->source;
+		if ($source !== null && !$source->orm_claim_insert()) { return false; }
+		$this->in_create_list = true;
+		return true;
+	}
 
-    public function release_create_slot(): void {
-        $source = $this->source;
-        if ($source !== null) { $source->orm_finish_insert($this->Id); }
-        $this->in_create_list = false;
-    }
+	public function release_create_slot(): void
+	{
+		$source = $this->source;
+		if ($source !== null) { $source->orm_finish_insert($this->Id); }
+		$this->in_create_list = false;
+	}
 }
 
 // An explicit delta also works when the caller has not loaded all recipients.
 class InvoiceRecipientEdit {
-    public int $invoice_id;
-    public vector<int> $remove;
-    public vector<int> $add;
+	public int $invoice_id;
+	public vector<int> $remove;
+	public vector<int> $add;
 
-    public function __construct(int $invoice_id, vector<int> $remove, vector<int> $add) {
-        $this->invoice_id = $invoice_id;
-        $this->remove = $remove;
-        $this->add = $add;
-    }
+	public function __construct(int $invoice_id, vector<int> $remove, vector<int> $add)
+	{
+		$this->invoice_id = $invoice_id;
+		$this->remove = $remove;
+		$this->add = $add;
+	}
 }
 
 class DeliveryNoteEdit {
-    public ?string $text;
-    public function __construct(?string $text) { $this->text = $text; }
+	public ?string $text;
+	public function __construct(?string $text)
+	{
+		$this->text = $text;
+	}
 }
 
 class AppData implements AppRoot {
-    public ?AuthoredApp $graph;
-    public hash<string,int> $InvoiceNumbers;
-    public hash<DeliveryNoteEdit,int> $DeliveryNoteEdits;
+	public ?AuthoredApp $graph;
+	public hash<string,int> $InvoiceNumbers;
+	public hash<DeliveryNoteEdit,int> $DeliveryNoteEdits;
 
-    public function set_invoice_number(int $invoice_id, string $number): void {
-        $this->InvoiceNumbers[$invoice_id] = $number;
-    }
+	public function set_invoice_number(int $invoice_id, string $number): void
+	{
+		$this->InvoiceNumbers[$invoice_id] = $number;
+	}
 
-    public function set_delivery_note(int $invoice_id, string $text): void {
-        $this->DeliveryNoteEdits[$invoice_id] = new DeliveryNoteEdit($text);
-    }
+	public function set_delivery_note(int $invoice_id, string $text): void
+	{
+		$this->DeliveryNoteEdits[$invoice_id] = new DeliveryNoteEdit($text);
+	}
 
-    public function remove_delivery_note(int $invoice_id): void {
-        $this->DeliveryNoteEdits[$invoice_id] = new DeliveryNoteEdit(null);
-    }
+	public function remove_delivery_note(int $invoice_id): void
+	{
+		$this->DeliveryNoteEdits[$invoice_id] = new DeliveryNoteEdit(null);
+	}
 
-    public vector<InvoiceItemEdit> $ItemEdits;
-    public vector<InvoiceRecipientEdit> $RecipientEdits;
-    public vector<InvoiceData> $Invoices;
+	public vector<InvoiceItemEdit> $ItemEdits;
+	public vector<InvoiceRecipientEdit> $RecipientEdits;
+	public vector<InvoiceData> $Invoices;
 
-    public function __construct() {
-        $this->Invoices = [];
-        $this->InvoiceNumbers = [];
-        $this->RecipientEdits = [];
-        $this->ItemEdits = [];
-        $this->DeliveryNoteEdits = [];
-    }
+	public function __construct()
+	{
+		$this->Invoices = [];
+		$this->InvoiceNumbers = [];
+		$this->RecipientEdits = [];
+		$this->ItemEdits = [];
+		$this->DeliveryNoteEdits = [];
+	}
 }
 
 // Full generated records supply create values. Existing-row patches carry their
 // supplied fields separately so an absent property or collection stays untouched.
-function invoice_decimal_text(?float $value): ?string {
-    if ($value === null) { return null; }
-    $number float = $value;
-    return (string)$number;
+function invoice_decimal_text(?float $value): ?string
+{
+	if ($value === null) { return null; }
+	$number float = $value;
+	return (string)$number;
 }
 
-function invoice_integer_text(?int $value): ?string {
-    if ($value === null) { return null; }
-    $number int = $value;
-    return (string)$number;
+function invoice_integer_text(?int $value): ?string
+{
+	if ($value === null) { return null; }
+	$number int = $value;
+	return (string)$number;
 }
 
-function invoice_create_input(AuthoredInvoice $record): InvoiceData {
-    if ($record->Id !== null) { throw new Exception("Expected an unsaved App.Invoices record"); }
-    $invoice = new InvoiceData($record->Number, $record->CustomerName);
-    $invoice->source = $record;
-    $invoice->copy_fields($record);
-    foreach ($record->Recipients as $recipient) {
-        $id = $recipient->Id;
-        if ($id === null) { throw new Exception("Missing App.Invoices.Recipients.Id"); }
-        $invoice->RecipientIds[] = $id;
-    }
-    $note = $record->DeliveryNote;
-    if ($note !== null) {
-        if ($note->Id !== null) { throw new Exception("Expected a new note at App.Invoices.DeliveryNote"); }
-        $delivery = new DeliveryNoteData($note->Text);
-        $delivery->copy_fields($note);
-        $invoice->DeliveryNote = $delivery;
-    }
-    return $invoice;
+function invoice_create_input(AuthoredInvoice $record): InvoiceData
+{
+	if ($record->Id !== null) { throw new Exception("Expected an unsaved App.Invoices record"); }
+	$invoice = new InvoiceData($record->Number, $record->CustomerName);
+	$invoice->source = $record;
+	$invoice->copy_fields($record);
+	foreach ($record->Recipients as $recipient) {
+		$id = $recipient->Id;
+		if ($id === null) { throw new Exception("Missing App.Invoices.Recipients.Id"); }
+		$invoice->RecipientIds[] = $id;
+	}
+	$note = $record->DeliveryNote;
+	if ($note !== null) {
+		if ($note->Id !== null) { throw new Exception("Expected a new note at App.Invoices.DeliveryNote"); }
+		$delivery = new DeliveryNoteData($note->Text);
+		$delivery->copy_fields($note);
+		$invoice->DeliveryNote = $delivery;
+	}
+	return $invoice;
 }

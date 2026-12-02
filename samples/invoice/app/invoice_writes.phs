@@ -4,576 +4,614 @@ use Omi\OpenM3\InvoiceProject\Invoice as AuthoredInvoice;
 use Omi\OpenM3\InvoiceProject\InvoiceItem as AuthoredInvoiceItem;
 
 function execute_create_batch(SaveStatements $statements, string $table, vector<string> $columns,
-    string $row_types, int $rows, dynamic $bindings, string $on_duplicate = ""): void {
-    $statements->execute(insert_batch_sql($table, $columns, $rows, $on_duplicate),
-        str_repeat($row_types, $rows), $bindings, "Insert $table");
+	string $row_types, int $rows, dynamic $bindings, string $on_duplicate = ""): void
+{
+	$statements->execute(insert_batch_sql($table, $columns, $rows, $on_duplicate),
+		str_repeat($row_types, $rows), $bindings, "Insert $table");
 }
 
-function allocate_invoice_ids(mysqli $db, int $count): hash<int,int> {
-    $sequence = InvoiceWriteModel::get()->invoice->model->id_sequence;
-    if ($sequence === "") { throw new Exception("Missing Id sequence at App.Invoices"); }
-    $result = $db->query(allocation_sql($sequence, $count));
-    if ($db->errno !== 0) { throw new Exception("Allocate invoice IDs: " . $db->error); }
-    $rows mysqli_result = $result;
-    $ids hash<int,int> = [];
-    for ($i = 0; $i < $count; $i += 1) {
-        $row = $rows->fetch_row();
-        if ($row === null) { throw new Exception("Missing invoice allocation"); }
-        $slot int = $row[0];
-        $id int = $row[1];
-        if ($slot < 1 || $slot > $count || hash_contains($ids, $slot) || $id < 1 || $id > 2147483647) {
-            throw new Exception("Invalid invoice allocation");
-        }
-        $ids[$slot] = $id;
-    }
-    return $ids;
+function allocate_invoice_ids(mysqli $db, int $count): hash<int,int>
+{
+	$sequence = InvoiceWriteModel::get()->invoice->model->id_sequence;
+	if ($sequence === "") { throw new Exception("Missing Id sequence at App.Invoices"); }
+	$result = $db->query(allocation_sql($sequence, $count));
+	if ($db->errno !== 0) { throw new Exception("Allocate invoice IDs: " . $db->error); }
+	$rows mysqli_result = $result;
+	$ids hash<int,int> = [];
+	for ($i = 0; $i < $count; $i += 1) {
+		$row = $rows->fetch_row();
+		if ($row === null) { throw new Exception("Missing invoice allocation"); }
+		$slot int = $row[0];
+		$id int = $row[1];
+		if ($slot < 1 || $slot > $count || hash_contains($ids, $slot) || $id < 1 || $id > 2147483647) {
+			throw new Exception("Invalid invoice allocation");
+		}
+		$ids[$slot] = $id;
+	}
+	return $ids;
 }
 
-function resolved_text_binding(ResolvedProperty $field, ?string $value): dynamic {
-    if (!isset($value)) {
-        if ($field->required || $field->declaration->storage_notnull) { throw new Exception("Missing " . $field->path); }
-        return null;
-    }
-    $text string = $value;
-    return $text;
+function resolved_text_binding(ResolvedProperty $field, ?string $value): dynamic
+{
+	if (!isset($value)) {
+		if ($field->required || $field->declaration->storage_notnull) { throw new Exception("Missing " . $field->path); }
+		return null;
+	}
+	$text string = $value;
+	return $text;
 }
 
 // One buffer per table. Generated scalar binders append directly to its bindings.
 class InvoiceInsertBatch {
-    private string $table;
-    private vector<string> $columns;
-    private string $row_types;
-    private int $rows = 0;
-    public dynamic $values;
+	private string $table;
+	private vector<string> $columns;
+	private string $row_types;
+	private int $rows = 0;
+	public dynamic $values;
 
-    public function __construct(string $table, vector<string> $columns) {
-        $this->table = $table;
-        $this->columns = $columns;
-        $this->row_types = "i" . str_repeat("s", count($columns) - 1);
-        $this->values = [];
-    }
+	public function __construct(string $table, vector<string> $columns)
+	{
+		$this->table = $table;
+		$this->columns = $columns;
+		$this->row_types = "i" . str_repeat("s", count($columns) - 1);
+		$this->values = [];
+	}
 
-    public function finish_row(SaveStatements $statements): void {
-        $this->rows += 1;
-        if ($this->rows === 500) { $this->flush($statements); }
-    }
+	public function finish_row(SaveStatements $statements): void
+	{
+		$this->rows += 1;
+		if ($this->rows === 500) { $this->flush($statements); }
+	}
 
-    public function flush(SaveStatements $statements): void {
-        if ($this->rows === 0) { return; }
-        execute_create_batch($statements, $this->table, $this->columns, $this->row_types, $this->rows, $this->values);
-        $this->rows = 0;
-        $this->values = [];
-    }
+	public function flush(SaveStatements $statements): void
+	{
+		if ($this->rows === 0) { return; }
+		execute_create_batch($statements, $this->table, $this->columns, $this->row_types, $this->rows, $this->values);
+		$this->rows = 0;
+		$this->values = [];
+	}
 }
 
 class PendingAuthoredItems {
-    public vector<AuthoredInvoiceItem> $records;
-    public vector<int> $ids;
+	public vector<AuthoredInvoiceItem> $records;
+	public vector<int> $ids;
 
-    public function finish(bool $committed): void {
-        $index = 0;
-        foreach ($this->records as $record) {
-            if ($committed) { $record->orm_finish_insert($this->ids[$index]); }
-            else { $record->orm_finish_insert(null); }
-            $index += 1;
-        }
-    }
+	public function finish(bool $committed): void
+	{
+		$index = 0;
+		foreach ($this->records as $record) {
+			if ($committed) { $record->orm_finish_insert($this->ids[$index]); }
+			else { $record->orm_finish_insert(null); }
+			$index += 1;
+		}
+	}
 }
 
 // A plain multi-VALUES insert returns a row for each input tuple. Keep its exact
 // generated key rather than deriving child IDs from the first auto-increment.
 class AuthoredItemInserts {
-    private DatabaseTransaction $transaction;
-    private PendingAuthoredItems $pending;
-    private vector<int> $owners;
-    private InvoiceInsertBatch $batch;
+	private DatabaseTransaction $transaction;
+	private PendingAuthoredItems $pending;
+	private vector<int> $owners;
+	private InvoiceInsertBatch $batch;
 
-    public function __construct(DatabaseTransaction $transaction) {
-        $this->transaction = $transaction;
-        $model = InvoiceWriteModel::get();
-        $this->batch = new InvoiceInsertBatch($model->item->table, $model->item_columns);
-        $this->pending = new PendingAuthoredItems();
-        $this->owners = [];
-    }
+	public function __construct(DatabaseTransaction $transaction)
+	{
+		$this->transaction = $transaction;
+		$model = InvoiceWriteModel::get();
+		$this->batch = new InvoiceInsertBatch($model->item->table, $model->item_columns);
+		$this->pending = new PendingAuthoredItems();
+		$this->owners = [];
+	}
 
-    public function add(SaveStatements $statements, int $owner, AuthoredInvoiceItem $record): void {
-        if (!$record->orm_claim_insert()) { throw new Exception("Expected distinct new items at App.Invoices.Items"); }
-        $pending = $this->pending;
-        if (count($pending->records) === 0) {
-            $this->transaction->on_finish(function(bool $committed) use ($pending): void { $pending->finish($committed); });
-        }
-        $pending->records[] = $record;
-        $this->owners[] = $owner;
-        $this->batch->values[] = $owner;
-        InvoiceItemWriteFields::bind_authored($record, InvoiceWriteModel::get()->item_scalars, $this->batch);
-        if (count($this->owners) === 500) { $this->flush($statements); }
-    }
+	public function add(SaveStatements $statements, int $owner, AuthoredInvoiceItem $record): void
+	{
+		if (!$record->orm_claim_insert()) { throw new Exception("Expected distinct new items at App.Invoices.Items"); }
+		$pending = $this->pending;
+		if (count($pending->records) === 0) {
+			$this->transaction->on_finish(function(bool $committed) use ($pending): void { $pending->finish($committed); });
+		}
+		$pending->records[] = $record;
+		$this->owners[] = $owner;
+		$this->batch->values[] = $owner;
+		InvoiceItemWriteFields::bind_authored($record, InvoiceWriteModel::get()->item_scalars, $this->batch);
+		if (count($this->owners) === 500) { $this->flush($statements); }
+	}
 
-    public function flush(SaveStatements $statements): void {
-        $rows = count($this->owners);
-        if ($rows === 0) { return; }
-        $model = InvoiceWriteModel::get();
-        $columns = $model->item_columns;
-        $returning = " RETURNING " . mysql_identifier($model->item->identity) . ", " . mysql_identifier($model->item->owner_column);
-        $sql = insert_batch_sql($model->item->table, $columns, $rows, $returning);
-        $types = str_repeat("i" . str_repeat("s", count($columns) - 1), $rows);
-        $stmt = $statements->execute_statement($sql, $types, $this->batch->values, "Insert authored items");
-        $result = $stmt->get_result();
-        if (!$result) { throw new Exception("Missing generated item identities"); }
-        $returned mysqli_result = $result;
-        if ($returned->num_rows !== $rows) { throw new Exception("Incomplete generated item identities"); }
-        $previous_id = 0;
-        for ($i = 0; $i < $rows; $i += 1) {
-            $row = $returned->fetch_row();
-            $id int = $row[0];
-            $owner int = $row[1];
-            if ($id <= $previous_id || $owner !== $this->owners[$i]) { throw new Exception("Invalid generated item identity"); }
-            $previous_id = $id;
-            $this->pending->ids[] = $id;
-        }
-        $this->batch->values = [];
-        $this->owners = [];
-    }
+	public function flush(SaveStatements $statements): void
+	{
+		$rows = count($this->owners);
+		if ($rows === 0) { return; }
+		$model = InvoiceWriteModel::get();
+		$columns = $model->item_columns;
+		$returning = " RETURNING " . mysql_identifier($model->item->identity) . ", " . mysql_identifier($model->item->owner_column);
+		$sql = insert_batch_sql($model->item->table, $columns, $rows, $returning);
+		$types = str_repeat("i" . str_repeat("s", count($columns) - 1), $rows);
+		$stmt = $statements->execute_statement($sql, $types, $this->batch->values, "Insert authored items");
+		$result = $stmt->get_result();
+		if (!$result) { throw new Exception("Missing generated item identities"); }
+		$returned mysqli_result = $result;
+		if ($returned->num_rows !== $rows) { throw new Exception("Incomplete generated item identities"); }
+		$previous_id = 0;
+		for ($i = 0; $i < $rows; $i += 1) {
+			$row = $returned->fetch_row();
+			$id int = $row[0];
+			$owner int = $row[1];
+			if ($id <= $previous_id || $owner !== $this->owners[$i]) { throw new Exception("Invalid generated item identity"); }
+			$previous_id = $id;
+			$this->pending->ids[] = $id;
+		}
+		$this->batch->values = [];
+		$this->owners = [];
+	}
 }
 
-function insert_invoice_graph(SaveStatements $statements, vector<InvoiceData> $invoices, hash<int,int> $ids, AuthoredItemInserts $authored_items): void {
-    $model = InvoiceWriteModel::get();
-    $parents = new InvoiceInsertBatch($model->invoice->table, $model->invoice_columns);
-    $slot = 0;
-    foreach ($invoices as $invoice) {
-        $slot += 1;
-        $parents->values[] = $ids[$slot];
-        $invoice->bind_fields($model->invoice_scalars, $parents);
-        $parents->finish_row($statements);
-    }
-    $parents->flush($statements);
-    $items = new InvoiceInsertBatch($model->item->table, $model->item_columns);
-    $slot = 0;
-    foreach ($invoices as $invoice) {
-        $slot += 1;
-        $id = $ids[$slot];
-        foreach ($invoice->Items as $item) {
-            $items->values[] = $id;
-            $item->bind_fields($model->item_scalars, $items);
-            $items->finish_row($statements);
-        }
-        $source = $invoice->source;
-        if ($source !== null) {
-            foreach ($source->Items as $line) {
-                if ($line->Id !== null) { throw new Exception("Expected a new item at App.Invoices.Items"); }
-                $authored_items->add($statements, $id, $line);
-            }
-        }
-    }
-    $items->flush($statements);
+function insert_invoice_graph(SaveStatements $statements, vector<InvoiceData> $invoices, hash<int,int> $ids, AuthoredItemInserts $authored_items): void
+{
+	$model = InvoiceWriteModel::get();
+	$parents = new InvoiceInsertBatch($model->invoice->table, $model->invoice_columns);
+	$slot = 0;
+	foreach ($invoices as $invoice) {
+		$slot += 1;
+		$parents->values[] = $ids[$slot];
+		$invoice->bind_fields($model->invoice_scalars, $parents);
+		$parents->finish_row($statements);
+	}
+	$parents->flush($statements);
+	$items = new InvoiceInsertBatch($model->item->table, $model->item_columns);
+	$slot = 0;
+	foreach ($invoices as $invoice) {
+		$slot += 1;
+		$id = $ids[$slot];
+		foreach ($invoice->Items as $item) {
+			$items->values[] = $id;
+			$item->bind_fields($model->item_scalars, $items);
+			$items->finish_row($statements);
+		}
+		$source = $invoice->source;
+		if ($source !== null) {
+			foreach ($source->Items as $line) {
+				if ($line->Id !== null) { throw new Exception("Expected a new item at App.Invoices.Items"); }
+				$authored_items->add($statements, $id, $line);
+			}
+		}
+	}
+	$items->flush($statements);
 }
 
 // Hold a shared row lock on every existing customer through commit. The IN list
 // contains only decimal strings produced from typed integer IDs.
-function insert_recipients(SaveStatements $statements, hash<bool,int> $customers, int $rows, dynamic $values, bool $keep_existing = false): void {
-    $db = $statements->db();
-    $model = InvoiceWriteModel::get();
-    $keys vector<string> = [];
-    foreach ($customers as $key => $present) { $keys[] = (string)$key; }
-    $query = $db->query(reference_lock_sql($model->recipients->table, $keys));
-    if ($db->errno !== 0) { throw new Exception($db->error); }
-    $result mysqli_result = $query;
-    if ($result->num_rows !== count($keys)) { throw new Exception("Unknown Customer Id at App.Invoices.Recipients"); }
-    $target = mysql_identifier($model->recipients->target_column);
-    $columns vector<string> = [mysql_identifier($model->recipients->owner_column), $target];
-    $duplicate = "";
-    if ($keep_existing) { $duplicate = " ON DUPLICATE KEY UPDATE $target=VALUES($target)"; }
-    execute_create_batch($statements, $model->recipients->junction, $columns, "ii", $rows, $values, $duplicate);
+function insert_recipients(SaveStatements $statements, hash<bool,int> $customers, int $rows, dynamic $values, bool $keep_existing = false): void
+{
+	$db = $statements->db();
+	$model = InvoiceWriteModel::get();
+	$keys vector<string> = [];
+	foreach ($customers as $key => $present) { $keys[] = (string)$key; }
+	$query = $db->query(reference_lock_sql($model->recipients->table, $keys));
+	if ($db->errno !== 0) { throw new Exception($db->error); }
+	$result mysqli_result = $query;
+	if ($result->num_rows !== count($keys)) { throw new Exception("Unknown Customer Id at App.Invoices.Recipients"); }
+	$target = mysql_identifier($model->recipients->target_column);
+	$columns vector<string> = [mysql_identifier($model->recipients->owner_column), $target];
+	$duplicate = "";
+	if ($keep_existing) { $duplicate = " ON DUPLICATE KEY UPDATE $target=VALUES($target)"; }
+	execute_create_batch($statements, $model->recipients->junction, $columns, "ii", $rows, $values, $duplicate);
 }
 
-function insert_invoice_relations(SaveStatements $statements, vector<InvoiceData> $invoices, hash<int,int> $ids): void {
-    $model = InvoiceWriteModel::get();
-    $notes = new InvoiceInsertBatch($model->note->table, $model->note_columns);
-    $links dynamic = [];
-    $customers hash<bool,int> = [];
-    $link_count = 0;
-    $slot = 0;
-    foreach ($invoices as $invoice) {
-        $slot += 1;
-        $id = $ids[$slot];
-        $note = $invoice->DeliveryNote;
-        if ($note !== null) {
-            $notes->values[] = $id;
-            $note->bind_fields($model->note_scalars, $notes);
-            $notes->finish_row($statements);
-        }
-        foreach ($invoice->RecipientIds as $customer) {
-            $customers[$customer] = true;
-            $links[] = $id;
-            $links[] = $customer;
-            $link_count += 1;
-            if ($link_count === 500) {
-                insert_recipients($statements, $customers, $link_count, $links);
-                $customers = [];
-                $links = [];
-                $link_count = 0;
-            }
-        }
-    }
-    $notes->flush($statements);
-    if ($link_count > 0) { insert_recipients($statements, $customers, $link_count, $links); }
+function insert_invoice_relations(SaveStatements $statements, vector<InvoiceData> $invoices, hash<int,int> $ids): void
+{
+	$model = InvoiceWriteModel::get();
+	$notes = new InvoiceInsertBatch($model->note->table, $model->note_columns);
+	$links dynamic = [];
+	$customers hash<bool,int> = [];
+	$link_count = 0;
+	$slot = 0;
+	foreach ($invoices as $invoice) {
+		$slot += 1;
+		$id = $ids[$slot];
+		$note = $invoice->DeliveryNote;
+		if ($note !== null) {
+			$notes->values[] = $id;
+			$note->bind_fields($model->note_scalars, $notes);
+			$notes->finish_row($statements);
+		}
+		foreach ($invoice->RecipientIds as $customer) {
+			$customers[$customer] = true;
+			$links[] = $id;
+			$links[] = $customer;
+			$link_count += 1;
+			if ($link_count === 500) {
+				insert_recipients($statements, $customers, $link_count, $links);
+				$customers = [];
+				$links = [];
+				$link_count = 0;
+			}
+		}
+	}
+	$notes->flush($statements);
+	if ($link_count > 0) { insert_recipients($statements, $customers, $link_count, $links); }
 }
 
 
-function remove_recipient_links(mysqli $db, vector<string> $pairs): void {
-    $model = InvoiceWriteModel::get();
-    $sql = "DELETE FROM " . mysql_identifier($model->recipients->junction) . " WHERE (" . mysql_identifier($model->recipients->owner_column)
-        . "," . mysql_identifier($model->recipients->target_column) . ") IN (" . implode(",", $pairs) . ")";
-    $db->query($sql);
-    if ($db->errno !== 0) { throw new Exception("Remove invoice recipients: " . $db->error); }
+function remove_recipient_links(mysqli $db, vector<string> $pairs): void
+{
+	$model = InvoiceWriteModel::get();
+	$sql = "DELETE FROM " . mysql_identifier($model->recipients->junction) . " WHERE (" . mysql_identifier($model->recipients->owner_column)
+		. "," . mysql_identifier($model->recipients->target_column) . ") IN (" . implode(",", $pairs) . ")";
+	$db->query($sql);
+	if ($db->errno !== 0) { throw new Exception("Remove invoice recipients: " . $db->error); }
 }
 
-function lock_edit_invoices(mysqli $db, vector<string> $owners, string $operation): void {
-    $query = $db->query("SELECT Id FROM " . mysql_identifier(InvoiceWriteModel::get()->invoice->table) . " WHERE Id IN (" . implode(",", $owners) . ") ORDER BY Id FOR UPDATE");
-    if ($db->errno !== 0) { throw new Exception($db->error); }
-    $locked mysqli_result = $query;
-    if ($locked->num_rows !== count($owners)) { throw new Exception("Unknown invoice in $operation"); }
+function lock_edit_invoices(mysqli $db, vector<string> $owners, string $operation): void
+{
+	$query = $db->query("SELECT Id FROM " . mysql_identifier(InvoiceWriteModel::get()->invoice->table) . " WHERE Id IN (" . implode(",", $owners) . ") ORDER BY Id FOR UPDATE");
+	if ($db->errno !== 0) { throw new Exception($db->error); }
+	$locked mysqli_result = $query;
+	if ($locked->num_rows !== count($owners)) { throw new Exception("Unknown invoice in $operation"); }
 }
 
-function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice> $records, AppData $edits): void {
-    $db = $statements->db();
-    $model = InvoiceWriteModel::get();
-    $owners vector<string> = [];
-    foreach ($records as $record) {
-        $id int = $record->Id;
-        $owners[] = (string)$id;
-    }
-    lock_edit_invoices($db, $owners, "App.Invoices merge");
-    $note_ids vector<string> = [];
-    $groups hash<ScalarColumnUpdate,string> = [];
-    foreach ($records as $record) {
-        $id int = $record->Id;
-        foreach (InvoiceWriteFields::supplied($record) as $field => $entry) {
-            if (!hash_contains($groups, $field)) { $groups[$field] = new ScalarColumnUpdate(); }
-            $group = $groups[$field];
-            $group->cases[] = "WHEN " . (string)$id . " THEN ?";
-            $group->pairs[] = (string)$id;
-            $group->values[] = resolved_text_binding($model->invoice->fields[$field], $entry->value);
-        }
-        $items = new InvoiceItemEdit($id);
-        foreach ($record->Items as $line) {
-            $line_id = $line->Id;
-            if ($line_id !== null) {
-                InvoiceItemWriteFields::check_owner($line, $id);
-                $patch = new InvoiceItemPatch($line_id);
-                $patch->fields = InvoiceItemWriteFields::supplied($line);
-                $items->update[] = $patch;
-            }
-        }
-        if (count($items->update) > 0) { $edits->ItemEdits[] = $items; }
-        $recipients vector<int> = [];
-        foreach ($record->Recipients as $customer) {
-            $customer_id = $customer->Id;
-            if ($customer_id === null) { throw new Exception("Missing App.Invoices.Recipients.Id"); }
-            $recipients[] = $customer_id;
-        }
-        if (count($recipients) > 0) { $edits->RecipientEdits[] = new InvoiceRecipientEdit($id, [], $recipients); }
-        $note = $record->DeliveryNote;
-        if ($note !== null && $note->Id !== null) {
-            if ($note->Id !== $id) { throw new Exception("Incorrect owner at App.Invoices.DeliveryNote"); }
-            $note_ids[] = (string)$id;
-        }
-        if ($note !== null && (($note->Id === null && $record->orm_has("DeliveryNote")) || $note->orm_has("Text"))) {
-            $edits->set_delivery_note($id, $note->Text);
-        } else if ($note === null && $record->orm_has("DeliveryNote")) {
-            $edits->remove_delivery_note($id);
-        }
-    }
-    if (count($note_ids) > 0) {
-        $table = mysql_identifier($model->note->table);
-        $key = mysql_identifier($model->note->identity);
-        $query = $db->query("SELECT $key FROM $table WHERE $key IN (" . implode(",", $note_ids) . ") ORDER BY $key FOR UPDATE");
-        if ($db->errno !== 0) { throw new Exception($db->error); }
-        $locked mysqli_result = $query;
-        if ($locked->num_rows !== count($note_ids)) { throw new Exception("Missing App.Invoices.DeliveryNote"); }
-    }
-    foreach ($groups as $field => $group) { $group->flush($db, $model->invoice, $field); }
+function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice> $records, AppData $edits): void
+{
+	$db = $statements->db();
+	$model = InvoiceWriteModel::get();
+	$owners vector<string> = [];
+	foreach ($records as $record) {
+		$id int = $record->Id;
+		$owners[] = (string)$id;
+	}
+	lock_edit_invoices($db, $owners, "App.Invoices merge");
+	$note_ids vector<string> = [];
+	$groups hash<ScalarColumnUpdate,string> = [];
+	foreach ($records as $record) {
+		$id int = $record->Id;
+		foreach (InvoiceWriteFields::supplied($record) as $field => $entry) {
+			if (!hash_contains($groups, $field)) { $groups[$field] = new ScalarColumnUpdate(); }
+			$group = $groups[$field];
+			$group->cases[] = "WHEN " . (string)$id . " THEN ?";
+			$group->pairs[] = (string)$id;
+			$group->values[] = resolved_text_binding($model->invoice->fields[$field], $entry->value);
+		}
+		$items = new InvoiceItemEdit($id);
+		foreach ($record->Items as $line) {
+			$line_id = $line->Id;
+			if ($line_id !== null) {
+				InvoiceItemWriteFields::check_owner($line, $id);
+				$patch = new InvoiceItemPatch($line_id);
+				$patch->fields = InvoiceItemWriteFields::supplied($line);
+				$items->update[] = $patch;
+			}
+		}
+		if (count($items->update) > 0) { $edits->ItemEdits[] = $items; }
+		$recipients vector<int> = [];
+		foreach ($record->Recipients as $customer) {
+			$customer_id = $customer->Id;
+			if ($customer_id === null) { throw new Exception("Missing App.Invoices.Recipients.Id"); }
+			$recipients[] = $customer_id;
+		}
+		if (count($recipients) > 0) { $edits->RecipientEdits[] = new InvoiceRecipientEdit($id, [], $recipients); }
+		$note = $record->DeliveryNote;
+		if ($note !== null && $note->Id !== null) {
+			if ($note->Id !== $id) { throw new Exception("Incorrect owner at App.Invoices.DeliveryNote"); }
+			$note_ids[] = (string)$id;
+		}
+		if ($note !== null && (($note->Id === null && $record->orm_has("DeliveryNote")) || $note->orm_has("Text"))) {
+			$edits->set_delivery_note($id, $note->Text);
+		} else if ($note === null && $record->orm_has("DeliveryNote")) {
+			$edits->remove_delivery_note($id);
+		}
+	}
+	if (count($note_ids) > 0) {
+		$table = mysql_identifier($model->note->table);
+		$key = mysql_identifier($model->note->identity);
+		$query = $db->query("SELECT $key FROM $table WHERE $key IN (" . implode(",", $note_ids) . ") ORDER BY $key FOR UPDATE");
+		if ($db->errno !== 0) { throw new Exception($db->error); }
+		$locked mysqli_result = $query;
+		if ($locked->num_rows !== count($note_ids)) { throw new Exception("Missing App.Invoices.DeliveryNote"); }
+	}
+	foreach ($groups as $field => $group) { $group->flush($db, $model->invoice, $field); }
 }
 
-function apply_invoice_numbers(mysqli $db, hash<string,int> $numbers): void {
-    $owners vector<string> = [];
-    $cases vector<string> = [];
-    $values dynamic = [];
-    $processed = 0;
-    foreach ($numbers as $id => $number) {
-        if ($id < 1 || $id > 2147483647) { throw new Exception("Invalid invoice Id at App.Invoices.Number"); }
-        $key = (string)$id;
-        $owners[] = $key;
-        $cases[] = "WHEN $key THEN ?";
-        $values[] = $number;
-        $processed += 1;
-        if (count($owners) < 500 && $processed < count($numbers)) { continue; }
-        lock_edit_invoices($db, $owners, "invoice number edit");
-        $sql = "UPDATE " . mysql_identifier(InvoiceWriteModel::get()->invoice->table) . " SET `Number` = CASE Id " . implode(" ", $cases)
-            . " END WHERE Id IN (" . implode(",", $owners) . ")";
-        execute_bound_write($db, $sql, str_repeat("s", count($owners)), $values, "Update invoice numbers");
-        $owners = [];
-        $cases = [];
-        $values = [];
-    }
+function apply_invoice_numbers(mysqli $db, hash<string,int> $numbers): void
+{
+	$owners vector<string> = [];
+	$cases vector<string> = [];
+	$values dynamic = [];
+	$processed = 0;
+	foreach ($numbers as $id => $number) {
+		if ($id < 1 || $id > 2147483647) { throw new Exception("Invalid invoice Id at App.Invoices.Number"); }
+		$key = (string)$id;
+		$owners[] = $key;
+		$cases[] = "WHEN $key THEN ?";
+		$values[] = $number;
+		$processed += 1;
+		if (count($owners) < 500 && $processed < count($numbers)) { continue; }
+		lock_edit_invoices($db, $owners, "invoice number edit");
+		$sql = "UPDATE " . mysql_identifier(InvoiceWriteModel::get()->invoice->table) . " SET `Number` = CASE Id " . implode(" ", $cases)
+			. " END WHERE Id IN (" . implode(",", $owners) . ")";
+		execute_bound_write($db, $sql, str_repeat("s", count($owners)), $values, "Update invoice numbers");
+		$owners = [];
+		$cases = [];
+		$values = [];
+	}
 }
 
-function apply_delivery_note_edits(SaveStatements $statements, hash<DeliveryNoteEdit,int> $edits): void {
-    $db = $statements->db();
-    $owners vector<string> = [];
-    $removals vector<string> = [];
-    $model = InvoiceWriteModel::get();
-    $columns vector<string> = [mysql_identifier($model->note->owner_column), "`Text`"];
-    $values dynamic = [];
-    $writes = 0;
-    $processed = 0;
-    foreach ($edits as $id => $edit) {
-        if ($id < 1 || $id > 2147483647) { throw new Exception("Invalid invoice Id at App.Invoices.DeliveryNote"); }
-        $owners[] = (string)$id;
-        $text = $edit->text;
-        if (isset($text)) {
-            $value string = $text;
-            $values[] = $id;
-            $values[] = $value;
-            $writes += 1;
-        } else {
-            $removals[] = (string)$id;
-        }
-        $processed += 1;
-        if (count($owners) < 500 && $processed < count($edits)) { continue; }
-        lock_edit_invoices($db, $owners, "delivery note edit");
-        if (count($removals) > 0) {
-            $db->query("DELETE FROM " . mysql_identifier($model->note->table) . " WHERE " . mysql_identifier($model->note->owner_column) . " IN (" . implode(",", $removals) . ")");
-            if ($db->errno !== 0) { throw new Exception("Remove delivery notes: " . $db->error); }
-        }
-        if ($writes > 0) {
-            $sql = insert_batch_sql($model->note->table, $columns, $writes, " ON DUPLICATE KEY UPDATE `Text`=VALUES(`Text`)");
-            $statements->execute($sql, str_repeat("is", $writes), $values, "Save delivery notes");
-        }
-        $owners = [];
-        $removals = [];
-        $values = [];
-        $writes = 0;
-    }
+function apply_delivery_note_edits(SaveStatements $statements, hash<DeliveryNoteEdit,int> $edits): void
+{
+	$db = $statements->db();
+	$owners vector<string> = [];
+	$removals vector<string> = [];
+	$model = InvoiceWriteModel::get();
+	$columns vector<string> = [mysql_identifier($model->note->owner_column), "`Text`"];
+	$values dynamic = [];
+	$writes = 0;
+	$processed = 0;
+	foreach ($edits as $id => $edit) {
+		if ($id < 1 || $id > 2147483647) { throw new Exception("Invalid invoice Id at App.Invoices.DeliveryNote"); }
+		$owners[] = (string)$id;
+		$text = $edit->text;
+		if (isset($text)) {
+			$value string = $text;
+			$values[] = $id;
+			$values[] = $value;
+			$writes += 1;
+		} else {
+			$removals[] = (string)$id;
+		}
+		$processed += 1;
+		if (count($owners) < 500 && $processed < count($edits)) { continue; }
+		lock_edit_invoices($db, $owners, "delivery note edit");
+		if (count($removals) > 0) {
+			$db->query("DELETE FROM " . mysql_identifier($model->note->table) . " WHERE " . mysql_identifier($model->note->owner_column) . " IN (" . implode(",", $removals) . ")");
+			if ($db->errno !== 0) { throw new Exception("Remove delivery notes: " . $db->error); }
+		}
+		if ($writes > 0) {
+			$sql = insert_batch_sql($model->note->table, $columns, $writes, " ON DUPLICATE KEY UPDATE `Text`=VALUES(`Text`)");
+			$statements->execute($sql, str_repeat("is", $writes), $values, "Save delivery notes");
+		}
+		$owners = [];
+		$removals = [];
+		$values = [];
+		$writes = 0;
+	}
 }
 
-function update_recipient_batch(SaveStatements $statements, vector<InvoiceRecipientEdit> $edits): void {
-    $db = $statements->db();
-    $owners vector<string> = [];
-    foreach ($edits as $edit) { $owners[] = (string)$edit->invoice_id; }
-    lock_edit_invoices($db, $owners, "recipient edit");
+function update_recipient_batch(SaveStatements $statements, vector<InvoiceRecipientEdit> $edits): void
+{
+	$db = $statements->db();
+	$owners vector<string> = [];
+	foreach ($edits as $edit) { $owners[] = (string)$edit->invoice_id; }
+	lock_edit_invoices($db, $owners, "recipient edit");
 
-    $pairs vector<string> = [];
-    $customers hash<bool,int> = [];
-    $bindings dynamic = [];
-    $rows = 0;
-    foreach ($edits as $edit) {
-        $removed hash<bool,int> = [];
-        foreach ($edit->remove as $id) {
-            if ($id < 1 || $id > 2147483647) { throw new Exception("Invalid recipient Id"); }
-            $removed[$id] = true;
-            $pairs[] = "(" . (string)$edit->invoice_id . "," . (string)$id . ")";
-            if (count($pairs) === 500) { remove_recipient_links($db, $pairs); $pairs = []; }
-        }
-        foreach ($edit->add as $id) {
-            if ($id < 1 || $id > 2147483647 || hash_contains($removed, $id)) { throw new Exception("Invalid or conflicting recipient Id"); }
-            $customers[$id] = true;
-            $bindings[] = $edit->invoice_id;
-            $bindings[] = $id;
-            $rows += 1;
-            if ($rows === 500) {
-                insert_recipients($statements, $customers, $rows, $bindings, true);
-                $bindings = [];
-                $customers = [];
-                $rows = 0;
-            }
-        }
-    }
-    if (count($pairs) > 0) { remove_recipient_links($db, $pairs); }
-    if ($rows > 0) { insert_recipients($statements, $customers, $rows, $bindings, true); }
+	$pairs vector<string> = [];
+	$customers hash<bool,int> = [];
+	$bindings dynamic = [];
+	$rows = 0;
+	foreach ($edits as $edit) {
+		$removed hash<bool,int> = [];
+		foreach ($edit->remove as $id) {
+			if ($id < 1 || $id > 2147483647) { throw new Exception("Invalid recipient Id"); }
+			$removed[$id] = true;
+			$pairs[] = "(" . (string)$edit->invoice_id . "," . (string)$id . ")";
+			if (count($pairs) === 500) { remove_recipient_links($db, $pairs); $pairs = []; }
+		}
+		foreach ($edit->add as $id) {
+			if ($id < 1 || $id > 2147483647 || hash_contains($removed, $id)) { throw new Exception("Invalid or conflicting recipient Id"); }
+			$customers[$id] = true;
+			$bindings[] = $edit->invoice_id;
+			$bindings[] = $id;
+			$rows += 1;
+			if ($rows === 500) {
+				insert_recipients($statements, $customers, $rows, $bindings, true);
+				$bindings = [];
+				$customers = [];
+				$rows = 0;
+			}
+		}
+	}
+	if (count($pairs) > 0) { remove_recipient_links($db, $pairs); }
+	if ($rows > 0) { insert_recipients($statements, $customers, $rows, $bindings, true); }
 }
 
-function apply_recipient_edits(SaveStatements $statements, vector<InvoiceRecipientEdit> $edits): void {
-    $seen hash<bool,int> = [];
-    $batch vector<InvoiceRecipientEdit> = [];
-    foreach ($edits as $edit) {
-        $id = $edit->invoice_id;
-        if ($id < 1 || $id > 2147483647 || hash_contains($seen, $id)) { throw new Exception("Invalid or repeated invoice in recipient edits"); }
-        $seen[$id] = true;
-        $batch[] = $edit;
-        if (count($batch) === 500) { update_recipient_batch($statements, $batch); $batch = []; }
-    }
-    if (count($batch) > 0) { update_recipient_batch($statements, $batch); }
+function apply_recipient_edits(SaveStatements $statements, vector<InvoiceRecipientEdit> $edits): void
+{
+	$seen hash<bool,int> = [];
+	$batch vector<InvoiceRecipientEdit> = [];
+	foreach ($edits as $edit) {
+		$id = $edit->invoice_id;
+		if ($id < 1 || $id > 2147483647 || hash_contains($seen, $id)) { throw new Exception("Invalid or repeated invoice in recipient edits"); }
+		$seen[$id] = true;
+		$batch[] = $edit;
+		if (count($batch) === 500) { update_recipient_batch($statements, $batch); $batch = []; }
+	}
+	if (count($batch) > 0) { update_recipient_batch($statements, $batch); }
 }
 
-function invoice_delete_ids(Schema $schema, string $collection, vector<InvoiceData> $invoices): vector<int> {
-    if (!hash_contains($schema->roots, $collection)) { throw new Exception("Unknown top-level collection $collection"); }
-    $table = $schema->tables[$schema->roots[$collection]];
-    if ($table->model_name !== "Invoice") { throw new Exception("Expected invoice collection"); }
-    $ids vector<int> = [];
-    foreach ($invoices as $invoice) {
-        $id = $invoice->Id;
-        if (!isset($id)) { throw new Exception("Unsaved invoice at App.$collection"); }
-        $ids[] = $id;
-    }
-    return $ids;
+function invoice_delete_ids(Schema $schema, string $collection, vector<InvoiceData> $invoices): vector<int>
+{
+	if (!hash_contains($schema->roots, $collection)) { throw new Exception("Unknown top-level collection $collection"); }
+	$table = $schema->tables[$schema->roots[$collection]];
+	if ($table->model_name !== "Invoice") { throw new Exception("Expected invoice collection"); }
+	$ids vector<int> = [];
+	foreach ($invoices as $invoice) {
+		$id = $invoice->Id;
+		if (!isset($id)) { throw new Exception("Unsaved invoice at App.$collection"); }
+		$ids[] = $id;
+	}
+	return $ids;
 }
 
-function invoice_save_command(AppRoot $input): AppData {
-    if ($input instanceof AppData) { return object_cast($input, AppData::class); }
-    if (!($input instanceof AuthoredApp)) { throw new Exception("Expected the invoice App root"); }
-    $data = new AppData();
-    $data->graph = object_cast($input, AuthoredApp::class);
-    return $data;
+function invoice_save_command(AppRoot $input): AppData
+{
+	if ($input instanceof AppData) { return object_cast($input, AppData::class); }
+	if (!($input instanceof AuthoredApp)) { throw new Exception("Expected the invoice App root"); }
+	$data = new AppData();
+	$data->graph = object_cast($input, AuthoredApp::class);
+	return $data;
 }
 
 class Orm {
-    public static function db_delete(mysqli $connection, Schema $schema, string $collection, vector<int> $ids): void {
-        if (count($ids) === 0) {
-            if (!hash_contains($schema->roots, $collection)) { throw new Exception("Unknown top-level collection $collection"); }
-            return;
-        }
-        q_transaction($connection, function(OrmTransaction $tx) use ($schema, $collection, $ids): void {
-            $tx->db_delete($schema, $collection, $ids);
-        });
-    }
+	public static function db_delete(mysqli $connection, Schema $schema, string $collection, vector<int> $ids): void
+	{
+		if (count($ids) === 0) {
+			if (!hash_contains($schema->roots, $collection)) { throw new Exception("Unknown top-level collection $collection"); }
+			return;
+		}
+		q_transaction($connection, function(OrmTransaction $tx) use ($schema, $collection, $ids): void {
+			$tx->db_delete($schema, $collection, $ids);
+		});
+	}
 
-    public static function db_delete_objects(mysqli $connection, Schema $schema, string $collection, vector<InvoiceData> $invoices): void {
-        Orm::db_delete($connection, $schema, $collection, invoice_delete_ids($schema, $collection, $invoices));
-    }
+	public static function db_delete_objects(mysqli $connection, Schema $schema, string $collection, vector<InvoiceData> $invoices): void
+	{
+		Orm::db_delete($connection, $schema, $collection, invoice_delete_ids($schema, $collection, $invoices));
+	}
 
-    public static function db_delete_records(mysqli $connection, vector<AuthoredInvoice> $invoices): void {
-        q_transaction($connection, function(OrmTransaction $tx) use ($invoices): void {
-            $tx->db_delete_records($invoices);
-        });
-    }
+	public static function db_delete_records(mysqli $connection, vector<AuthoredInvoice> $invoices): void
+	{
+		q_transaction($connection, function(OrmTransaction $tx) use ($invoices): void {
+			$tx->db_delete_records($invoices);
+		});
+	}
 
-    public static function db_save(mysqli $connection, AppRoot $input): void {
-        if ($input instanceof AppData) {
-            $data = object_cast($input, AppData::class);
-            if ($data->graph === null && count($data->Invoices) === 0 && count($data->InvoiceNumbers) === 0
-                && count($data->RecipientEdits) === 0 && count($data->ItemEdits) === 0 && count($data->DeliveryNoteEdits) === 0) { return; }
-        }
-        q_transaction($connection, function(OrmTransaction $tx) use ($input): void {
-            $tx->db_save($input);
-        });
-    }
+	public static function db_save(mysqli $connection, AppRoot $input): void
+	{
+		if ($input instanceof AppData) {
+			$data = object_cast($input, AppData::class);
+			if ($data->graph === null && count($data->Invoices) === 0 && count($data->InvoiceNumbers) === 0
+				&& count($data->RecipientEdits) === 0 && count($data->ItemEdits) === 0 && count($data->DeliveryNoteEdits) === 0) { return; }
+		}
+		q_transaction($connection, function(OrmTransaction $tx) use ($input): void {
+			$tx->db_save($input);
+		});
+	}
 }
 
 // Identity publication is specific to the application's typed invoice objects.
 class PendingInvoices {
-    public vector<InvoiceData> $pending;
-    public vector<int> $allocated;
-    public function __construct() { $this->pending = []; $this->allocated = []; }
+	public vector<InvoiceData> $pending;
+	public vector<int> $allocated;
+	public function __construct()
+	{
+		$this->pending = []; $this->allocated = [];
+	}
 
-    public function finish(bool $committed): void {
-        $slot = 0;
-        foreach ($this->pending as $invoice) {
-            if ($committed) { $invoice->Id = $this->allocated[$slot]; }
-            $invoice->release_create_slot();
-            $slot += 1;
-        }
-        $this->pending = [];
-        $this->allocated = [];
-    }
+	public function finish(bool $committed): void
+	{
+		$slot = 0;
+		foreach ($this->pending as $invoice) {
+			if ($committed) { $invoice->Id = $this->allocated[$slot]; }
+			$invoice->release_create_slot();
+			$slot += 1;
+		}
+		$this->pending = [];
+		$this->allocated = [];
+	}
 }
 
 class OrmTransaction {
-    private DatabaseTransaction $transaction;
-    public function __construct(DatabaseTransaction $transaction) { $this->transaction = $transaction; }
+	private DatabaseTransaction $transaction;
+	public function __construct(DatabaseTransaction $transaction)
+	{
+		$this->transaction = $transaction;
+	}
 
-    public function db_delete(Schema $schema, string $collection, vector<int> $ids): void {
-        $this->transaction->execute(function(mysqli $db) use ($schema, $collection, $ids): void {
-            delete_graph_rows($db, $schema, $collection, $ids);
-        });
-    }
+	public function db_delete(Schema $schema, string $collection, vector<int> $ids): void
+	{
+		$this->transaction->execute(function(mysqli $db) use ($schema, $collection, $ids): void {
+			delete_graph_rows($db, $schema, $collection, $ids);
+		});
+	}
 
-    public function db_delete_objects(Schema $schema, string $collection, vector<InvoiceData> $invoices): void {
-        $this->transaction->execute(function(mysqli $db) use ($schema, $collection, $invoices): void {
-            delete_graph_rows($db, $schema, $collection, invoice_delete_ids($schema, $collection, $invoices));
-        });
-    }
+	public function db_delete_objects(Schema $schema, string $collection, vector<InvoiceData> $invoices): void
+	{
+		$this->transaction->execute(function(mysqli $db) use ($schema, $collection, $invoices): void {
+			delete_graph_rows($db, $schema, $collection, invoice_delete_ids($schema, $collection, $invoices));
+		});
+	}
 
-    public function db_delete_records(vector<AuthoredInvoice> $invoices): void {
-        $this->transaction->execute(function(mysqli $db) use ($invoices): void {
-            $ids vector<int> = [];
-            foreach ($invoices as $invoice) {
-                $id = $invoice->Id;
-                if ($id === null) { throw new Exception("Unsaved invoice at App.Invoices"); }
-                $ids[] = $id;
-            }
-            delete_graph_rows($db, InvoiceWriteModel::get()->schema, "Invoices", $ids);
-        });
-    }
+	public function db_delete_records(vector<AuthoredInvoice> $invoices): void
+	{
+		$this->transaction->execute(function(mysqli $db) use ($invoices): void {
+			$ids vector<int> = [];
+			foreach ($invoices as $invoice) {
+				$id = $invoice->Id;
+				if ($id === null) { throw new Exception("Unsaved invoice at App.Invoices"); }
+				$ids[] = $id;
+			}
+			delete_graph_rows($db, InvoiceWriteModel::get()->schema, "Invoices", $ids);
+		});
+	}
 
-    public function db_save(AppRoot $input): void {
-        $tx = $this->transaction;
-        $tx->execute(function(mysqli $db) use ($tx, $input): void {
-            $statements = new SaveStatements($db);
-            $data = invoice_save_command($input);
-            $invoices = $data->Invoices;
-            $graph = $data->graph;
-            $existing vector<AuthoredInvoice> = [];
-            $seen hash<bool,int> = [];
-            if ($graph !== null) {
-                if (count($graph->Customers) !== 0) { throw new Exception("Customer creates are unsupported at App.Customers"); }
-                foreach ($graph->Invoices as $record) {
-                    $id = $record->Id;
-                    if ($id === null) { $invoices[] = invoice_create_input($record); }
-                    else {
-                        $key int = $id;
-                        if ($key < 1 || $key > 2147483647 || hash_contains($seen, $key)) { throw new Exception("Invalid or repeated Id at App.Invoices"); }
-                        $seen[$key] = true;
-                        $existing[] = $record;
-                    }
-                }
-            }
-            $merge = new AppData();
-            $batch_records vector<AuthoredInvoice> = [];
-            foreach ($existing as $record) {
-                $batch_records[] = $record;
-                if (count($batch_records) === 500) {
-                    merge_invoice_batch($statements, $batch_records, $merge);
-                    $batch_records = [];
-                }
-            }
-            if (count($batch_records) > 0) { merge_invoice_batch($statements, $batch_records, $merge); }
-            apply_item_edits($statements, $merge->ItemEdits);
-            // Validate every supplied identity before a new row could acquire that ID.
-            $authored_items = new AuthoredItemInserts($tx);
-            foreach ($existing as $record) {
-                $id int = $record->Id;
-                foreach ($record->Items as $line) {
-                    if ($line->Id === null) { $authored_items->add($statements, $id, $line); }
-                }
-            }
-            $count = count($invoices);
-            if ($count > 0) {
-                $batch = new PendingInvoices();
-                $tx->on_finish(function(bool $committed) use ($batch): void { $batch->finish($committed); });
-                foreach ($invoices as $invoice) {
-                    if (!$invoice->claim_create_slot()) { throw new Exception("Create requires distinct unsaved invoices"); }
-                    $batch->pending[] = $invoice;
-                }
-                $ids = allocate_invoice_ids($db, $count);
-                insert_invoice_graph($statements, $invoices, $ids, $authored_items);
-                insert_invoice_relations($statements, $invoices, $ids);
-                for ($slot = 1; $slot <= $count; $slot += 1) { $batch->allocated[] = $ids[$slot]; }
-            }
-            $authored_items->flush($statements);
-            apply_recipient_edits($statements, $merge->RecipientEdits);
-            apply_delivery_note_edits($statements, $merge->DeliveryNoteEdits);
-            apply_invoice_numbers($db, $data->InvoiceNumbers);
-            apply_item_edits($statements, $data->ItemEdits);
-            apply_recipient_edits($statements, $data->RecipientEdits);
-            apply_delivery_note_edits($statements, $data->DeliveryNoteEdits);
-            $statements->close();
-        });
-    }
+	public function db_save(AppRoot $input): void
+	{
+		$tx = $this->transaction;
+		$tx->execute(function(mysqli $db) use ($tx, $input): void {
+			$statements = new SaveStatements($db);
+			$data = invoice_save_command($input);
+			$invoices = $data->Invoices;
+			$graph = $data->graph;
+			$existing vector<AuthoredInvoice> = [];
+			$seen hash<bool,int> = [];
+			if ($graph !== null) {
+				if (count($graph->Customers) !== 0) { throw new Exception("Customer creates are unsupported at App.Customers"); }
+				foreach ($graph->Invoices as $record) {
+					$id = $record->Id;
+					if ($id === null) { $invoices[] = invoice_create_input($record); }
+					else {
+						$key int = $id;
+						if ($key < 1 || $key > 2147483647 || hash_contains($seen, $key)) { throw new Exception("Invalid or repeated Id at App.Invoices"); }
+						$seen[$key] = true;
+						$existing[] = $record;
+					}
+				}
+			}
+			$merge = new AppData();
+			$batch_records vector<AuthoredInvoice> = [];
+			foreach ($existing as $record) {
+				$batch_records[] = $record;
+				if (count($batch_records) === 500) {
+					merge_invoice_batch($statements, $batch_records, $merge);
+					$batch_records = [];
+				}
+			}
+			if (count($batch_records) > 0) { merge_invoice_batch($statements, $batch_records, $merge); }
+			apply_item_edits($statements, $merge->ItemEdits);
+			// Validate every supplied identity before a new row could acquire that ID.
+			$authored_items = new AuthoredItemInserts($tx);
+			foreach ($existing as $record) {
+				$id int = $record->Id;
+				foreach ($record->Items as $line) {
+					if ($line->Id === null) { $authored_items->add($statements, $id, $line); }
+				}
+			}
+			$count = count($invoices);
+			if ($count > 0) {
+				$batch = new PendingInvoices();
+				$tx->on_finish(function(bool $committed) use ($batch): void { $batch->finish($committed); });
+				foreach ($invoices as $invoice) {
+					if (!$invoice->claim_create_slot()) { throw new Exception("Create requires distinct unsaved invoices"); }
+					$batch->pending[] = $invoice;
+				}
+				$ids = allocate_invoice_ids($db, $count);
+				insert_invoice_graph($statements, $invoices, $ids, $authored_items);
+				insert_invoice_relations($statements, $invoices, $ids);
+				for ($slot = 1; $slot <= $count; $slot += 1) { $batch->allocated[] = $ids[$slot]; }
+			}
+			$authored_items->flush($statements);
+			apply_recipient_edits($statements, $merge->RecipientEdits);
+			apply_delivery_note_edits($statements, $merge->DeliveryNoteEdits);
+			apply_invoice_numbers($db, $data->InvoiceNumbers);
+			apply_item_edits($statements, $data->ItemEdits);
+			apply_recipient_edits($statements, $data->RecipientEdits);
+			apply_delivery_note_edits($statements, $data->DeliveryNoteEdits);
+			$statements->close();
+		});
+	}
 }
 
-function q_transaction(mysqli $connection, function<void(OrmTransaction)> $callback): void {
-    DatabaseTransaction::run($connection, function(DatabaseTransaction $tx) use ($callback): void {
-        $callback(new OrmTransaction($tx));
-    });
+function q_transaction(mysqli $connection, function<void(OrmTransaction)> $callback): void
+{
+	DatabaseTransaction::run($connection, function(DatabaseTransaction $tx) use ($callback): void {
+		$callback(new OrmTransaction($tx));
+	});
 }

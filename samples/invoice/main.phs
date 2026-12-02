@@ -6,38 +6,38 @@ $sync = count($args) === 4 && $args[2] === "--sync";
 $write = count($args) === 4 && $args[2] === "--plan-writes";
 $sequence = (count($args) === 4 || count($args) === 5) && $args[2] === "--plan-sequence-writes";
 if (count($args) !== 2 && !$sql && !$sync && !$write && !$sequence && !$resolve) {
-    echo "usage: invoice NAMESPACE [--resolve PATH... | --sql | --sync SNAPSHOT.json | --plan-writes PAYLOAD.json | --plan-sequence-writes PAYLOAD.json [ALLOCATIONS.json]]\n";
-    return 2;
+	echo "usage: invoice NAMESPACE [--resolve PATH... | --sql | --sync SNAPSHOT.json | --plan-writes PAYLOAD.json | --plan-sequence-writes PAYLOAD.json [ALLOCATIONS.json]]\n";
+	return 2;
 }
 $model_namespace string = $args[1];
 try {
-    $types hash<ModelDefinition,string> = [];
-    if ($write || $sequence) { $types = reflected_invoice_models($model_namespace); }
-    else { $types = load_invoice_models($model_namespace); }
-    if ($resolve) {
-        for ($i = 3; $i < count($args); $i += 1) {
-            $field = resolve_model_path($types, $args[$i]);
-            $required = "false";
-            if ($field->required) { $required = "true"; }
-            echo $field->path, " -> ", $field->declaring_type, ".", $field->name, " ", $field->declaration->type, " required=", $required, "\n";
-        }
-        return 0;
-    }
-    $mapping = new StorageMapping($types, "App");
-    $schema = $mapping->schema;
-    if ($write || $sequence) {
-        $result_file = "";
-        if (count($args) === 5) { $result_file = $args[4]; }
-        echo invoice_write_plan(new InvoiceWriteModel($mapping), $args[3], $sequence, $result_file);
-    } else if ($sync) {
-        echo mysql_sync_preview($schema, $args[3]);
-    } else if ($sql) {
-        echo mysql_ddl($schema);
-    } else {
-        echo describe_schema($schema);
-    }
+	$types hash<ModelDefinition,string> = [];
+	if ($write || $sequence) { $types = reflected_invoice_models($model_namespace); }
+	else { $types = load_invoice_models($model_namespace); }
+	if ($resolve) {
+		for ($i = 3; $i < count($args); $i += 1) {
+			$field = resolve_model_path($types, $args[$i]);
+			$required = "false";
+			if ($field->required) { $required = "true"; }
+			echo $field->path, " -> ", $field->declaring_type, ".", $field->name, " ", $field->declaration->type, " required=", $required, "\n";
+		}
+		return 0;
+	}
+	$mapping = new StorageMapping($types, "App");
+	$schema = $mapping->schema;
+	if ($write || $sequence) {
+		$result_file = "";
+		if (count($args) === 5) { $result_file = $args[4]; }
+		echo invoice_write_plan(new InvoiceWriteModel($mapping), $args[3], $sequence, $result_file);
+	} else if ($sync) {
+		echo mysql_sync_preview($schema, $args[3]);
+	} else if ($sql) {
+		echo mysql_ddl($schema);
+	} else {
+		echo describe_schema($schema);
+	}
 } catch (Exception $e) {
-    echo $e->get_message(), "\n";
-    return 1;
+	echo $e->get_message(), "\n";
+	return 1;
 }
 return 0;

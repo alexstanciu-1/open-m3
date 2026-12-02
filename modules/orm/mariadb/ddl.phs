@@ -1,79 +1,88 @@
-function mysql_identifier(string $name): string {
-    return "`" . str_replace("`", "``", $name) . "`";
+function mysql_identifier(string $name): string
+{
+	return "`" . str_replace("`", "``", $name) . "`";
 }
 
-function mysql_column_definition(string $key, SchemaColumn $column): string {
-    $definition = mysql_identifier($key) . " " . $column->sql_type;
-    if ($column->not_null) { $definition .= " NOT NULL"; }
-    if ($column->auto_increment) { $definition .= " AUTO_INCREMENT"; }
-    if ($column->sequence !== "") { $definition .= " DEFAULT (NEXT VALUE FOR " . mysql_identifier($column->sequence) . ")"; }
-    return $definition;
+function mysql_column_definition(string $key, SchemaColumn $column): string
+{
+	$definition = mysql_identifier($key) . " " . $column->sql_type;
+	if ($column->not_null) { $definition .= " NOT NULL"; }
+	if ($column->auto_increment) { $definition .= " AUTO_INCREMENT"; }
+	if ($column->sequence !== "") { $definition .= " DEFAULT (NEXT VALUE FOR " . mysql_identifier($column->sequence) . ")"; }
+	return $definition;
 }
 
-function mysql_new_column(string $key, SchemaColumn $column): string {
-    $definition = mysql_column_definition($key, $column);
-    if ($column->primary) { $definition .= " PRIMARY KEY"; }
-    return $definition;
+function mysql_new_column(string $key, SchemaColumn $column): string
+{
+	$definition = mysql_column_definition($key, $column);
+	if ($column->primary) { $definition .= " PRIMARY KEY"; }
+	return $definition;
 }
 
-function mysql_column_index(string $key): string {
-    $quoted = mysql_identifier($key);
-    return "INDEX $quoted ($quoted)";
+function mysql_column_index(string $key): string
+{
+	$quoted = mysql_identifier($key);
+	return "INDEX $quoted ($quoted)";
 }
 
-function mysql_create_table(string $name, SchemaTable $table): string {
-    $parts vector<string> = [];
-    foreach ($table->columns as $key => $column) {
-        $parts[] = "  " . mysql_new_column($key, $column);
-    }
-    foreach ($table->columns as $key => $column) {
-        if ($column->indexed && !$column->primary) { $parts[] = "  " . mysql_column_index($key); }
-    }
-    if (count($table->pair_key) > 0) { $parts[] = "  " . mysql_pair_primary($table); }
-    return "CREATE TABLE " . mysql_identifier($name) . " (\n" . implode(",\n", $parts) . "\n) ENGINE=InnoDB;\n";
+function mysql_create_table(string $name, SchemaTable $table): string
+{
+	$parts vector<string> = [];
+	foreach ($table->columns as $key => $column) {
+		$parts[] = "  " . mysql_new_column($key, $column);
+	}
+	foreach ($table->columns as $key => $column) {
+		if ($column->indexed && !$column->primary) { $parts[] = "  " . mysql_column_index($key); }
+	}
+	if (count($table->pair_key) > 0) { $parts[] = "  " . mysql_pair_primary($table); }
+	return "CREATE TABLE " . mysql_identifier($name) . " (\n" . implode(",\n", $parts) . "\n) ENGINE=InnoDB;\n";
 }
 
-function ordered_tables(Schema $schema): vector<string> {
-    $names vector<string> = [];
-    $created hash<bool,string> = [];
-    while (count($created) < count($schema->tables)) {
-        $before = count($created);
-        foreach ($schema->tables as $name => $table) {
-            if (hash_contains($created, $name)) { continue; }
-            $ready = true;
-            foreach ($table->relations as $key => $relation) {
-                if ($relation->parent_table !== $name && !hash_contains($created, $relation->parent_table)) {
-                    $ready = false;
-                    break;
-                }
-            }
-            if ($ready) {
-                $names[] = $name;
-                $created[$name] = true;
-            }
-        }
-        if (count($created) === $before) { throw new Exception("Cyclic MySQL table dependencies"); }
-    }
-    return $names;
+function ordered_tables(Schema $schema): vector<string>
+{
+	$names vector<string> = [];
+	$created hash<bool,string> = [];
+	while (count($created) < count($schema->tables)) {
+		$before = count($created);
+		foreach ($schema->tables as $name => $table) {
+			if (hash_contains($created, $name)) { continue; }
+			$ready = true;
+			foreach ($table->relations as $key => $relation) {
+				if ($relation->parent_table !== $name && !hash_contains($created, $relation->parent_table)) {
+					$ready = false;
+					break;
+				}
+			}
+			if ($ready) {
+				$names[] = $name;
+				$created[$name] = true;
+			}
+		}
+		if (count($created) === $before) { throw new Exception("Cyclic MySQL table dependencies"); }
+	}
+	return $names;
 }
 
-function create_id_sequence(string $sequence, int $start): string {
-    return "CREATE SEQUENCE " . mysql_identifier($sequence) . " START WITH " . (string)$start
-        . " INCREMENT BY 1 MAXVALUE 2147483647 NOCYCLE;\n";
+function create_id_sequence(string $sequence, int $start): string
+{
+	return "CREATE SEQUENCE " . mysql_identifier($sequence) . " START WITH " . (string)$start
+		. " INCREMENT BY 1 MAXVALUE 2147483647 NOCYCLE;\n";
 }
 
-function mysql_ddl(Schema $schema): string {
-    $statements vector<string> = [];
-    foreach (ordered_tables($schema) as $name) {
-        $table = $schema->tables[$name];
-        foreach ($table->columns as $column) {
-            if ($column->sequence !== "") { $statements[] = create_id_sequence($column->sequence, 1); }
-        }
-        $statements[] = mysql_create_table($name, $table);
-    }
-    return implode("\n", $statements);
+function mysql_ddl(Schema $schema): string
+{
+	$statements vector<string> = [];
+	foreach (ordered_tables($schema) as $name) {
+		$table = $schema->tables[$name];
+		foreach ($table->columns as $column) {
+			if ($column->sequence !== "") { $statements[] = create_id_sequence($column->sequence, 1); }
+		}
+		$statements[] = mysql_create_table($name, $table);
+	}
+	return implode("\n", $statements);
 }
 
-function mysql_pair_primary(SchemaTable $table): string {
-    return "PRIMARY KEY (" . mysql_identifier($table->pair_key[0]) . ", " . mysql_identifier($table->pair_key[1]) . ")";
+function mysql_pair_primary(SchemaTable $table): string
+{
+	return "PRIMARY KEY (" . mysql_identifier($table->pair_key[0]) . ", " . mysql_identifier($table->pair_key[1]) . ")";
 }

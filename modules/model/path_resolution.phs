@@ -1,61 +1,65 @@
 class ResolvedProperty {
-    public string $path;
-    public string $declaring_type;
-    public string $name;
-    public ModelProperty $declaration;
-    public bool $required;
+	public string $path;
+	public string $declaring_type;
+	public string $name;
+	public ModelProperty $declaration;
+	public bool $required;
 
-    public function __construct(string $path, string $owner, string $name, ModelProperty $declaration, bool $required) {
-        $this->path = $path;
-        $this->declaring_type = $owner;
-        $this->name = $name;
-        $this->declaration = $declaration;
-        $this->required = $required;
-    }
+	public function __construct(string $path, string $owner, string $name, ModelProperty $declaration, bool $required)
+	{
+		$this->path = $path;
+		$this->declaring_type = $owner;
+		$this->name = $name;
+		$this->declaration = $declaration;
+		$this->required = $required;
+	}
 }
 
 // The type map belongs to one namespace. The outermost matching refinement
 // describes the most specific use of the declaration.
-function resolve_property_from(hash<ModelDefinition,string> $types, string $root, string $path, bool $owned_only): ResolvedProperty {
-    $parts = explode(".", $path);
-    if (count($parts) < 2 || $parts[0] !== $root || !hash_contains($types, $root)) {
-        throw new Exception("Expected a property path starting at $root: $path");
-    }
-    $model = $types[$root];
-    $offset = strlen($root) + 1;
-    $refined = false;
-    $required = false;
-    for ($i = 1; $i < count($parts); $i += 1) {
-        $key string = $parts[$i];
-        if (!hash_contains($model->properties, $key)) {
-            throw new Exception("Unknown property '$key' on " . $model->name . " while resolving $path");
-        }
-        $field = $model->properties[$key];
-        $suffix = substr($path, $offset);
-        if (!$refined && hash_contains($model->required_overrides, $suffix)) {
-            $required = $model->required_overrides[$suffix];
-            $refined = true;
-        }
-        if ($i + 1 === count($parts)) {
-            if (!$refined) { $required = $field->required; }
-            return new ResolvedProperty($path, $model->name, $key, $field, $required);
-        }
-        if ($owned_only && $field->weak_ref) { throw new Exception("Cannot refine through weak reference $key in $path"); }
-        if (!hash_contains($types, $field->type)) { throw new Exception("Cannot traverse $key of type " . $field->type . " in $path"); }
-        $model = $types[$field->type];
-        $offset += strlen($key) + 1;
-    }
-    throw new Exception("Empty property path $path");
+function resolve_property_from(hash<ModelDefinition,string> $types, string $root, string $path, bool $owned_only): ResolvedProperty
+{
+	$parts = explode(".", $path);
+	if (count($parts) < 2 || $parts[0] !== $root || !hash_contains($types, $root)) {
+		throw new Exception("Expected a property path starting at $root: $path");
+	}
+	$model = $types[$root];
+	$offset = strlen($root) + 1;
+	$refined = false;
+	$required = false;
+	for ($i = 1; $i < count($parts); $i += 1) {
+		$key string = $parts[$i];
+		if (!hash_contains($model->properties, $key)) {
+			throw new Exception("Unknown property '$key' on " . $model->name . " while resolving $path");
+		}
+		$field = $model->properties[$key];
+		$suffix = substr($path, $offset);
+		if (!$refined && hash_contains($model->required_overrides, $suffix)) {
+			$required = $model->required_overrides[$suffix];
+			$refined = true;
+		}
+		if ($i + 1 === count($parts)) {
+			if (!$refined) { $required = $field->required; }
+			return new ResolvedProperty($path, $model->name, $key, $field, $required);
+		}
+		if ($owned_only && $field->weak_ref) { throw new Exception("Cannot refine through weak reference $key in $path"); }
+		if (!hash_contains($types, $field->type)) { throw new Exception("Cannot traverse $key of type " . $field->type . " in $path"); }
+		$model = $types[$field->type];
+		$offset += strlen($key) + 1;
+	}
+	throw new Exception("Empty property path $path");
 }
 
-function resolve_model_path(hash<ModelDefinition,string> $types, string $path): ResolvedProperty {
-    return resolve_property_from($types, "App", $path, false);
+function resolve_model_path(hash<ModelDefinition,string> $types, string $path): ResolvedProperty
+{
+	return resolve_property_from($types, "App", $path, false);
 }
 
-function validate_model_refinements(hash<ModelDefinition,string> $types): void {
-    foreach ($types as $name => $model) {
-        foreach ($model->required_overrides as $relative => $value) {
-            resolve_property_from($types, $name, "$name.$relative", true);
-        }
-    }
+function validate_model_refinements(hash<ModelDefinition,string> $types): void
+{
+	foreach ($types as $name => $model) {
+		foreach ($model->required_overrides as $relative => $value) {
+			resolve_property_from($types, $name, "$name.$relative", true);
+		}
+	}
 }
