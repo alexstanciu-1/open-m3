@@ -333,8 +333,15 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 			$group->values[] = resolved_text_binding($model->invoice->fields[$field], $entry->value);
 		}
 		$items = new InvoiceItemEdit($id);
-		if ($replace_items && ($record->orm_has("Items") || count($record->Items) > 0)) {
-			$replace_owners[] = (string)$id;
+		if ($replace_items)
+		{
+			$supplied = $record->orm_has("Items");
+			if (!$supplied && $record->orm_relation_state("Items") === "filtered") {
+				throw new Exception("Cannot replace filtered App.Invoices.Items");
+			}
+			if ($supplied || count($record->Items) > 0) {
+				$replace_owners[] = (string)$id;
+			}
 		}
 		foreach ($record->Items as $line) {
 			$line_id = $line->Id;

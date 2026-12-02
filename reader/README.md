@@ -131,7 +131,9 @@ The supplied list defines membership for that invoice. Matching IDs retain
 their rows and receive only supplied field edits. New items receive IDs,
 and stored items absent from the list are deleted. Omitting Items preserves
 the collection. Use `set_Items([])` to explicitly clear it. This option
-currently applies only to the owned Items collection.
+currently applies only to the owned Items collection. A filtered Items read can be
+merged directly. Replacement rejects it unless the caller supplies the intended
+membership with `set_Items`.
 
 Partial saves use `AppData` to record which fields, links and owned rows the
 caller intends to change. Assign the generated root to `$changes->graph` to
@@ -148,7 +150,7 @@ still defines the supported root collections and edit operations.
 
 Run the MariaDB suite with the optional model reader to include regeneration with
 renamed storage, an added scalar and a changed path refinement. The suite uses
-a disposable, socket-only database.
+a disposable, socket-only database. Configure the [query expression provider](../modules/query/README.md#compiled-query-expressions) for the filtered read/write regression.
 
 ```sh
 python3 samples/invoice/tests/check_db_save.py "$SCPP_ROOT" "$TOOLCHAIN_JSON" "$INVOICE_PROGRAM" /tmp/openm3-model-build/model-reader

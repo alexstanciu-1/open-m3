@@ -432,6 +432,29 @@ function authored_merge(mysqli $db, int $id, int $item_id, string $scenario): vo
 	echo (string)$new_id, "\n";
 }
 
+/** Save a graph with one selected child and check the explicit replacement boundary. */
+function save_filtered_items(mysqli $db, int $parent, int $child, string $scenario): void
+{
+	OpenM3Query::use_connection($db);
+	$app = query { ROOT Invoices.{Items.{Quantity WHERE Id=$child} WHERE Id=$parent} };
+	$invoice = $app->Invoices[0];
+	if ($invoice->orm_relation_state("Items") !== "filtered" || count($invoice->Items) !== 1) {
+		throw new Exception("Expected one filtered item");
+	}
+	if ($scenario === "merge") {
+		$invoice->Items[0]->set_Quantity(8.5);
+		Orm::db_save($db, $app);
+		return;
+	}
+	if ($scenario === "clear") {
+		$invoice->set_Items([]);
+	}
+	else {
+		$invoice->Items[0]->set_Quantity(99.0);
+	}
+	Orm::db_save($db, $app, Orm::REPLACE);
+}
+
 /** Exercise owned membership replacement through both save entry points. */
 function replace_items(mysqli $db, int $parent, int $child, string $scenario): void
 {
@@ -504,6 +527,10 @@ try {
 		return 0;
 	}
 	if (count($args) === 3 && $args[2] === "--identity-retry") { authored_item_retry($db); return 0; }
+	if (count($args) === 6 && $args[2] === "--filtered") {
+		save_filtered_items($db, (int)$args[3], (int)$args[4], $args[5]);
+		return 0;
+	}
 	if (count($args) === 6 && $args[2] === "--replace") {
 		replace_items($db, (int)$args[3], (int)$args[4], $args[5]);
 		return 0;

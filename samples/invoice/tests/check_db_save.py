@@ -431,6 +431,26 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         replace_items(line, "empty").check_returncode()
         assert not query(f"SELECT Id FROM InvoiceItems WHERE InvoiceId={authored}")
         print("Verified replacement retains matched IDs, inserts once on replay, clears only supplied Items and rolls back.")
+        query(f"INSERT INTO InvoiceItems (InvoiceId,Description,Quantity) VALUES "
+              f"({authored},'First',1),({authored},'Second',2),({authored},'Third',3)")
+        filtered_rows = f"SELECT Id,Quantity FROM InvoiceItems WHERE InvoiceId={authored} ORDER BY Id"
+        original = query(filtered_rows)
+        assert len(original) == 3
+        first_id = original[0].split("\t")[0]
+
+        def filtered_save(scenario):
+            return subprocess.run([work / "native/program", socket, "--filtered", authored, first_id, scenario],
+                                  cwd=work, capture_output=True, text=True)
+
+        filtered_save("merge").check_returncode()
+        merged = [f"{first_id}\t8.5000", *original[1:]]
+        assert query(filtered_rows) == merged
+        rejected = filtered_save("replace")
+        assert rejected.returncode and "Cannot replace filtered App.Invoices.Items" in rejected.stdout, rejected
+        assert query(filtered_rows) == merged
+        filtered_save("clear").check_returncode()
+        assert not query(filtered_rows)
+        print("Verified filtered Items merge, rejected replacement and explicit clear on a filtered invoice.")
         subprocess.run([work / "native/program", socket, "--delete-authored", authored], cwd=work, check=True)
         assert invoice_rows() == after and query(links_sql) == links_before and query(customers_sql) == customers_before
         print("Verified generated graph identity, duplicate rejection, retry, all relations and selective deletion.")
