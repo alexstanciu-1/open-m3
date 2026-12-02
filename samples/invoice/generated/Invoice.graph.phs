@@ -75,6 +75,7 @@ class OpenM3Read_Invoice extends OpenM3GraphExecution {
     if ($object === null) {
       $object = new Omi\OpenM3\InvoiceProject\Invoice();
       $object->Id = $id;
+      $object->orm_remember_id();
       $this->objects[$id] = $object;
     }
     foreach ($layout->slots as $i => $slot) {

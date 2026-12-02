@@ -9,6 +9,7 @@ class OpenM3Read_InvoiceItem {
     if ($object === null) {
       $object = new Omi\OpenM3\InvoiceProject\InvoiceItem();
       $object->Id = $id;
+      $object->orm_remember_id();
       $this->objects[$id] = $object;
     }
     foreach ($layout->slots as $i => $slot) {

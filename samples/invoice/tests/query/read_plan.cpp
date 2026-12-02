@@ -48,6 +48,8 @@ int main(int argc, char** argv) {
     const unsigned long child_lengths[]{10,2,5};
     read::TextRow child{child_values, child_lengths};
     auto item = item_decoder.decode(child);
+    assert(one->orm_persisted_id.value() == UINT32_MAX);
+    assert(!item->Id.has_value() && item->orm_persisted_id.value() == 42);
     static_assert(std::is_same_v<decltype(item->InvoiceId), uint32_t>);
     assert(item->InvoiceId == UINT32_MAX && item->Description == scpp::string("Paper"));
     assert(child[*items.owner_slot] == first[invoices.identity_slot]);

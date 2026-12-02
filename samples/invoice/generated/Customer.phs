@@ -3,6 +3,15 @@ namespace Omi\OpenM3\InvoiceProject {
 #[orm.table(name: 'Customers', id_sequence: '')]
 data class Customer {
   public ?int $Id;
+  private ?int $orm_persisted_id;
+  public function orm_remember_id(): void {
+    if ($this->orm_persisted_id === null) { $this->orm_persisted_id = $this->Id; }
+  }
+  public function orm_check_id(string $path): void {
+    if ($this->orm_persisted_id !== null && $this->Id !== $this->orm_persisted_id) {
+      throw new Exception("Cannot change persisted Id at " . $path);
+    }
+  }
   private bool $orm_insert_pending = false;
   public function orm_claim_insert(): bool {
     if ($this->orm_insert_pending || $this->Id !== null) { return false; }
@@ -11,6 +20,7 @@ data class Customer {
   }
   public function orm_finish_insert(?int $id): void {
     $this->Id = $id;
+    $this->orm_remember_id();
     $this->orm_insert_pending = false;
   }
   private int $orm_supplied_0 = 0;

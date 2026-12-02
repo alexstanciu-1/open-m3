@@ -676,6 +676,50 @@ function edit_customer_reference(mysqli $db, int $owner, int $target, string $sc
 	Orm::db_save($db, $app);
 }
 
+/** Reassign a reference or reject a changed customer identity after the first invoice batch. */
+function selected_customer_save(mysqli $db, int $owner, int $sibling, int $target, string $mode): void
+{
+	$app = new AuthoredApp();
+	$invoice = new AuthoredInvoice();
+	$invoice->Id = $owner;
+	$app->Invoices[] = $invoice;
+	$selectors = InvoiceWriteModel::get()->selectors;
+	if ($mode === "tamper")
+	{
+		OpenM3Query::use_connection($db);
+		$loaded = query { ROOT Invoices.{Customer.{Name} WHERE Id=$owner} };
+		$customer = $loaded->Invoices[0]->Customer;
+		if ($customer === null || $customer->Id === $target) {
+			throw new Exception("Expected a different persisted customer");
+		}
+		$marker = "identity guard batch";
+		$batch = query { ROOT Invoices.{Number WHERE CustomerName=$marker} };
+		if (count($batch->Invoices) !== 499) { throw new Exception("Expected 499 batch fixtures"); }
+		foreach ($batch->Invoices as $entry) { $entry->set_Number("must roll back"); }
+		$other = new AuthoredInvoice();
+		$other->Id = $sibling;
+		$other->set_Number("must roll back");
+		$batch->Invoices[] = $other;
+		$customer->Id = $target;
+		$loaded->Invoices[0]->set_Customer($customer);
+		$batch->Invoices[] = $loaded->Invoices[0];
+		Orm::db_save($db, $batch, Orm::MERGE, $selectors->number_customer_id);
+		return;
+	}
+	$invoice->set_Number("excluded");
+	if ($mode === "clear") {
+		$invoice->set_Customer(null);
+	}
+	else if ($mode !== "omit")
+	{
+		$customer = new AuthoredCustomer();
+		if ($mode !== "unsaved") { $customer->Id = $target; }
+		$customer->set_Name("excluded");
+		$invoice->set_Customer($customer);
+	}
+	Orm::db_save($db, $app, Orm::MERGE, $selectors->customer_id);
+}
+
 /** Save two new invoices sharing one customer, with an optional failing delivery note. */
 function shared_customer_save(mysqli $db, string $scenario): void
 {
@@ -719,6 +763,18 @@ function shared_customer_save(mysqli $db, string $scenario): void
 		$note->Text = "Valid on retry";
 	}
 	Orm::db_save($db, $app);
+	$committed_id = $customer->Id;
+	$customer->Id = 1;
+	$check = new AuthoredApp();
+	$check->Invoices[] = $first;
+	try {
+		Orm::db_save($db, $check, Orm::MERGE, InvoiceWriteModel::get()->selectors->customer_id);
+		throw new Exception("Reused committed customer with a changed identity");
+	}
+	catch (Exception $error) {
+		if ($error->get_message() !== "Cannot change persisted Id at App.Invoices.Customer.Id") { throw $error; }
+	}
+	$customer->Id = $committed_id;
 	echo (string)$customer->Id, " ", (string)$first->Id, " ", (string)$second->Id, "\n";
 }
 
@@ -834,6 +890,10 @@ try {
 	}
 	if (count($args) === 8 && $args[2] === "--recipient-membership") {
 		save_recipient_membership($db, (int)$args[3], (int)$args[4], (int)$args[5], (int)$args[6], $args[7]);
+		return 0;
+	}
+	if (count($args) === 7 && $args[2] === "--selected-customer") {
+		selected_customer_save($db, (int)$args[3], (int)$args[4], (int)$args[5], $args[6]);
 		return 0;
 	}
 	if (count($args) === 6 && $args[2] === "--edit-customer") {

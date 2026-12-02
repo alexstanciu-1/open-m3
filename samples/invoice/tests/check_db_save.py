@@ -609,6 +609,35 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
                                             f"{second}\tShared second\t{customer}"}
                 assert query(f"SELECT * FROM {customers} ORDER BY Id") == saved_customers
 
+            junction = "InvoiceRecipients" if invoices == "Invoices" else "BillLinks"
+            links = f"SELECT * FROM {junction} ORDER BY InvoiceId,CustomerId"
+            before_links = query(links)
+
+            def selected(mode, target, expected_target, error=None):
+                result = subprocess.run([work / "native/program", socket, "--selected-customer", str(first),
+                                         str(second), str(target), mode], text=True, capture_output=True)
+                if error:
+                    assert result.returncode and error in result.stdout, result
+                else:
+                    assert result.returncode == 0, result
+                assert set(query(pair)) == {f"{first}\tShared first\t{expected_target}",
+                                            f"{second}\tShared second\t{customer}"}
+                assert query(f"SELECT * FROM {customers} ORDER BY Id") == saved_customers
+                assert query(links) == before_links
+
+            if invoices == "Invoices":
+                query("INSERT INTO Invoices (Number,CustomerName) "
+                      "SELECT 'original','identity guard batch' FROM seq_1_to_499")
+                selected("tamper", other, customer, "Cannot change persisted Id at App.Invoices.Customer.Id")
+                assert query("SELECT COUNT(*) FROM Invoices WHERE CustomerName='identity guard batch' "
+                             "AND Number='original'") == ["499"]
+                query("DELETE FROM Invoices WHERE CustomerName='identity guard batch'")
+            selected("assign", other, other)
+            selected("omit", customer, other)
+            selected("unsaved", customer, other, "Expected an existing Id at App.Invoices.Customer.Id")
+            selected("missing", 2147483647, other, "Unknown Id at App.Invoices.Customer.Id")
+            selected("clear", customer, "NULL")
+            selected("assign", customer, customer)
             edit("omit", other, "omit", customer)
             edit("missing", 2147483647, "omit", customer, "Unknown Id at App.Invoices.Customer")
             edit("late", other, "omit", customer, "reject_shared_note")

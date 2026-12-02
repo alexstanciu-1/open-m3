@@ -201,6 +201,8 @@ class PendingCustomers
 	/** Claim each distinct object once and remember every occurrence that must validate its fields. */
 	public function collect(AuthoredCustomer $customer, int $invoice_slot): void
 	{
+		$path = $invoice_slot === 0 ? "App.Customers.Id" : "App.Invoices.Customer.Id";
+		$customer->orm_check_id($path);
 		$id = $customer->Id;
 		if ($id !== null)
 		{
@@ -380,7 +382,7 @@ class PendingCustomers
 		}
 		$rows mysqli_result = $result;
 		if ($rows->num_rows !== count($keys)) {
-			throw new Exception("Unknown Id at " . $reference->path);
+			throw new Exception("Unknown Id at " . $reference->path . "." . $reference->identity);
 		}
 	}
 
@@ -434,6 +436,7 @@ function insert_invoice_graph(SaveStatements $statements, vector<InvoiceData> $i
 		$source = $invoice->source;
 		if ($source !== null) {
 			foreach ($source->Items as $line) {
+				$line->orm_check_id("App.Invoices.Items.Id");
 				if ($line->Id !== null) { throw new Exception("Expected a new item at App.Invoices.Items"); }
 				$authored_items->add($statements, $id, $line);
 			}
@@ -633,15 +636,18 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 	foreach ($records as $record) {
 		$id int = $record->Id;
 		$supplied_fields = InvoiceWriteFields::supplied($record, $selection, false);
-		if ($selection->unrestricted && $record->orm_has("Customer"))
+		$customer = $record->Customer;
+		if ($selection->customer_id && $customer !== null) {
+			$customer->orm_check_id("App.Invoices.Customer.Id");
+		}
+		if ($selection->customer_id && $record->orm_has("Customer"))
 		{
 			$value ?string = null;
-			$customer = $record->Customer;
 			if ($customer !== null)
 			{
 				$target = $customer->Id;
 				if ($target === null || $target < 1 || $target > OrmIdentity::MAX_ID) {
-					throw new Exception("Expected an existing Id at " . $model->customer_reference->path);
+					throw new Exception("Expected an existing Id at " . $model->customer_reference->path . "." . $model->customer_reference->identity);
 				}
 				$key int = $target;
 				$customer_ids[$key] = true;
@@ -671,6 +677,7 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 				}
 			}
 			foreach ($record->Items as $line) {
+				$line->orm_check_id("App.Invoices.Items.Id");
 				$line_id = $line->Id;
 				if ($line_id !== null) {
 					InvoiceItemWriteFields::check_owner($line, $id);
@@ -690,6 +697,7 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 		if ($selection->note_text)
 		{
 			$note = $record->DeliveryNote;
+			if ($note !== null) { $note->orm_check_id("App.Invoices.DeliveryNote.Id"); }
 			if ($note !== null && $note->Id !== null) {
 				if ($note->Id !== $id) { throw new Exception("Incorrect owner at App.Invoices.DeliveryNote"); }
 				$note_ids[] = (string)$id;
@@ -703,6 +711,7 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 		if (!$selection->unrestricted) { continue; }
 		$recipients vector<int> = [];
 		foreach ($record->Recipients as $customer) {
+			$customer->orm_check_id("App.Invoices.Recipients.Id");
 			$customer_id = $customer->Id;
 			if ($customer_id === null) { throw new Exception("Missing App.Invoices.Recipients.Id"); }
 			$recipients[] = $customer_id;
@@ -998,6 +1007,7 @@ class OrmTransaction {
 		$this->transaction->execute(function(mysqli $db) use ($invoices): void {
 			$ids vector<int> = [];
 			foreach ($invoices as $invoice) {
+				$invoice->orm_check_id("App.Invoices.Id");
 				$id = $invoice->Id;
 				if ($id === null) { throw new Exception("Unsaved invoice at App.Invoices"); }
 				$ids[] = $id;
@@ -1074,13 +1084,17 @@ class OrmTransaction {
 					}
 				}
 				foreach ($graph->Invoices as $record) {
+					$record->orm_check_id("App.Invoices.Id");
 					$id = $record->Id;
 					if ($id === null)
 					{
 						$invoices[] = invoice_create_input($record, $selection);
 						$reference = $record->Customer;
-						if ($selection->unrestricted && $reference !== null)
+						if ($selection->customer_id && $reference !== null)
 						{
+							if (!$selection->unrestricted && $reference->Id === null) {
+								throw new Exception("Expected an existing Id at App.Invoices.Customer.Id");
+							}
 							if ($customers === null) {
 								$customers = PendingCustomers::begin($tx);
 							}

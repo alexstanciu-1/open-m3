@@ -9,6 +9,7 @@ class OpenM3Read_DeliveryNote {
     if ($object === null) {
       $object = new Omi\OpenM3\InvoiceProject\DeliveryNote();
       $object->Id = $id;
+      $object->orm_remember_id();
       $this->objects[$id] = $object;
     }
     foreach ($layout->slots as $i => $slot) {

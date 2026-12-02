@@ -86,6 +86,7 @@ template<class Owner, class Row = TextRow> class RowDecoder {
     struct Binding { size_t column; Setter set; };
     std::vector<Binding> bindings;
     size_t width;
+    size_t identity_slot;
 
     template<size_t I> static Setter setter() {
         using Fields = decltype(Model::scpp_escape_data_schema());
@@ -104,7 +105,8 @@ template<class Owner, class Row = TextRow> class RowDecoder {
     }
 
 public:
-    explicit RowDecoder(const Step& step, bool hydrate_identity = false) : width(step.columns.size()) {
+    explicit RowDecoder(const Step& step, bool hydrate_identity = false)
+        : width(step.columns.size()), identity_slot(step.identity_slot) {
         if (step.collection->target != &schema::model_of<Model>)
             throw std::invalid_argument("row decoder model mismatch");
         static const auto setters = []<size_t... I>(std::index_sequence<I...>) {
@@ -126,6 +128,12 @@ public:
         auto result = Owner::make();
         auto& object = *result.operator->();
         for (const auto& binding : bindings) binding.set(object, cells, binding.column);
+        if constexpr (requires { object.Id.has_value(); object.orm_persisted_id = object.Id; }) {
+            if (object.Id.has_value()) object.orm_persisted_id = object.Id;
+            else if constexpr (std::is_same_v<Row, TextRow>)
+                object.orm_persisted_id = scpp::nullable_int64{detail::scalar<int64_t>(cells[identity_slot])};
+            else object.orm_persisted_id = scpp::nullable_int64{cells.template value<scpp::int64>(identity_slot)};
+        }
         return result;
     }
 };

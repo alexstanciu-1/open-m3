@@ -19,6 +19,7 @@ class OpenM3Read_Customer extends OpenM3GraphExecution {
     if ($object === null) {
       $object = new Omi\OpenM3\InvoiceProject\Customer();
       $object->Id = $id;
+      $object->orm_remember_id();
       $this->objects[$id] = $object;
     }
     foreach ($layout->slots as $i => $slot) {

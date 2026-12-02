@@ -99,6 +99,7 @@ def graph_models(models, identities):
                  '    if ($object === null) {',
                  f'      $object = new {qualified}();',
                  f'      $object->{identity} = $id;',
+                 '      $object->orm_remember_id();',
                  '      $this->objects[$id] = $object;',
                  '    }',
                  '    foreach ($layout->slots as $i => $slot) {', '      $column = $offset + $i + 1;', '      $missing = $row->is_null($column);',

@@ -94,6 +94,7 @@ class ProviderPlan {
 			$this->kinds .= provider_output_kind($type);
 			$missing = '$cursor->is_null(' . (string)$index . ')';
 			$assign = '$item->' . $key . ' = ' . $cast . '$cursor->get_' . $type . '(' . (string)$index . ');';
+			if ($key === $occ->identity) { $assign .= ' $item->orm_remember_id();'; }
 			if ($optional) { $assign = "if (!" . $missing . ") { " . $assign . " }"; }
 			else {
 				$assign = "if (" . $missing . ") { throw new Exception(" .
@@ -267,7 +268,7 @@ class ProviderPlan {
 				'if ($status === -3) { throw new Exception(' . provider_literal("SQL NULL for " . $this->route . ".Number") . '); }' . "\n" .
 				'if ($status < 0) { $session->discard_statement(); throw new Exception($stmt->error); }' . "\n" .
 				'$item = new ' . $this->item_type . "();\n" .
-				'$item->Id = $id;' . "\n" . '$item->Number = $number;' . "\n" .
+				'$item->Id = $id; $item->orm_remember_id();' . "\n" . '$item->Number = $number;' . "\n" .
 				'$root->' . $this->property . '[] = $item;' . "\n" . 'return $root;';
 		}
 		$call = '$session->typed_cursor(' . provider_literal($this->sql) . ", " . provider_literal($this->bindings) . ', $values, ';

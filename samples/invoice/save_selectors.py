@@ -20,6 +20,8 @@ def compile_selection(compiler, source, invoice, item, note):
     nodes = []
     items = False
     note_text = False
+    customer_id = False
+    customer_reference = relation_kind(invoice["properties"].get("Customer", {})) == "reference"
     owner = invoice["properties"]["Items"]["storage"]["oneToMany"]
     for field in expr["fields"]:
         parent = field["parent"]
@@ -27,6 +29,11 @@ def compile_selection(compiler, source, invoice, item, note):
         name = field["name"]
         path = f"{scope}.{name}" if scope else name
         nodes.append(path)
+        if customer_reference and path == "Customer" and not field["explicit"]:
+            continue
+        if customer_reference and path == "Customer.Id":
+            customer_id = True
+            continue
         if path in models and not field["explicit"]:
             items = items or path == "Items"
             continue
@@ -48,7 +55,7 @@ def compile_selection(compiler, source, invoice, item, note):
                 word, bit = divmod(slots.index(key), 16)
                 masks[scope][word] |= 1 << bit
     return (f"new InvoiceSaveSelection(false, {masks['']}, {masks['Items']}, "
-            f"{str(items).lower()}, {str(note_text).lower()})")
+            f"{str(items).lower()}, {str(note_text).lower()}, {str(customer_id).lower()})")
 
 
 def catalog(compiler, sources, metadata):
