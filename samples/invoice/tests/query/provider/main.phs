@@ -31,4 +31,19 @@ try {
 }
 $retry = OpenM3Query::rows("SELECT 17", "", $values);
 if (!$failed || prepared_count($second) !== 3) { throw new Exception("Expected fresh prepare after execution failure"); }
+$id = 9999;
+$missing = query { Invoices.{Number WHERE Id=$id} };
+if (count($missing) !== 0) { throw new Exception("Expected empty collection"); }
+$long = jsLookup(13);
+if (jsLookup(12) !== "" || strlen($long) !== 302 || substr($long, 0, 300) !== str_repeat("x", 300) ||
+	string_byte_at($long, 300) !== 0 || string_byte_at($long, 301) !== 90 || jsLookup(15) !== str_repeat("b", 128)) {
+	throw new Exception("Invoice number bytes changed");
+}
+$rejected = false;
+try {
+	jsLookup(14);
+} catch (Exception $error) {
+	$rejected = $error->get_message() === "SQL NULL for App.Invoices.Number";
+}
+if (!$rejected || jsLookup(7) !== "Seven") { throw new Exception("Expected recovery after NULL invoice number"); }
 return 0;

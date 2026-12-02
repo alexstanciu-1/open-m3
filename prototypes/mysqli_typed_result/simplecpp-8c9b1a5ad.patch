@@ -1,0 +1,103 @@
+--- a/runtime/metadata/mysqli_publication.json
++++ b/runtime/metadata/mysqli_publication.json
+@@ -14,6 +14,7 @@
+     {"native": "fetch_row", "general": ["db_fetch_row"], "parameters": ["mysqli_result"], "result": "dynamic", "method": "fetch_row"},
+     {"native": "bind_param", "method": "bind_param", "parameters": ["mysqli_stmt", "string"], "result": "bool_t", "slot_pack": true, "retains_receiver": false, "retains_slots": ["int64","float64","string","mixed"]},
+     {"native": "stmt_execute", "general": ["db_statement_execute"], "parameters": ["mysqli_stmt"], "result": "bool_t", "retains_receiver": false, "method": "execute"},
++    {"native": "stmt_read_one_int_string", "general": ["db_read_one_int_string"], "parameters": ["mysqli_stmt", "int64", "string"], "mutable_parameters": [1,2], "result": "int64"},
+     {"native": "stmt_get_result", "general": ["db_statement_get_result"], "parameters": ["mysqli_stmt"], "result": "result_or_false_mysqli_result", "retains_receiver": false, "method": "get_result"},
+     {"native": "stmt_close", "general": ["db_statement_close"], "parameters": ["mysqli_stmt"], "result": "void", "retains_receiver": false, "method": "close"},
+     {"native": "execute_values", "general": ["db_execute"], "parameters": ["mysqli_stmt", "string", "dynamic"], "result": "bool_t"},
+--- a/runtime/src/mysqli/mysqli.cpp
++++ b/runtime/src/mysqli/mysqli.cpp
+@@ -401,6 +401,90 @@
+         values.push_back(slot.read());
+     return execute(s, s.binding_types, values);
+ }
++// Read a unique-key projection. Outputs are assigned only on success.
++// 0 = miss, 1 = row, -1 = error, -2/-3 = SQL NULL in the first/second slot.
++int64 stmt_read_one_int_string(const mysqli_stmt &h, int64 &id, string &number) {
++    auto *n = statement(h);
++    if (!n) return -1;
++    auto &s = *mysqli_stmt_access::get(h);
++    if (!std::exchange(s.result_available, false)) {
++        s.status.fail(1, "expected two pending result columns");
++        return -1;
++    }
++    struct cleanup {
++        MYSQL_STMT *stmt;
++        ~cleanup() { mysql_stmt_free_result(stmt); }
++    } guard{n};
++    std::unique_ptr<MYSQL_RES, decltype(&mysql_free_result)> meta(mysql_stmt_result_metadata(n),
++                                                                  mysql_free_result);
++    if (!meta || mysql_num_fields(meta.get()) != 2) {
++        s.status.fail(1, "expected two result columns");
++        return -1;
++    }
++    const auto *fields = mysql_fetch_fields(meta.get());
++    switch (fields[0].type) {
++    case MYSQL_TYPE_TINY: case MYSQL_TYPE_SHORT: case MYSQL_TYPE_INT24:
++    case MYSQL_TYPE_LONG: case MYSQL_TYPE_LONGLONG: break;
++    default: s.status.fail(1, "expected integer result column"); return -1;
++    }
++    switch (fields[1].type) {
++    case MYSQL_TYPE_VARCHAR: case MYSQL_TYPE_STRING: case MYSQL_TYPE_VAR_STRING:
++    case MYSQL_TYPE_TINY_BLOB: case MYSQL_TYPE_MEDIUM_BLOB:
++    case MYSQL_TYPE_LONG_BLOB: case MYSQL_TYPE_BLOB: break;
++    default: s.status.fail(1, "expected string result column"); return -1;
++    }
++    long long value{};
++    char bytes[128];
++    unsigned long length{};
++    my_bool nulls[2]{}, errors[2]{};
++    MYSQL_BIND columns[2]{};
++    columns[0].buffer_type = MYSQL_TYPE_LONGLONG;
++    columns[0].buffer = &value;
++    columns[0].buffer_length = sizeof(value);
++    columns[1].buffer_type = MYSQL_TYPE_STRING;
++    columns[1].buffer = bytes;
++    columns[1].buffer_length = sizeof(bytes);
++    columns[1].length = &length;
++    for (unsigned i = 0; i < 2; ++i) {
++        columns[i].is_null = &nulls[i];
++        columns[i].error = &errors[i];
++    }
++    if (mysql_stmt_bind_result(n, columns) || mysql_stmt_store_result(n)) {
++        stmt_fail(s);
++        return -1;
++    }
++    auto count = mysql_stmt_num_rows(n);
++    if (!count) return 0;
++    if (count != 1) {
++        s.status.fail(1, "expected at most one row");
++        return -1;
++    }
++    int rc = mysql_stmt_fetch(n);
++    if (rc && rc != MYSQL_DATA_TRUNCATED) {
++        stmt_fail(s);
++        return -1;
++    }
++    if (nulls[0]) return -2;
++    if (nulls[1]) return -3;
++    if (errors[0]) {
++        s.status.fail(1, "integer result out of range");
++        return -1;
++    }
++    if (length > sizeof(bytes)) {
++        std::string full(length, '\0');
++        columns[1].buffer = full.data();
++        columns[1].buffer_length = length;
++        if (mysql_stmt_fetch_column(n, &columns[1], 1, 0)) {
++            stmt_fail(s);
++            return -1;
++        }
++        number = string{full.data(), static_cast<int64>(length)};
++    } else {
++        number = string{bytes, static_cast<int64>(length)};
++    }
++    id = value;
++    return 1;
++}
+ result_or_false_mysqli_result stmt_get_result(const mysqli_stmt &h) {
+     auto *n = statement(h);
+     if (!n)

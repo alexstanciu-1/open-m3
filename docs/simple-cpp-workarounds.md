@@ -169,3 +169,15 @@ backslash. The compiler now parses the full model path. The original
 `QueryProviderSession::respond` result works directly for both the projected
 collection and the whole root. The [invoice regression](../samples/invoice/tests/query/provider/check.py)
 exercises both paths against MariaDB.
+
+## Typed mysqli result destinations in a query companion
+
+On Simple C++ `8c9b1a5ad` with the experimental typed mysqli publication,
+`db_read_one_int_string($stmt, $id, $item->Number)` fails in a generated
+PHP companion with “Reference argument requires stable variable storage: a
+named local or parameter”. The desired destination is the public string field.
+`ProviderPlan::body` in `modules/query/provider/plan.phs` supplies named
+integer and string locals, then initializes the invoice fields after a hit.
+If mutable field arguments become supported, rerun the invoice provider
+regression with the property argument and benchmark it against the locals.
+The optional invoice Id also needs a conversion from the non-null integer.

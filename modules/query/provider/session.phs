@@ -29,6 +29,7 @@ function provider_identifier(string $value): bool
 
 /** One compiler pipe owns its source snapshots, model mapping and parsed handles. */
 class QueryProviderSession {
+	public bool $typed_pair;
 	private hash<string,string> $sources;
 	private hash<string,string> $flavors;
 	private hash<ProviderPlan,string> $plans;
@@ -125,7 +126,7 @@ class QueryProviderSession {
 			} else if (json_node_string($projection) !== $plan->property) { throw new Exception("Query projection mismatch"); }
 			$params json_node = json_node_member($request, "parameters");
 			if (json_node_kind($params) !== "array") { throw new Exception("Expected a parameter list"); }
-			return $prefix . ',"body":' . json_encode($plan->body($params, $at)) . "}";
+			return $prefix . ',"body":' . json_encode($plan->body($params, $at, $this->typed_pair)) . "}";
 		} catch (Exception $failure) {
 			$where = "";
 			if ($at >= 0) { $where = ',"offset":' . (string)$at; }
@@ -134,8 +135,9 @@ class QueryProviderSession {
 	}
 }
 
-function open_query_provider(): function<string(string)>
+function open_query_provider(bool $typed_pair): function<string(string)>
 {
 	$session = new QueryProviderSession();
+	$session->typed_pair = $typed_pair;
 	return fn(string $line) => $session->respond($line);
 }

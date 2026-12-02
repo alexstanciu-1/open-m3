@@ -277,3 +277,7 @@ git show ca82cb6:modules/query/provider/runtime.phs > /tmp/openm3-query-baseline
 python3 -B samples/invoice/bench/query_reuse.py "$SCPP_ROOT" \
     /tmp/openm3-provider/openm3-query-provider /tmp/openm3-query-baseline.phs
 ```
+
+The [typed result prototype](../../prototypes/mysqli_typed_result/README.md)
+specializes the one-ID invoice projection when the build toolchain publishes
+a typed mysqli fetch. The stock pin continues to use buffered dynamic rows.

@@ -18,6 +18,8 @@ class ProviderPlan {
 	public string $item_type;
 	public string $sql;
 	public string $bindings;
+	private bool $one_invoice_number;
+	private string $route;
 	public string $hydrate;
 	public vector<string> $capture_types;
 
@@ -38,6 +40,7 @@ class ProviderPlan {
 		$this->property = provider_text($tree->source, $selection->name);
 		$route = $entry->name . "." . $this->property;
 		if (!hash_contains($mapping->occurrences, $route)) { throw new Exception("Unknown root collection $route"); }
+		$this->route = $route;
 		$occ = $mapping->occurrences[$route];
 		if (!$entry->properties[$this->property]->is_list) { throw new Exception("Expected a root collection at $route"); }
 		$this->root_type = $entry->model_namespace . "\\" . $entry->name;
@@ -117,10 +120,18 @@ class ProviderPlan {
 			$at = $selection->limit->value->start;
 			throw new Exception("Pagination in compiled query expressions is not supported");
 		}
+		if ($this->item_type === "Omi\\OpenM3\\InvoiceProject\\Invoice" && count($fields) === 2 &&
+			$fields[0] === "Id" && $fields[1] === "Number" && $this->bindings === "i" &&
+			$occ->storage->columns["Id"]->primary && $occ->model->properties["Number"]->required &&
+			$occ->model->properties["Number"]->type === "string" && count($selection->conditions) === 1) {
+			$test = $selection->conditions[0];
+			$this->one_invoice_number = $test->op === QueryOperator::equal && $test->bind_index === 0 &&
+				provider_text($tree->source, $test->path[0]) === "Id";
+		}
 	}
 
 	/** Emit a typed root graph using the parameter names assigned by the compiler. */
-	public function body(json_node $parameters, int &$at): string
+	public function body(json_node $parameters, int &$at, bool $typed_pair): string
 	{
 		if (json_node_size($parameters) !== count($this->capture_types)) { throw new Exception("Capture count mismatch"); }
 		$code = '$values dynamic = [];' . "\n";
@@ -136,6 +147,20 @@ class ProviderPlan {
 			if ($expected === "s" && $type !== "string") { throw new Exception("Expected string capture for $capture, got $type"); }
 			if ($expected === "d" && $type !== "float64" && $type !== "float") { throw new Exception("Expected float capture for $capture, got $type"); }
 			$code .= '$values[] = $' . $name . ";\n";
+		}
+		if ($typed_pair && $this->one_invoice_number) {
+			return $code . '$root = new ' . $this->root_type . "();\n" .
+				'$session = OpenM3Query::active_session();' . "\n" .
+				'$stmt = $session->execute(' . provider_literal($this->sql) . ", " . provider_literal($this->bindings) . ', $values);' . "\n" .
+				'$id = 0;' . "\n" . '$number = "";' . "\n" .
+				'$status = db_read_one_int_string($stmt, $id, $number);' . "\n" .
+				'if ($status === 0) { return $root; }' . "\n" .
+				'if ($status === -2) { throw new Exception(' . provider_literal("SQL NULL for " . $this->route . ".Id") . '); }' . "\n" .
+				'if ($status === -3) { throw new Exception(' . provider_literal("SQL NULL for " . $this->route . ".Number") . '); }' . "\n" .
+				'if ($status < 0) { $session->discard_statement(); throw new Exception($stmt->error); }' . "\n" .
+				'$item = new ' . $this->item_type . "();\n" .
+				'$item->Id = $id;' . "\n" . '$item->Number = $number;' . "\n" .
+				'$root->' . $this->property . '[] = $item;' . "\n" . 'return $root;';
 		}
 		return $code . '$root = new ' . $this->root_type . "();\n" .
 			'$rows = OpenM3Query::rows(' . provider_literal($this->sql) . ", " . provider_literal($this->bindings) . ', $values);' . "\n" .

@@ -3,13 +3,20 @@
 #include <iostream>
 
 namespace App {
-	std::function<scpp::string(scpp::string)> open_query_provider_();
+	std::function<scpp::string(scpp::string)> open_query_provider_(scpp::bool_t);
 }
+
+// Bind this provider binary to the capabilities of its build toolchain.
+#if __has_include(<scpp/mysqli/stmt_read_one_int_string.hpp>)
+constexpr bool typed_pair = true;
+#else
+constexpr bool typed_pair = false;
+#endif
 
 int main()
 {
 	try {
-		auto respond = App::open_query_provider_();
+		auto respond = App::open_query_provider_(typed_pair);
 		std::string line;
 		while (std::getline(std::cin, line)) {
 			auto reply = respond(scpp::string(line.data(), line.size()));

@@ -44,6 +44,7 @@ def protocol(provider, app):
                           body_flavor="php", result_property=expected, site="same-site")
             body = request("generate", flavor, **fields)["body"]
             assert "$leftId" in body and "$rightId" in body and "WHERE `Id` = ? OR `Id` = ?" in body
+            assert "$rows->fetch_row()" in body and "db_read_one_int_string" not in body
             params[1]["type"] = "string"
             err = request("generate", flavor, **fields)["error"]
             assert err["offset"] == raw.rindex(capture.encode()) and "integer capture" in err["message"], err
@@ -117,7 +118,8 @@ def main():
             subprocess.run(["mariadb", "--no-defaults", "-uroot", f"--socket={socket}"], check=True, text=True,
                            input="CREATE DATABASE invoice_test; USE invoice_test; CREATE TABLE Billing_Invoices "
                                  "(Id INT PRIMARY KEY, Number TEXT); INSERT INTO Billing_Invoices VALUES "
-                                 "(7,'Seven'),(11,'Eleven');")
+                                 "(7,'Seven'),(11,'Eleven'),(12,''),(13,CONCAT(REPEAT('x',300),CHAR(0),'Z')),"
+                                 "(14,NULL),(15,REPEAT('b',128));")
             actual = subprocess.check_output([work / "native/program", socket], text=True)
             assert actual == "Seven Seven Eleven\n", actual
         print("Schema invalidation and native PHP, JS and whole-root invoice reads passed.")

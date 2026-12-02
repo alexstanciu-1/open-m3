@@ -1,17 +1,20 @@
 /** Owns one prepared statement for the currently selected connection and SQL shape. */
 class OpenM3QuerySession
 {
+	/** PROPERTIES */
 	private function<mysqli()> $connection;
 	private ?SaveStatement $last_statement;
 	private string $last_sql;
 
+	/** CONSTRUCTOR */
 	public function __construct(mysqli $db)
 	{
 		$this->connection = fn() => $db;
 	}
 
-	/** Bind fresh values on every execution and return a buffered result. */
-	public function rows(string $sql, string $types, dynamic $values): mysqli_result
+	/** METHODS */
+	/** Bind fresh values and execute the cached statement before selecting a result decoder. */
+	public function execute(string $sql, string $types, dynamic $values): mysqli_stmt
 	{
 		$cached = $this->last_statement;
 		if ($cached === null || $this->last_sql !== $sql) {
@@ -31,6 +34,18 @@ class OpenM3QuerySession
 			$this->last_statement = null;
 			throw new Exception($stmt->error);
 		}
+		return $stmt;
+	}
+
+	public function discard_statement(): void
+	{
+		$this->last_statement = null;
+	}
+
+	/** Buffer the result for callers that consume dynamic rows. */
+	public function rows(string $sql, string $types, dynamic $values): mysqli_result
+	{
+		$stmt = $this->execute($sql, $types, $values);
 		$result = $stmt->get_result();
 		if (!$result) {
 			$this->last_statement = null;
@@ -51,11 +66,16 @@ class OpenM3Query {
 		self::$session = fn() => $session;
 	}
 
-	public static function rows(string $sql, string $types, dynamic $values): mysqli_result
+	public static function active_session(): OpenM3QuerySession
 	{
 		$get = self::$session;
 		if (!isset($get)) { throw new Exception("Set the OpenM3 query connection before reading"); }
-		$session = $get();
+		return $get();
+	}
+
+	public static function rows(string $sql, string $types, dynamic $values): mysqli_result
+	{
+		$session = self::active_session();
 		return $session->rows($sql, $types, $values);
 	}
 }
