@@ -45,10 +45,21 @@ def protocol(provider, app):
                           body_flavor="php", result_property=expected, site="same-site")
             body = request("generate", flavor, **fields)["body"]
             assert "$leftId" in body and "$rightId" in body and "WHERE `Id` = ? OR `Id` = ?" in body
-            assert "openm3_next_row($cursor, $row)" in body and "db_read_one_int_string" not in body
+            assert "$session->layout('is')" in body and "openm3_advance($cursor)" in body
+            assert "$cursor->get_int(0)" in body and "$cursor->get_string(1)" in body and "$row[" not in body
             params[1]["type"] = "string"
             err = request("generate", flavor, **fields)["error"]
             assert err["offset"] == raw.rindex(capture.encode()) and "integer capture" in err["message"], err
+        for path, query, captures, call in [
+            ("no-bind", "{ Invoices.{Number LIMIT 1} }", [], "$session->unbound_cursor("),
+            ("one-id", "{ Invoices.{Number WHERE Id=$id} }",
+             [dict(name="arg0", capture="id", type="int64")], "$session->typed_cursor("),
+        ]:
+            request("source", path, text=query, flavor="php")
+            parsed = request("parse", path, opening=0)
+            body = request("generate", path, handle=parsed["handle"], parameters=captures, site=path,
+                           return_type=parsed["root_type"], body_flavor="php", result_property="Invoices")["body"]
+            assert call in body and ("$values dynamic" in body) == bool(captures), body
         for i, (projection, token, message) in enumerate([
             ("COUNT(*) AS N, Number", "Number", "Ungrouped result column"),
             ("Number AS Label, LENGTH(Number) AS label", "label", "Duplicate projection alias"),
@@ -75,6 +86,8 @@ def protocol(provider, app):
                            parameters=[dict(name="arg0", capture=parameter, type="float64")])["body"]
             literal = re.search(r"OpenM3GraphPlan::get\(('.*')\)->execute", body)
             assert literal and "new OpenM3GraphStep" not in body and "function(" not in body, body
+            steps = json.loads(literal[1][1:-1].replace("\\\\", "\\"))[1]
+            assert [step[8] for step in steps] == ["is", "isi"], steps
             graph_literals.append(literal[1])
         first, second, different = graph_literals
         assert first == second and first != different

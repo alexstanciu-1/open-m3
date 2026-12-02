@@ -303,7 +303,7 @@ python3 -B samples/invoice/bench/query_reuse.py "$SCPP_ROOT" \
 
 The [typed result prototype](../../prototypes/mysqli_typed_result/README.md)
 specializes the one-ID invoice projection when the build toolchain publishes
-a typed mysqli fetch. The current pin uses streamed dynamic rows for the general model-returning path.
+a typed mysqli fetch. The general model reader uses typed cursor slots from Simple C++ `36474bbf3`. The provider emits one output kind per SQL column, including owner and joined identity columns. Graph steps retain the immutable layout with the query plan. Flat model reads cache their most recent layout on the session. Each execution owns its cursor buffers. Generated adapters test SQL NULL and read integers, floats and strings directly into model fields.
 
 ### Computed and grouped projections
 
@@ -368,7 +368,8 @@ Each step retains its own capture indexes. In this example the root binds
 capture 1 and the item step binds capture 0 after its owner IDs.
 
 The model build (`reader/generate.py --storage`) emits one `<Model>.graph.phs` source per mapped model,
-containing its typed decoder and identity map. Include those sources
+containing its typed decoder and identity map. Each graph adapter reserves 16 identities on construction.
+The root adapter is allocated per execution, and related adapters are created when needed. Include those sources
 and `modules/query/provider/graph_runtime.phs` in the application manifest.
 Each graph companion supplies capture values, a fresh root adapter and a compiled
 descriptor. The descriptor contains the root occurrence, SQL fragments, bind

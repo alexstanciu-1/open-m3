@@ -202,3 +202,181 @@ The earlier 11.8% figure was measured with the private prototype.
 
 The `page.py` profiler now counts opening a cursor (OpenM3) or buffering a result
 (Omi) under `result_setup`. Fetch includes cursor advancement and row conversion.
+
+### Typed cursor output slots
+
+On the 100-invoice page with 1,782 selected items, uninstrumented median
+latency fell from **3.967 ms to 2.735 ms** (31.1%). Typed slots won all nine
+alternating pairs of 60 warm reads. Both readers used Simple C++ `36474bbf3`,
+Clang `-O1`, the same MariaDB Unix socket and the same expected ordered graph.
+The packed-row control used OpenM3 `b99ed54`. Each warm read executed the two
+prepared data statements, one status check, one snapshot start and one commit.
+
+| Instrumented phase per page | Packed cursor | Typed slots |
+|---|---:|---:|
+| Driver calls excluding fetch | 1.910 ms (47.3%) | 1.955 ms (66.6%) |
+| Fetch / advance | 1.143 ms (28.3%) | 0.191 ms (6.5%) |
+| Model hydration | 0.778 ms (19.2%) | 0.584 ms (19.9%) |
+| Other work outside driver calls | 0.211 ms (5.2%) | 0.206 ms (7.0%) |
+| Total | 4.042 ms | 2.936 ms |
+
+Phases come from the median-total trial of each instrumented reader.
+The driver boundary includes Connector/C and runtime conversion. Typed
+getters inside the model consumer count toward hydration. Other work includes
+execution setup, teardown and instrumentation outside the measured calls.
+Outside-driver time fell from 0.988 ms to 0.790 ms. Its share rose from
+24.5% to 26.9% because the fetch path shrank more.
+
+A separate run of `hydration.py` measured 585 µs of coarse hydration per
+page. With sampled probes enabled, identity lookup and insertion took an
+estimated 248 µs/page, field assignment 80 µs, parent lookup 50 µs, object
+construction 30 µs and item append 23 µs. These are sampled intervals.
+The probes raised the hydration median to 623 µs.
+
+### Input binds on a warm typed cursor
+
+At Simple C++ `36474bbf3`, we compared the input paths on the invoice model
+using local MariaDB over a Unix socket and Clang `-O1`. Every timed read
+checked the returned ID and Number. One-ID trials alternated IDs 7 and 11.
+Warm statement counters showed one execution per read and zero prepares.
+
+| Compiled selector | Packed `db_execute` µs/read | Candidate µs/read | Median paired latency reduction | Candidate wins |
+|---|---:|---:|---:|---:|
+| `Invoices.{Number LIMIT 1}` | 152.70 | 144.75, direct execute | 5.74% | 22/31 |
+| `Invoices.{Number WHERE Id=$id}` | 138.43 | 139.76, one-row integer batch | −0.98% | 15/31 |
+
+The compiled comparison alternated baseline and candidate program order over
+31 pairs of 1,000 reads, with 32 warmups per invocation. Both builds used the
+same runtime, connection-local statement cache, typed cursor and model decoder.
+Timings include session lookup, execute, fetch, hydration and the result check.
+The table reports each arm's median and the median change within pairs.
+
+The separate `query_inputs.py` benchmark holds the **same statement handle**
+for both arms of each shape, with cache lookup outside the timer. In 40 pairs
+of 1,500 reads the paired gains were 0.62% for direct execute (23 wins) and
+0.67% for the typed batch (27 wins). The initial 15 pairs of 2,000 reads gave
+0.59% and 2.26%. Small input-bind differences are sensitive to run variation.
+
+OpenM3 uses direct execute for flat model reads and graph steps with no
+placeholders. One-ID reads retain packed inputs. The page's child SELECT
+still packs its owner IDs, and this experiment does not measure a page speedup.
+
+```sh
+python3 -B samples/invoice/bench/query_inputs.py "$SCPP_ROOT" "$MODEL_READER" "$QUERY_PROVIDER" --pairs 40 --reads 1500
+```
+
+### Identity lookup versus insertion
+
+On the same page, nine rotating trials of 50 warm reads each gave an
+uninstrumented median of 2.968 ms/page, 595 µs of coarse hydration, and
+630 µs of hydration with the sampling probes enabled. With the lookup and
+insertion counters separated in `hydration.py`, their estimated medians
+were 73 and 184 µs/page respectively. Lookup includes extracting the ID
+from the cursor. Insertion includes the generated hash's second key probe,
+capacity growth when necessary and storing the model handle. This fixture
+has 1,882 distinct row identities. It exercises misses in the model loader
+and hits in the separate child-to-parent lookup.
+
+Field assignments took 80 µs, parent lookup 50 µs, model construction 31 µs
+and item attachment 26 µs. The attachment timer includes vector growth.
+These are sampled intervals with empty-timer cost subtracted, and do not
+measure allocation counts or attribute individual hash resizes.
+
+### Explicit field borrowing and identity-hash capacity
+
+Three native readers compiled with Simple C++ `46a03cdcd` read the same 100
+invoices and 1,782 items over a local MariaDB socket. The control used the
+current generated model adapters. The borrow variant stored the slot vector
+directly on each step/action and passed its field to the model loader as
+`const vector<int> &$layout`. The capacity experiment used the control source
+and modified only the two generated C++ identity hashes. On first insertion
+it reserved 100 and 1,782 entries and initialized indexes with 256 and 4,096
+buckets respectively, including the correct bucket width. The fixture supplied
+the exact cardinalities. All three returned the complete expected ordered graph.
+
+| Median per page | Control | Borrow layout slots | Pre-size identity hashes |
+|---|---:|---:|---:|
+| Uninstrumented read (ms) | 3.109 | 3.256 | 3.031 |
+| Coarse hydration (µs) | 604 | 610 | 501 |
+| Median paired end-to-end reduction vs control | — | −2.38% | 3.41% |
+| Faster than control, uninstrumented trials | — | 7/18 | 11/18 |
+
+Each comparison used 65 warm pages per program invocation and repeated all six
+execution orders three times. The profile below used a separate nine rotating
+trials of 50 pages, sampling every 31st row by step and subtracting the empty
+timer cost. Values are per-phase median estimates in µs/page.
+
+| Sampled operation | Control | Borrow layout slots | Pre-size identity hashes |
+|---|---:|---:|---:|
+| Insert identity | 182 | 180 | 72 |
+| Assign fields | 78 | 77 | 85 |
+| Extract ID and look up identity | 73 | 73 | 44 |
+| Find parent | 50 | 51 | 50 |
+| Construct model | 31 | 31 | 27 |
+| Append item | 25 | 25 | 27 |
+| Total hydration with probes | 641 | 625 | 533 |
+
+The compiler trace reported a shared layout handle retain in the control and a
+borrow of the vector with its enclosing owner retained in the variant. The
+control already iterated the slot vector by reference. Keep the current adapter.
+The capacity prototype establishes what accurate sizing can buy; child counts
+after filtering are generally unknown. A production trial needs a bounded
+estimate, a memory measurement, and sparse and dense pages.
+
+### Published hash reservation
+
+At Simple C++ `7fc9accb5`, the generated adapter can call
+`$this->objects->reserve($expectedEntries)` directly. We compared the current
+reader with a temporary build that reserved 100 invoice identities and 1,782
+item identities in their adapter constructors. Both returned the entire
+expected ordered graph over a local MariaDB socket. Across 18 alternating
+pairs of 65 warm reads, the median page times were 3.650 ms with ordinary
+growth and 3.351 ms with reservation. The median within-pair reduction was
+2.47%, with reservation faster in 13 pairs. The exact counts came from the
+fixture. The control in this comparison grew its identity maps on demand.
+
+With a fixed initial reservation of 16 entries per graph adapter, the same
+page took 3.735 ms versus 3.682 ms with ordinary growth. Across 18 alternating
+pairs of 65 warm reads, reserve-16 won 8 pairs and was 0.86% slower by median
+paired latency. Both builds returned the expected ordered graph. On this pin
+a fresh hash reserves 16 entry slots and 32 buckets for this hint. A hint of
+15 reserves 15 slots and 30 buckets. The fixed hint skips early growth but
+showed no end-to-end speedup on this page.
+
+### Building the identity index at EOF
+
+`deferred_index.py` specializes temporary adapters for the page fixture.
+Each root and selected item occurs once by primary key, and the query has a
+single child batch. Children attach as their rows arrive in every variant.
+The deferred parent variants reuse the executor's owner-ID vector and the
+adapter's root-object vector. At root EOF they reserve exactly the number
+of returned IDs and populate the index. The two-list child variant also
+stages each item's ID and shared handle, builds the child hash at child EOF
+and releases the staging vectors. The position variant stores child-parent
+lookup destinations as positions into the ordered root vector.
+
+| Variant | Median ms/page | Paired reduction vs eager | Wins / 20 | Median peak RSS, KiB |
+|---|---:|---:|---:|---:|
+| Current eager identity maps, reserve 16 | 2.851 | — | — | 8,576 |
+| Deferred parent map, eager items | 2.848 | 1.11% | 11 | 8,448 |
+| Deferred parent map, two item lists then hash | 2.787 | 2.14% | 11 | 8,448 |
+| Deferred parent map, omit the item map | 2.763 | 5.23% | 15 | 8,320 |
+| Parent ID to root-vector position, eager items | 2.876 | −0.43% | 8 | 8,448 |
+
+Simple C++ `7fc9accb5`, MariaDB Unix socket, 20 rotating trials per variant,
+65 timed warm pages per invocation. Each executable returned the expected
+ordered graph of 100 invoices and 1,782 items including the empty collection.
+Peak RSS covers the whole client process, including allocator and startup
+variation. It cannot resolve the size of one staging vector.
+
+For general lowering, the planner would need to prove each leaf ID is unique
+and no other occurrence or later step can revisit that model identity. A
+shared Customer reached through different relationships requires canonical
+objects. Deferred bulk indexing is a separate possibility when later lookups
+really are needed. The current hash stores key/value entries together.
+A future immutable index over parallel vectors could build only buckets of
+positions and keep both vectors alive and stable for the index lifetime.
+
+```sh
+python3 -B samples/invoice/bench/qquery/deferred_index.py "$SCPP_ROOT" "$MODEL_READER" "$QUERY_PROVIDER"
+```

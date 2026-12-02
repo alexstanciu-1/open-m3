@@ -20,7 +20,7 @@ class ControlGraphRead extends OpenM3GraphExecution {
 
 	/** METHODS */
 	/** Hydrate the handwritten control from a root, junction or item row. */
-	public override function consume(int $index, OpenM3GraphStep $step, dynamic $row): void
+	public override function consume(int $index, OpenM3GraphStep $step, mysqli_cursor $row): void
 	{
 		if ($index === 0) { $this->invoice($row); }
 		else if ($index === 1) { $this->recipient($row); }
@@ -28,50 +28,50 @@ class ControlGraphRead extends OpenM3GraphExecution {
 	}
 
 	/** Read a root and its optional customer. */
-	private function invoice(dynamic $row): void
+	private function invoice(mysqli_cursor $row): void
 	{
-		$id = (int)$row[0];
+		$id = $row->get_int(0);
 		$item = new ControlInvoice();
 		$item->Id = $id;
-		$item->Number = (string)$row[1];
+		$item->Number = $row->get_string(1);
 		$this->invoices->objects[$id] = $item;
 		$item->orm_load_relation("Items", "filtered");
 		$item->orm_load_relation("Recipients", "complete");
 		$item->orm_load_relation("Customer", "complete");
-		if (!is_null($row[2])) {
-			$key = (int)$row[2];
+		if (!$row->is_null(2)) {
+			$key = $row->get_int(2);
 			if (!hash_contains($this->customers->objects, $key)) { $this->customers->objects[$key] = new ControlCustomer(); }
 			$c = $this->customers->objects[$key];
 			$c->Id = $key;
-			$c->Name = (string)$row[3];
+			$c->Name = $row->get_string(3);
 			$item->Customer = $c;
 		}
 		$this->app->Invoices[] = $item;
 	}
 
 	/** Attach a recipient using the junction owner identity. */
-	private function recipient(dynamic $row): void
+	private function recipient(mysqli_cursor $row): void
 	{
-		$key = (int)$row[0];
+		$key = $row->get_int(0);
 		if (!hash_contains($this->customers->objects, $key)) { $this->customers->objects[$key] = new ControlCustomer(); }
 		$c = $this->customers->objects[$key];
 		$c->Id = $key;
-		$c->Name = (string)$row[1];
-		if (!is_null($row[2])) { $c->Email = (string)$row[2]; }
-		$owner = $this->invoices->objects[(int)$row[3]];
+		$c->Name = $row->get_string(1);
+		if (!$row->is_null(2)) { $c->Email = $row->get_string(2); }
+		$owner = $this->invoices->objects[$row->get_int(3)];
 		$owner->Recipients[] = $c;
 	}
 
 	/** Attach a line item to its owner. */
-	private function item(dynamic $row): void
+	private function item(mysqli_cursor $row): void
 	{
 		$line = new ControlItem();
-		$line->Id = (int)$row[0];
-		$line->InvoiceId = (int)$row[1];
-		$line->Description = (string)$row[2];
-		$line->Quantity = (float)$row[3];
-		$line->UnitPrice = (float)$row[4];
-		$owner = $this->invoices->objects[(int)$row[1]];
+		$line->Id = $row->get_int(0);
+		$line->InvoiceId = $row->get_int(1);
+		$line->Description = $row->get_string(2);
+		$line->Quantity = $row->get_float(3);
+		$line->UnitPrice = $row->get_float(4);
+		$owner = $this->invoices->objects[$row->get_int(1)];
 		$owner->Items[] = $line;
 	}
 }
@@ -80,9 +80,9 @@ class ControlGraphRead extends OpenM3GraphExecution {
 function control_graph(float $price, float $quantity): vector<ControlInvoice>
 {
 	$run = new ControlGraphRead();
-	$plan = OpenM3GraphPlan::get('["Control.Invoices",[["SELECT r.`Id`, r.`Number`, t1.`Id`, t1.`Name` FROM `Billing_Invoices` r LEFT JOIN `Customers` t1 ON t1.`Id` = r.`BuyerKey` WHERE EXISTS (SELECT 1 FROM `InvoiceItems` x WHERE x.`InvoiceId` = r.`Id` AND x.`Quantity` > ?) ORDER BY r.`Id`","","d",[1],-1,[],[]],' .
-		'["SELECT t2.`Id`, t2.`Name`, t2.`Email`, j.`InvoiceId` FROM `Recipient_Links` j JOIN `Customers` t2 ON j.`CustomerId` = t2.`Id` WHERE j.`InvoiceId` IN "," ORDER BY j.`InvoiceId`, t2.`Id`","",[],3,[],[]],' .
-		'["SELECT t3.`Id`, t3.`InvoiceId`, t3.`Description`, t3.`Quantity`, t3.`UnitPrice` FROM `InvoiceItems` t3 WHERE t3.`InvoiceId` IN "," AND (t3.`UnitPrice` > ?) ORDER BY t3.`InvoiceId`, t3.`Id`","d",[0],1,[],[]]]]');
+	$plan = OpenM3GraphPlan::get('["Control.Invoices",[["SELECT r.`Id`, r.`Number`, t1.`Id`, t1.`Name` FROM `Billing_Invoices` r LEFT JOIN `Customers` t1 ON t1.`Id` = r.`BuyerKey` WHERE EXISTS (SELECT 1 FROM `InvoiceItems` x WHERE x.`InvoiceId` = r.`Id` AND x.`Quantity` > ?) ORDER BY r.`Id`","","d",[1],-1,[],[],[],"isis"],' .
+		'["SELECT t2.`Id`, t2.`Name`, t2.`Email`, j.`InvoiceId` FROM `Recipient_Links` j JOIN `Customers` t2 ON j.`CustomerId` = t2.`Id` WHERE j.`InvoiceId` IN "," ORDER BY j.`InvoiceId`, t2.`Id`","",[],3,[],[],[],"issi"],' .
+		'["SELECT t3.`Id`, t3.`InvoiceId`, t3.`Description`, t3.`Quantity`, t3.`UnitPrice` FROM `InvoiceItems` t3 WHERE t3.`InvoiceId` IN "," AND (t3.`UnitPrice` > ?) ORDER BY t3.`InvoiceId`, t3.`Id`","d",[0],1,[],[],[],"iisdd"]]]');
 	$values dynamic = [];
 	$values[] = $price;
 	$values[] = $quantity;

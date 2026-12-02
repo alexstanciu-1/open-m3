@@ -1,0 +1,99 @@
+use Omi\OpenM3\InvoiceProject\App as InputApp;
+use Omi\OpenM3\InvoiceProject\Invoice as InputInvoice;
+
+function session_count(mysqli $db, string $counter): int
+{
+	$result mysqli_result = $db->query("SHOW SESSION STATUS LIKE '$counter'");
+	$row = $result->fetch_row();
+	$value string = $row[1];
+	return (int)$value;
+}
+
+function timestamp_us(mysqli $db): int
+{
+	$result mysqli_result = $db->query("SELECT TIMESTAMPDIFF(MICROSECOND, '2020-01-01', NOW(6))");
+	$row = $result->fetch_row();
+	return (int)$row[0];
+}
+
+/** Time the complete model read using the same prepared statement and output layout in both arms. */
+function input_read(mysqli_stmt $stmt, mysqli_layout $layout, bool $one_id, bool $specialized, int $id): InputApp
+{
+	$root = new InputApp();
+	$ok = false;
+	if ($specialized) {
+		if ($one_id) {
+			$batch = new mysqli_batch();
+			$ids vector<int> = [$id];
+			$ok = $batch->add_ints($ids) && $stmt->execute_batch_row($batch, 0);
+		} else {
+			$ok = $stmt->execute();
+		}
+	} else {
+		$values dynamic = [];
+		$types = "";
+		if ($one_id) { $values[] = $id; $types = "i"; }
+		$ok = db_execute($stmt, $types, $values);
+	}
+	if (!$ok) { throw new Exception($stmt->error); }
+	$opened = $stmt->open_typed_cursor($layout);
+	if ($opened === false) { throw new Exception($stmt->error); }
+	$cursor mysqli_cursor = $opened;
+	while (openm3_advance($cursor)) {
+		if ($cursor->is_null(0) || $cursor->is_null(1)) { throw new Exception("Unexpected SQL NULL"); }
+		$item = new InputInvoice();
+		$item->Id = $cursor->get_int(0);
+		$item->Number = $cursor->get_string(1);
+		$root->Invoices[] = $item;
+	}
+	return $root;
+}
+
+/** Check each read against the expected invoice for the selected bind path. */
+function input_trial(mysqli_stmt $stmt, mysqli_layout $layout, bool $one_id, bool $specialized, int $reads): void
+{
+	for ($i = 0; $i < $reads; $i++) {
+		$id = 7;
+		$number = "Seven";
+		if ($one_id && $i % 2 === 1) { $id = 11; $number = "Eleven"; }
+		$root = input_read($stmt, $layout, $one_id, $specialized, $id);
+		if (count($root->Invoices) !== 1 || $root->Invoices[0]->Id !== $id || $root->Invoices[0]->Number !== $number) {
+			throw new Exception("Incorrect invoice");
+		}
+	}
+}
+
+/** Time both bind paths on the same prepared statement and verify its reuse. */
+function input_compare(mysqli $db, bool $one_id, int $pairs, int $reads): void
+{
+	$sql = "SELECT `Id`, `Number` FROM `Invoices` WHERE `Id` = 7 ORDER BY `Id`";
+	if ($one_id) { $sql = "SELECT `Id`, `Number` FROM `Invoices` WHERE `Id` = ? ORDER BY `Id`"; }
+	$prepared = $db->prepare($sql);
+	if (!$prepared) { throw new Exception($db->error); }
+	$stmt mysqli_stmt = $prepared;
+	$layout = new mysqli_layout("is");
+	input_trial($stmt, $layout, $one_id, false, 32);
+	input_trial($stmt, $layout, $one_id, true, 32);
+	$prepares = session_count($db, "Com_stmt_prepare");
+	$executes = session_count($db, "Com_stmt_execute");
+	for ($pair = 0; $pair < $pairs; $pair++) {
+		for ($arm = 0; $arm < 2; $arm++) {
+			$specialized = ($pair + $arm) % 2 === 1;
+			$start = timestamp_us($db);
+			input_trial($stmt, $layout, $one_id, $specialized, $reads);
+			$elapsed = timestamp_us($db) - $start;
+			echo (int)$one_id, " ", $pair, " ", (int)$specialized, " ", $elapsed, "\n";
+		}
+	}
+	if (session_count($db, "Com_stmt_prepare") !== $prepares ||
+		session_count($db, "Com_stmt_execute") !== $executes + 2 * $pairs * $reads) {
+		throw new Exception("Unexpected prepared statement counters");
+	}
+}
+
+$args = cli_arguments();
+$socket string = $args[1];
+$db = new mysqli("localhost", "root", "", "invoice_test", 0, $socket);
+input_compare($db, false, (int)$args[2], (int)$args[3]);
+input_compare($db, true, (int)$args[2], (int)$args[3]);
+return 0;

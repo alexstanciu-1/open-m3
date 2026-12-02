@@ -87,7 +87,7 @@ def stage_php(work, profile):
 
 def profile_native(work):
     # Wrap individual connector calls and only the row consumer (after fetching).
-    names = ("query", "prepare", "execute_values", "stmt_get_result", "stmt_open_cursor", "cursor_next", "fetch_row", "commit")
+    names = ("query", "prepare", "execute_values", "stmt_execute", "stmt_get_result", "stmt_open_cursor", "cursor_next", "stmt_open_typed_cursor", "cursor_advance", "fetch_row", "commit")
     header = work / "page.hpp"
     wrappers = ['#include <chrono>', '#include <cstdio>', '#include <utility>']
     wrappers.extend(f'#include <scpp/mysqli/{name}.hpp>' for name in names)
@@ -112,8 +112,8 @@ inline long long boundary() {
     return now / 1000;
 }
 """)
-    phases = dict(query="snapshot", prepare="prepare", execute_values="execute", stmt_get_result="result_setup",
-                  stmt_open_cursor="result_setup", cursor_next="fetch",
+    phases = dict(query="snapshot", prepare="prepare", execute_values="execute", stmt_execute="execute", stmt_get_result="result_setup",
+                  stmt_open_cursor="result_setup", cursor_next="fetch", stmt_open_typed_cursor="result_setup", cursor_advance="fetch",
                   fetch_row="fetch", commit="commit", state_query="state", state_fetch="state")
     for wrapper, phase in phases.items():
         name = {"state_query": "query", "state_fetch": "fetch_row"}.get(wrapper, wrapper)

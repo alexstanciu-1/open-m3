@@ -16,11 +16,11 @@ def execution_members(name, qualified, relations, nested, qualified_types):
                       {t for refs in nested.values() for _, _, t in refs}) - {name})
     for target in targets:
         code.append(f"  private ?OpenM3Read_{target} $map_{target};")
-    code += [f"  private function owner(int $index, OpenM3GraphStep $step, dynamic $row): {qualified} {{",
-             "    if ($index !== 0) { return $this->objects[(int)$row[$step->owner]]; }",
+    code += [f"  private function owner(int $index, OpenM3GraphStep $step, mysqli_cursor $row): {qualified} {{",
+             "    if ($index !== 0) { return $this->objects[$row->get_int($step->owner)]; }",
              "    $owner = $this->load($row, 0, $step->layout);",
              "    $this->roots[] = $owner;", "    return $owner;", "  }",
-             "  public override function consume(int $index, OpenM3GraphStep $step, dynamic $row): void {",
+             "  public override function consume(int $index, OpenM3GraphStep $step, mysqli_cursor $row): void {",
              "    $owner = $this->owner($index, $step, $row);"]
     if relations:
         code += ["    foreach ($step->actions as $action) {", "      switch ($action->edge) {"]
@@ -34,7 +34,7 @@ def execution_members(name, qualified, relations, nested, qualified_types):
                          "          break;", "        }"]
             else:
                 code += [f'        $owner->orm_load_relation("{prop}", "complete");',
-                         "        if (is_null($row[$action->offset])) { break; }"]
+                         "        if ($row->is_null($action->offset)) { break; }"]
             lines, reader = map_for(name, target, "        ")
             code.extend(lines)
             load = f"{reader}->load($row, $action->offset, $action->layout)"
@@ -49,11 +49,11 @@ def execution_members(name, qualified, relations, nested, qualified_types):
         code += ['      default: throw new Exception("Invalid graph relationship slot");', "      }", "    }"]
     code.append("  }")
     for parent, refs in nested.items():
-        code += [f"  private function references_{parent}({qualified_types[parent]} $owner, OpenM3GraphStep $step, dynamic $row): void {{",
+        code += [f"  private function references_{parent}({qualified_types[parent]} $owner, OpenM3GraphStep $step, mysqli_cursor $row): void {{",
                  "    foreach ($step->references as $ref) {", "      switch ($ref->edge) {"]
         for slot, prop, target in refs:
             code += [f"      case {slot}:", f'        $owner->orm_load_relation("{prop}", "complete");',
-                     "        if (is_null($row[$ref->offset])) { break; }"]
+                     "        if ($row->is_null($ref->offset)) { break; }"]
             lines, reader = map_for(name, target, "        ")
             code.extend(lines)
             code += [f"        $owner->{prop} = {reader}->load($row, $ref->offset, $ref->layout);", "        break;"]
@@ -81,7 +81,8 @@ def graph_models(models, identities):
         relations = [(slot, key, p["type"], p.get("type.list", False))
                      for slot, (key, p) in enumerate(properties) if p["type"] not in kinds]
         base = " extends OpenM3GraphExecution" if name in roots else ""
-        code = [f'class OpenM3Read_{name}{base} {{', f'  public hash<{qualified},int> $objects;']
+        code = [f'class OpenM3Read_{name}{base} {{', f'  public hash<{qualified},int> $objects;',
+                '  public function __construct() {', '    $this->objects->reserve(16);', '  }']
         if name in roots:
             nested = {}
             for target in sorted({t for _, _, t, many in relations if many}):
@@ -92,21 +93,21 @@ def graph_models(models, identities):
                     nested[target] = refs
             code.extend(execution_members(name, qualified, relations, nested, qualified_types))
         code += [
-                 f'  public function load(dynamic $row, int $offset, OpenM3GraphLayout $layout): {qualified} {{',
-                 '    $id = (int)$row[$offset];',
+                 f'  public function load(mysqli_cursor $row, int $offset, OpenM3GraphLayout $layout): {qualified} {{',
+                 '    $id = $row->get_int($offset);',
                  '    $object = hash_get_or_null($this->objects, $id);',
                  '    if ($object === null) {',
                  f'      $object = new {qualified}();',
                  f'      $object->{identity} = $id;',
                  '      $this->objects[$id] = $object;',
                  '    }',
-                 '    foreach ($layout->slots as $i => $slot) {', '      $cell = $row[$offset + $i + 1];',
+                 '    foreach ($layout->slots as $i => $slot) {', '      $column = $offset + $i + 1;', '      $missing = $row->is_null($column);',
                  '      if ($slot < 0) {', '        $slot = -1 - $slot;',
-                 '        if (is_null($cell)) { throw new Exception("SQL NULL for required graph field"); }', '      }', '      switch ($slot) {']
+                 '        if ($missing) { throw new Exception("SQL NULL for required graph field"); }', '      }', '      switch ($slot) {']
         for slot, key, kind, required in fields:
             code.append(f'      case {slot}:')
             null = f'throw new Exception("SQL NULL for {name}.{key}");' if required else f'$object->{key} = null;'
-            code += [f'        if (is_null($cell)) {{ {null} }}',
-                     f'        else {{ $object->{key} = ({kind})$cell; }}', '        break;']
+            code += [f'        if ($missing) {{ {null} }}',
+                     f'        else {{ $object->{key} = $row->get_{kind}($column); }}', '        break;']
         code += ['      default: throw new Exception("Invalid graph field slot");', '      }', '    }', '    return $object;', '  }', '}']
         yield f"{name}.graph.phs", "\n".join(code) + "\n"
