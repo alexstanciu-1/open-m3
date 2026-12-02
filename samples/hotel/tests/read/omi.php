@@ -3,7 +3,18 @@ require __DIR__ . '/../../../invoice/bench/qquery/legacy.php';
 
 /** Application root for the legacy Hotels collection. */
 class Application extends Row {
+	public $Properties;
 	public $Hotels;
+
+	public function setProperties($rows)
+	{
+		$this->Properties = $rows;
+	}
+
+	public function setProperties_Item_($row, $index, $id, $check)
+	{
+		$this->Properties[$index] = $row;
+	}
 
 	public function setHotels($rows)
 	{
@@ -57,6 +68,10 @@ QModelQuery::$TypesCache['HotelFacility']['Name'] = scalarField('Name', 'string'
 $db = new Storage();
 $db->connection = new mysqli('localhost', 'root', '', 'hotel_read',0, $argv[1]);
 $selector = trim(file_get_contents(__DIR__ . '/selector.qquery'));
+if (($argv[2] ?? '') === 'rooms') {
+	require __DIR__ . '/rooms.php';
+	return;
+}
 if (isset($argv[2])) {
 	require __DIR__ . '/../../../invoice/bench/qquery/bench.php';
 	bench_qquery($db, $selector, 'Hotels', (int)$argv[2]);

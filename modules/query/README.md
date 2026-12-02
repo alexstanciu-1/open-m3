@@ -384,7 +384,10 @@ the full descriptor string.
 The [compiler request for separate query files](../../docs/simple-cpp-compiler-requests.md#compiler-debt--one-generated-file-per-query)
 covers incremental compilation of companions. A common executor drives
 the steps, reuses prepared handles on the active connection and batches up
-to 500 root identities. Each execution shares a single identity map per
+to 500 owner identities per child query. Each collection step identifies the
+earlier step that loaded its owners. When a room appears in a selected property,
+for example, its ID feeds the rate-index step. A shared room contributes its ID
+once to that occurrence. Leaf steps retain no list of output IDs. Each execution shares a single identity map per
 model across all occurrences and batches, so selecting additional fields
 through a second route enriches the same object. Each graph step opens a prepared-result cursor and hydrates rows through EOF before executing the next batch. A fetch or hydration error releases the cursor on stack unwind before the executor rolls back an owned snapshot. SQL projections remain buffered so callers can retain or interleave them. The model's `orm_relation_state("Items")` reports
 `filtered`, `complete` or `unloaded` independently of the collection size.
@@ -397,7 +400,15 @@ it opens a read-only repeatable-read snapshot on an idle autocommit connection.
 It checks transaction ownership, then sends the isolation setting and snapshot
 start in one MariaDB anonymous block. On success it waits for COMMIT before
 returning the connection to the caller. A caller-managed transaction keeps
-its existing isolation and lifetime. Graph grouping, nested collections and per-child pagination remain open.
+its existing isolation and lifetime.
+
+Use `Items.{Id ORDER BY UnitPrice DESC LIMIT 2 PER OWNER}` to return up to
+two matching items for each selected parent. Owned and junction collections
+accept a literal count or an integer capture. MariaDB filters the child rows,
+then ranks the selected rows within each owner using the requested order and
+the child identity as a tie-breaker. The typed cursor receives the usual
+columns. A limited collection has state `filtered`, including when it is empty.
+Plain child LIMIT, child offsets, graph grouping and traversal beyond a joined singular reference remain open.
 The [Hotel read parity test](../../samples/hotel/tests/read/README.md) compares
 a paged graph against the archived QQuery implementation.
 

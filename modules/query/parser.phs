@@ -443,6 +443,18 @@ class QueryParser {
 				$this->advance();
 			}
 		}
+		if (!$root && $this->word("limit")) {
+			$this->advance();
+			$node->limit = $this->page_value();
+			if (!$this->word("per")) {
+				$this->fail("expected PER OWNER after child LIMIT count");
+			}
+			$this->advance();
+			if (!$this->word("owner")) {
+				$this->fail("expected OWNER");
+			}
+			$this->advance();
+		}
 		if ($root && $this->word("limit")) {
 			$this->advance();
 			$first = $this->page_value();

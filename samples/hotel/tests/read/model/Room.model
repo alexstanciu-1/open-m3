@@ -1,0 +1,9 @@
+{
+  name: "Room",
+  namespace: "HotelRead",
+  storage: { table: "Rooms" },
+  properties: {
+    PropertyId: { type: "integer", required: true },
+    Rates_Indexes: { type: "RateIndex", "type.list": true, storage: { oneToMany: "RoomId" } }
+  }
+}

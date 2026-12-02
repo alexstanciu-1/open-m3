@@ -3,6 +3,7 @@
   namespace: "HotelRead",
   "orm.entry": true,
   properties: {
+    Properties: { type: "Property", "type.list": true, "struct.sub": true },
     Hotels: { type: "Hotel", "type.list": true, "struct.sub": true }
   }
 }

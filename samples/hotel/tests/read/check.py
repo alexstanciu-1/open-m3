@@ -55,13 +55,20 @@ def main():
                 "hotel 30", "link 301 1 Pool 1", "hotel 40"]
     with tempfile.TemporaryDirectory(prefix="hotel-read-") as directory:
         work = Path(directory)
-        program = build(args.compiler.resolve(), args.reader.resolve(), args.provider.resolve(), work)
+        source = (here / "main.phs.in").read_text().replace("HOTEL_SELECTOR", (here / "selector.qquery").read_text().strip())
+        source = source.replace("return 0;", (here / "rooms.phs.in").read_text().replace(
+            "ROOM_SELECTOR", (here / "rooms.qquery").read_text().strip()) + "\nreturn 0;")
+        program = build(args.compiler.resolve(), args.reader.resolve(), args.provider.resolve(), work, main_source=source)
         with temporary_db(work) as socket:
             subprocess.run(["mariadb", "--no-defaults", "-uroot", f"--socket={socket}"],
                            input=(here / "fixture.sql").read_bytes(), check=True)
             # The archived PHP reader accesses undefined keys in its sparse metadata arrays.
             omi = subprocess.check_output(["php", "-d", "error_reporting=E_ERROR|E_PARSE",
                                           here / "omi.php", socket], text=True).splitlines()
+            omi += subprocess.check_output(["php", "-d", "error_reporting=E_ERROR|E_PARSE",
+                                           here / "omi.php", socket, "rooms"], text=True).splitlines()
+            expected += ["property 7", "room 101", "rate 502 42 Standard", "room 102",
+                         "property 8", "room 201", "rate 504 42 Standard", "property 9"]
             native = subprocess.check_output([program, socket], text=True).splitlines()
             assert omi == expected, ("Omi", omi, expected)
             assert native == omi, ("OpenM3", native, "Omi", omi)
