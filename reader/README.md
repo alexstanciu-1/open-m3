@@ -124,6 +124,13 @@ customer objects with a persistent `Id` in `Recipients`. An optional new
 invoice's sequence ID on its original object when the outer transaction commits.
 A rolled-back graph can be retried on the same objects.
 
+For new invoices, assign the same authored Customer object to each invoice's
+`Customer` property in one `db_save`. It can also appear in `App.Customers`.
+The writer inserts it once, binds its generated ID to each invoice through the
+declared reference column and publishes the IDs after commit. A failed save
+can be retried with those same objects. An ID-bearing singular target is
+validated in the transaction. Existing-invoice reference edits remain open.
+
 The optional Items mode defaults to `Orm::MERGE`. For an existing authored
 invoice, call `$invoice->set_Items($items)` and pass `Orm::REPLACE` to
 `Orm::db_save($db, $app, Orm::REPLACE)` or `$tx->db_save($app, Orm::REPLACE)`.

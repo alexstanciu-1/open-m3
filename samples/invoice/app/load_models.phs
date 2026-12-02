@@ -40,13 +40,14 @@ class WriterOccurrence {
 	public string $owner_column;
 	public string $junction;
 	public string $target_column;
+	public string $reference_column;
 	public string $sequence;
 	public bool $auto_increment;
 	public hash<WriterField,string> $fields;
 
 	/** Decode the build-time field records once when this occurrence is requested. */
 	public function __construct(string $path, string $table, string $identity, string $owner,
-		string $junction, string $target, string $sequence, bool $auto_increment, string $specs)
+		string $junction, string $target, string $reference, string $sequence, bool $auto_increment, string $specs)
 	{
 		$this->path = $path;
 		$this->table = $table;
@@ -54,6 +55,7 @@ class WriterOccurrence {
 		$this->owner_column = $owner;
 		$this->junction = $junction;
 		$this->target_column = $target;
+		$this->reference_column = $reference;
 		$this->sequence = $sequence;
 		$this->auto_increment = $auto_increment;
 		$this->fields = [];
@@ -76,6 +78,10 @@ class InvoiceWriteModel {
 	public WriterOccurrence $invoice;
 	public InvoiceItemResolvedScalars $item_scalars;
 	public WriterOccurrence $item;
+	public WriterOccurrence $customers;
+	public CustomerResolvedScalars $customer_scalars;
+	public WriterOccurrence $customer_reference;
+	public CustomerResolvedScalars $reference_scalars;
 	public WriterOccurrence $recipients;
 	public DeliveryNoteResolvedScalars $note_scalars;
 	public WriterOccurrence $note;
@@ -84,13 +90,17 @@ class InvoiceWriteModel {
 	public vector<string> $note_columns;
 
 	/** CONSTRUCTOR */
-	/** Bind the four prepared occurrences used by the typed invoice writer. */
+	/** Bind the prepared occurrences used by the typed invoice writer. */
 	public function __construct()
 	{
 		$this->invoice = writer_occurrence("App.Invoices");
 		$this->invoice_scalars = new InvoiceResolvedScalars($this->invoice);
 		$this->item = writer_occurrence("App.Invoices.Items");
 		$this->item_scalars = new InvoiceItemResolvedScalars($this->item);
+		$this->customers = writer_occurrence("App.Customers");
+		$this->customer_scalars = new CustomerResolvedScalars($this->customers);
+		$this->customer_reference = writer_occurrence("App.Invoices.Customer");
+		$this->reference_scalars = new CustomerResolvedScalars($this->customer_reference);
 		$this->recipients = writer_occurrence("App.Invoices.Recipients");
 		$this->note = writer_occurrence("App.Invoices.DeliveryNote");
 		$this->note_scalars = new DeliveryNoteResolvedScalars($this->note);

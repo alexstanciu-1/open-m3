@@ -467,6 +467,34 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         assert invoice_rows() == after
         print("Verified 502 authored item identities across batches, rollback, same-object retry and replay.")
 
+        def shared_save(scenario):
+            result = subprocess.run([work / "native/program", socket, "--shared-customer", scenario],
+                                    text=True, capture_output=True)
+            assert result.returncode == 0, (result.stdout, result.stderr)
+            return result.stdout.strip()
+
+        def verify_shared(scenario, customers, invoices, reference):
+            customer_rows = f"SELECT Id,Email FROM {customers} WHERE Name='Shared customer fixture'"
+            invoice_rows_sql = f"SELECT Number,Id,{reference} FROM {invoices} WHERE Number LIKE 'Shared %'"
+            prior_customers = set(query(customer_rows))
+            prior_invoices = set(query(invoice_rows_sql))
+            customer, first, second = map(int, shared_save(scenario).split())
+            assert first != second and min(customer, first, second) > 0
+            assert set(query(customer_rows)) - prior_customers == {f"{customer}\tshared@example.test"}
+            actual_invoices = set(query(invoice_rows_sql))
+            assert actual_invoices - prior_invoices == {
+                f"Shared first\t{first}\t{customer}", f"Shared second\t{second}\t{customer}"}, actual_invoices
+
+        query("ALTER TABLE InvoiceDeliveryNotes ADD CONSTRAINT reject_shared_note "
+              "CHECK (Text <> 'reject-shared-customer-note')")
+        before_shared = invoice_rows()
+        customers_before_shared = query("SELECT * FROM Customers ORDER BY Id")
+        shared_save("fail")
+        assert invoice_rows() == before_shared
+        assert query("SELECT * FROM Customers ORDER BY Id") == customers_before_shared
+        verify_shared("retry", "Customers", "Invoices", "CustomerId")
+        print("Verified late rollback and same-object retry with one new customer shared by two invoices.")
+
         # Runtime JSON is not consulted. The required flag only changes after regenerating the writer.
         variant = work / "variant"
         variant.mkdir()
@@ -488,6 +516,7 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
                 file.write_text(text.replace("    InvoiceId: {", "    ParentBillId: {"))
             invoice_model = source / "invoice.model"
             invoice_model.write_text(invoice_model.read_text().replace("    Number: {", '    Memo: { type: "string" },\n    Number: {'))
+            invoice_model.write_text(invoice_model.read_text().replace('reference: "CustomerId"', 'reference: "BuyerKey"'))
             fixture = app / manifest["entry"]
             fixture.write_text(fixture.read_text().replace('$invoice->Number = "Reflected";',
                                                            '$invoice->Memo = "Added by reflection";\n    $invoice->Number = "Reflected";'))
@@ -495,7 +524,8 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
                 return "`" + name.replace("`", "``") + "`"
             query("RENAME TABLE " + ", ".join(f"{ident(old)} TO {ident(new)}" for old, new in replacements.items()
                                               if old != "InvoiceId"))
-            query("ALTER TABLE Bills MODIFY COLUMN Id INT NOT NULL DEFAULT (NEXT VALUE FOR Bill_seq), ADD COLUMN Memo VARCHAR(255)")
+            query("ALTER TABLE Bills MODIFY COLUMN Id INT NOT NULL DEFAULT (NEXT VALUE FOR Bill_seq), ADD COLUMN Memo VARCHAR(255), "
+                  "CHANGE CustomerId BuyerKey INT NULL")
             query("ALTER TABLE `Bill``Lines` CHANGE InvoiceId ParentBillId INT NOT NULL")
             subprocess.run([sys.executable, sample / "refresh_writer.py", Path(sys.argv[4]).resolve(), compiler,
                             "--models", source, "--output", app / "samples/invoice/generated"], check=True)
@@ -521,3 +551,5 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             subprocess.run([work / "native/program", socket, "--delete-authored", authored], cwd=work, check=True)
             assert query(f"SELECT COUNT(*) FROM BillLinks WHERE InvoiceId={authored}") == ["0"]
             print("Verified regenerated path overrides, renamed storage, sequence, owner column and all write shapes.")
+            verify_shared("reference-only", "Accounts", "Bills", "BuyerKey")
+            print("Verified shared creation through the renamed singular reference and tables.")
