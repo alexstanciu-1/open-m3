@@ -587,13 +587,13 @@ function recipient_write_count(mysqli $db): int
 }
 
 /** Exercise independent membership modes on an existing invoice. */
-function save_recipient_membership(mysqli $db, int $owner, int $keep, int $add, int $item_id, string $mode): void
+function save_recipient_membership(mysqli $db, int $owner, int $keep, int $add, int $item_id, string $mode, bool $selected): void
 {
 	$app = new AuthoredApp();
 	$invoice = new AuthoredInvoice();
 	$invoice->Id = $owner;
 	$app->Invoices[] = $invoice;
-	if ($mode === "filtered" || $mode === "filtered-clear")
+	if (str_starts_with($mode, "filtered"))
 	{
 		OpenM3Query::use_connection($db);
 		$app = query { ROOT Invoices.{Recipients.{Name WHERE Id=$keep} WHERE Id=$owner} };
@@ -605,7 +605,7 @@ function save_recipient_membership(mysqli $db, int $owner, int $keep, int $add, 
 	if ($mode === "empty" || $mode === "filtered-clear") {
 		$invoice->set_Recipients([]);
 	}
-	else if ($mode !== "omit" && $mode !== "filtered")
+	else if ($mode !== "omit" && $mode !== "filtered" && $mode !== "filtered-merge")
 	{
 		$b = new AuthoredCustomer();
 		$b->Id = $keep;
@@ -624,7 +624,15 @@ function save_recipient_membership(mysqli $db, int $owner, int $keep, int $add, 
 		$invoice->set_DeliveryNote($note);
 	}
 	$before = recipient_write_count($db);
-	if ($mode === "items") {
+	if ($selected)
+	{
+		$invoice->set_Number("excluded");
+		$invoice->set_Items([]);
+		foreach ($invoice->Recipients as $recipient) { $recipient->set_Name("excluded"); }
+		$intent = ($mode === "merge" || $mode === "filtered-merge") ? Orm::MERGE : Orm::REPLACE;
+		Orm::db_save($db, $app, $intent, InvoiceWriteModel::get()->selectors->recipients_id);
+	}
+	else if ($mode === "items") {
 		Orm::db_save($db, $app, Orm::REPLACE);
 	}
 	else if ($mode === "all" || $mode === "all-late" || $mode === "filtered" || $mode === "omit") {
@@ -684,13 +692,28 @@ function selected_customer_save(mysqli $db, int $owner, int $sibling, int $targe
 	$invoice->Id = $owner;
 	$app->Invoices[] = $invoice;
 	$selectors = InvoiceWriteModel::get()->selectors;
-	if ($mode === "tamper")
+	if ($mode === "tamper" || $mode === "tamper-recipient")
 	{
 		OpenM3Query::use_connection($db);
-		$loaded = query { ROOT Invoices.{Customer.{Name} WHERE Id=$owner} };
-		$customer = $loaded->Invoices[0]->Customer;
-		if ($customer === null || $customer->Id === $target) {
-			throw new Exception("Expected a different persisted customer");
+		$selection = $selectors->number_customer_id;
+		$loaded = new AuthoredApp();
+		if ($mode === "tamper-recipient")
+		{
+			$loaded = query { ROOT Invoices.{Recipients.{Name} WHERE Id=$owner} };
+			$recipient = $loaded->Invoices[0]->Recipients[0];
+			if ($recipient->Id === $target) { throw new Exception("Expected a different recipient"); }
+			$recipient->Id = $target;
+			$selection = $selectors->number_recipients_id;
+		}
+		else
+		{
+			$loaded = query { ROOT Invoices.{Customer.{Name} WHERE Id=$owner} };
+			$customer = $loaded->Invoices[0]->Customer;
+			if ($customer === null || $customer->Id === $target) {
+				throw new Exception("Expected a different persisted customer");
+			}
+			$customer->Id = $target;
+			$loaded->Invoices[0]->set_Customer($customer);
 		}
 		$marker = "identity guard batch";
 		$batch = query { ROOT Invoices.{Number WHERE CustomerName=$marker} };
@@ -700,10 +723,8 @@ function selected_customer_save(mysqli $db, int $owner, int $sibling, int $targe
 		$other->Id = $sibling;
 		$other->set_Number("must roll back");
 		$batch->Invoices[] = $other;
-		$customer->Id = $target;
-		$loaded->Invoices[0]->set_Customer($customer);
 		$batch->Invoices[] = $loaded->Invoices[0];
-		Orm::db_save($db, $batch, Orm::MERGE, $selectors->number_customer_id);
+		Orm::db_save($db, $batch, Orm::MERGE, $selection);
 		return;
 	}
 	$invoice->set_Number("excluded");
@@ -888,8 +909,9 @@ try {
 		authored_invoice_save($db);
 		return 0;
 	}
-	if (count($args) === 8 && $args[2] === "--recipient-membership") {
-		save_recipient_membership($db, (int)$args[3], (int)$args[4], (int)$args[5], (int)$args[6], $args[7]);
+	if (count($args) === 8 && ($args[2] === "--recipient-membership" || $args[2] === "--selected-recipients")) {
+		save_recipient_membership($db, (int)$args[3], (int)$args[4], (int)$args[5], (int)$args[6], $args[7],
+			$args[2] === "--selected-recipients");
 		return 0;
 	}
 	if (count($args) === 7 && $args[2] === "--selected-customer") {

@@ -649,7 +649,7 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
                                              if invoices == "Invoices" else ("BillLinks", "`Bill``Lines`", "ParentBillId"))
             added, = query(f"INSERT INTO {customers} (Name) VALUES ('Recipient C'); SELECT LAST_INSERT_ID()")
             query(f"INSERT INTO {junction} (InvoiceId,CustomerId) VALUES "
-                  f"({first},{customer}),({first},{other}),({second},{customer})")
+                  f"({first},{customer}),({first},{other}),({second},{customer}),({second},{other})")
             query(f"INSERT INTO {lines} ({owner_column},Description,Quantity) VALUES "
                   f"({first},'scope one',1),({first},'scope two',2)")
             item_sql = f"SELECT Id FROM {lines} WHERE {owner_column}={first} ORDER BY Id"
@@ -661,8 +661,9 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             original = {str(customer), other}
             desired = {other, added}
 
-            def membership(mode, expected, target=added, error=None):
-                result = subprocess.run([work / "native/program", socket, "--recipient-membership", str(first),
+            def membership(mode, expected, target=added, error=None, *, selected=False):
+                command = "--selected-recipients" if selected else "--recipient-membership"
+                result = subprocess.run([work / "native/program", socket, command, str(first),
                                          other, target, items[0], mode], text=True, capture_output=True)
                 if error:
                     assert result.returncode and error in result.stdout, result
@@ -673,6 +674,31 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
                 assert query(f"SELECT * FROM {customers} ORDER BY Id") == saved_customers
                 return result.stdout.strip()
 
+            before_pair = query(pair)
+            membership("merge", original | desired, selected=True)
+            membership("swap", desired, selected=True)
+            assert membership("replay", desired, selected=True) == "0"
+            membership("omit", desired, selected=True)
+            if invoices == "Invoices":
+                membership("filtered-merge", desired, selected=True)
+                membership("filtered", desired, error="Cannot replace filtered App.Invoices.Recipients", selected=True)
+                membership("filtered-swap", original, str(customer), selected=True)
+                membership("filtered-clear", set(), selected=True)
+            membership("swap", original, str(customer), selected=True)
+            assert query(pair) == before_pair and query(item_sql) == items
+            if invoices == "Invoices":
+                before_links = query(links)
+                query("INSERT INTO Invoices (Number,CustomerName) "
+                      "SELECT 'original','identity guard batch' FROM seq_1_to_499")
+                result = subprocess.run([work / "native/program", socket, "--selected-customer", str(first),
+                                         str(second), added, "tamper-recipient"], capture_output=True, text=True)
+                assert result.returncode and "Cannot change persisted Id at App.Invoices.Recipients.Id" in result.stdout
+                assert query(pair) == before_pair and query(links) == before_links
+                assert query(f"SELECT * FROM {customers} ORDER BY Id") == saved_customers
+                assert query("SELECT COUNT(*) FROM Invoices WHERE CustomerName='identity guard batch' "
+                             "AND Number='original'") == ["499"]
+                query("DELETE FROM Invoices WHERE CustomerName='identity guard batch'")
+            print(f"Verified selected recipient merge, replacement, replay and owner isolation on {junction}.")
             membership("omit", original)
             membership("missing", original, "2147483647", "Unknown Customer")
             membership("late", original, error="reject_shared_note")

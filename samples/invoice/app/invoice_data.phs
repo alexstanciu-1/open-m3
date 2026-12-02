@@ -129,7 +129,7 @@ function invoice_create_input(AuthoredInvoice $record, InvoiceSaveSelection $sel
 	$invoice = new InvoiceData($record->Number, $record->CustomerName);
 	$invoice->source = $record;
 	$invoice->copy_fields($record);
-	if ($selection->unrestricted) {
+	if ($selection->recipients_id) {
 		foreach ($record->Recipients as $recipient) {
 			$recipient->orm_check_id("App.Invoices.Recipients.Id");
 			$id = $recipient->Id;

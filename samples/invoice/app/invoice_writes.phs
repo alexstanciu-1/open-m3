@@ -708,7 +708,7 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 				$edits->remove_delivery_note($id);
 			}
 		}
-		if (!$selection->unrestricted) { continue; }
+		if (!$selection->recipients_id) { continue; }
 		$recipients vector<int> = [];
 		foreach ($record->Recipients as $customer) {
 			$customer->orm_check_id("App.Invoices.Recipients.Id");
@@ -1040,6 +1040,8 @@ class OrmTransaction {
 					throw new Exception("Unknown save mode: $mode");
 				}
 				$replace_items = $mode === Orm::REPLACE;
+				// Unrestricted REPLACE retains its original Items-only scope.
+				$replace_recipients = $replace_items && !$selection->unrestricted && $selection->recipients_id;
 			}
 			else if (is_array($replace_paths))
 			{
@@ -1144,7 +1146,7 @@ class OrmTransaction {
 				}
 				$ids = allocate_invoice_ids($db, $count);
 				insert_invoice_graph($statements, $invoices, $ids, $authored_items, $customers, $selection);
-				if ($selection->unrestricted || $selection->note_text) { insert_invoice_relations($statements, $invoices, $ids); }
+				if ($selection->recipients_id || $selection->note_text) { insert_invoice_relations($statements, $invoices, $ids); }
 				for ($slot = 1; $slot <= $count; $slot += 1) { $batch->allocated[] = $ids[$slot]; }
 			}
 			$authored_items->flush($statements);

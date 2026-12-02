@@ -290,14 +290,18 @@ class InvoiceSaveSelectors {
     public readonly InvoiceSaveSelection $item_quantity;
     public readonly InvoiceSaveSelection $number_customer_id;
     public readonly InvoiceSaveSelection $number_items;
+    public readonly InvoiceSaveSelection $number_recipients_id;
+    public readonly InvoiceSaveSelection $recipients_id;
     public function __construct() {
         $this->all = new InvoiceSaveSelection(true, [], [], true, true);
-        $this->customer_id = new InvoiceSaveSelection(false, [0], [0], false, false, true);
-        $this->delivery_note_text = new InvoiceSaveSelection(false, [0], [0], false, true, false);
-        $this->invoice_items = new InvoiceSaveSelection(false, [66], [13], true, false, false);
-        $this->item_description_quantity = new InvoiceSaveSelection(false, [0], [5], true, false, false);
-        $this->item_quantity = new InvoiceSaveSelection(false, [0], [4], true, false, false);
-        $this->number_customer_id = new InvoiceSaveSelection(false, [64], [0], false, false, true);
-        $this->number_items = new InvoiceSaveSelection(false, [64], [13], true, false, false);
+        $this->customer_id = new InvoiceSaveSelection(false, [0], [0], false, false, true, false);
+        $this->delivery_note_text = new InvoiceSaveSelection(false, [0], [0], false, true, false, false);
+        $this->invoice_items = new InvoiceSaveSelection(false, [66], [13], true, false, false, false);
+        $this->item_description_quantity = new InvoiceSaveSelection(false, [0], [5], true, false, false, false);
+        $this->item_quantity = new InvoiceSaveSelection(false, [0], [4], true, false, false, false);
+        $this->number_customer_id = new InvoiceSaveSelection(false, [64], [0], false, false, true, false);
+        $this->number_items = new InvoiceSaveSelection(false, [64], [13], true, false, false, false);
+        $this->number_recipients_id = new InvoiceSaveSelection(false, [64], [0], false, false, false, true);
+        $this->recipients_id = new InvoiceSaveSelection(false, [0], [0], false, false, false, true);
     }
 }

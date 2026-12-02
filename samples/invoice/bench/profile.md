@@ -776,3 +776,24 @@ Each size had one warm-up pair and 30 measured pairs in alternating order. One p
 The paired ORM-time intervals covered zero at every size. Both passes verified every published item ID and owner against its labeled stored row, including the 501-item bulk-to-single tail. The candidate passed the full local writer suite, including rollback, same-object retry and regenerated storage names.
 
 A separate 30-pair repeat at 6,000 items reversed the starting order. The paired full-save change was −1.0% [−3.8%, +3.0%]. The initial apparent slowdown did not reproduce. The production writer retains its existing binder signatures because these runs showed no repeatable save-time improvement.
+
+### Owned Items replacement with detached position indexes
+
+Keep the current item-ID-to-owner map. The detached hash index gave no consistent full-save improvement. Direct indexing was sensitive to the distance between IDs. On the largest sparse fixture it increased median ORM time from 22.490 to 43.653 ms while DB time stayed around 159 ms.
+
+The comparison used the OpenM3 writer based on `567e858` with the Recipients selector, WSL, Simple C++ `47ffff815` for all three binaries, Clang `-O1`, Connector/C 3.3.17 and a local MariaDB 10.11.14 socket. Each invoice started with five items. One full replacement transaction updated four retained items, removed one and inserted one. Stored IDs started at 2³¹ and advanced by the indicated stride. The candidate writers built parallel vectors of retained uint32 item IDs and expected owners, then used the position returned by the index for the ownership check. Direct indexing had a 16 MiB budget per reconciliation batch of up to 500 invoices.
+
+Each cell gives independent median **ORM / DB / full save times in milliseconds**. ORM time includes collecting keys and building the map or index. DB time includes timed mysqli calls through Connector/C, from transaction begin through commit, including prepare, bind, execution and result handling. Graph construction and fixture setup happen outside the save timer.
+
+| Invoices | Stored items | ID stride | Current map | Detached hash | Direct index |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 5 | 1 | 0.204 / 2.788 / 2.993 | 0.218 / 2.599 / 2.824 | 0.212 / 2.674 / 2.871 |
+| 1 | 5 | 1024 | 0.193 / 2.463 / 2.658 | 0.202 / 2.547 / 2.727 | 0.203 / 2.622 / 2.832 |
+| 10 | 50 | 1 | 0.290 / 3.841 / 4.146 | 0.303 / 3.820 / 4.137 | 0.322 / 3.848 / 4.171 |
+| 10 | 50 | 1024 | 0.277 / 3.687 / 3.967 | 0.311 / 3.838 / 4.154 | 0.544 / 3.787 / 4.315 |
+| 250 | 1250 | 1 | 3.065 / 22.367 / 25.588 | 2.954 / 22.158 / 25.117 | 2.937 / 22.721 / 25.698 |
+| 250 | 1250 | 1024 | 2.938 / 21.768 / 24.724 | 2.977 / 22.195 / 25.101 | 7.840 / 22.322 / 30.326 |
+| 2000 | 10000 | 1 | 23.002 / 160.944 / 184.248 | 22.871 / 162.341 / 185.536 | 23.337 / 161.877 / 183.849 |
+| 2000 | 10000 | 1024 | 22.490 / 159.034 / 181.764 | 22.507 / 157.891 / 180.311 | 43.653 / 159.559 / 202.327 |
+
+Each size and stride used one warm-up per variant and 18 measured rounds with balanced execution order. Each save ran in a fresh process against a warm database with durable commits. All 432 measured saves and 24 warm-ups verified the retained IDs, owners and field values, removal of omitted items and one new item per invoice. Direct indexing was slower than the current map in all 18 paired full saves at both sparse sizes of 250 and 2,000 invoices.

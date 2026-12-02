@@ -21,6 +21,9 @@ def compile_selection(compiler, source, invoice, item, note):
     items = False
     note_text = False
     customer_id = False
+    recipients_id = False
+    recipients = invoice["properties"].get("Recipients", {})
+    junction = recipients.get("type.list") and recipients.get("storage", {}).get("manyToMany")
     customer_reference = relation_kind(invoice["properties"].get("Customer", {})) == "reference"
     owner = invoice["properties"]["Items"]["storage"]["oneToMany"]
     for field in expr["fields"]:
@@ -33,6 +36,11 @@ def compile_selection(compiler, source, invoice, item, note):
             continue
         if customer_reference and path == "Customer.Id":
             customer_id = True
+            continue
+        if junction and path == "Recipients" and not field["explicit"]:
+            continue
+        if junction and path == "Recipients.Id":
+            recipients_id = True
             continue
         if path in models and not field["explicit"]:
             items = items or path == "Items"
@@ -55,7 +63,7 @@ def compile_selection(compiler, source, invoice, item, note):
                 word, bit = divmod(slots.index(key), 16)
                 masks[scope][word] |= 1 << bit
     return (f"new InvoiceSaveSelection(false, {masks['']}, {masks['Items']}, "
-            f"{str(items).lower()}, {str(note_text).lower()}, {str(customer_id).lower()})")
+            f"{str(items).lower()}, {str(note_text).lower()}, {str(customer_id).lower()}, {str(recipients_id).lower()})")
 
 
 def catalog(compiler, sources, metadata):
