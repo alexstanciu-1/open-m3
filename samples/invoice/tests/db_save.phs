@@ -392,6 +392,36 @@ function authored_item_retry(mysqli $db): void
 	}
 	Orm::db_save($db, $app);
 }
+/** Merge an identified item and unsaved siblings using one prepared selection. */
+function save_selected_mixed(mysqli $db, int $id, int $item_id, string $test): void
+{
+	$graph = new AuthoredApp();
+	$invoice = new AuthoredInvoice();
+	$invoice->Id = $id;
+	$graph->Invoices[] = $invoice;
+	$edit = new AuthoredInvoiceItem();
+	$edit->Id = $item_id;
+	$edit->set_Quantity(5.0);
+	$invoice->Items[] = $edit;
+	$count = $test === "bulk" ? 501 : 1;
+	for ($i = 0; $i < $count; $i += 1)
+	{
+		$line = new AuthoredInvoiceItem();
+		$line->Description = "Shipping " . (string)$i;
+		$line->UnitPrice = 19.0;
+		if ($test !== "missing") { $line->Quantity = 1.0; }
+		$invoice->Items[] = $line;
+	}
+	$selectors = InvoiceWriteModel::get()->selectors;
+	$selection = $selectors->number_items;
+	if ($test === "excluded") { $selection = $selectors->item_quantity; }
+	if ($test === "bulk") { $selection = $selectors->item_description_quantity; }
+	Orm::db_save($db, $graph, Orm::MERGE, $selection);
+	foreach ($invoice->Items as $saved) {
+		echo (string)$saved->Id, "\n";
+	}
+}
+
 /** Exercise selected scalar patches through both transaction entry points. */
 function save_selected_fields(mysqli $db, int $id, int $item_id, string $test): void
 {
@@ -672,9 +702,9 @@ function verify_occurrence_binders(): void
 	$batch = new InvoiceInsertBatch($model->item->table, InvoiceItemWriteFields::columns($model->item->owner_column));
 	$authored = new AuthoredInvoiceItem();
 	$authored->Description = "Optional quantity";
-	InvoiceItemWriteFields::bind_authored($authored, $alternate, $batch);
+	InvoiceItemWriteFields::bind_authored($authored, $alternate, $batch, $model->selectors->all);
 	$missing = false;
-	try { InvoiceItemWriteFields::bind_authored($authored, $model->item_scalars, $batch); }
+	try { InvoiceItemWriteFields::bind_authored($authored, $model->item_scalars, $batch, $model->selectors->all); }
 	catch (Exception $e) {
 		if ($e->get_message() !== "Missing App.Invoices.Items.Quantity") { throw $e; }
 		$missing = true;
@@ -697,6 +727,10 @@ try {
 	if ($db->connect_errno !== 0) { throw new Exception($db->connect_error); }
 	if (count($args) === 3 && $args[2] === "--two-routes") { verify_occurrence_binders(); return 0; }
 	$schema = invoice_delete_schema();
+	if (count($args) === 6 && $args[2] === "--selected-mixed") {
+		save_selected_mixed($db, (int)$args[3], (int)$args[4], $args[5]);
+		return 0;
+	}
 	if (count($args) === 6 && $args[2] === "--selected") {
 		save_selected_fields($db, (int)$args[3], (int)$args[4], $args[5]);
 		return 0;

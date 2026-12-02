@@ -420,6 +420,37 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         assert query(f"SELECT Text FROM InvoiceDeliveryNotes WHERE Id={authored}") == ["Authored note"]
         query(f"UPDATE InvoiceItems SET Description='Authored item', Quantity=2.125 WHERE Id={line}")
         print("Verified prepared narrow and wildcard saves, omission, ownership and occurrence validation.")
+        # Keep this fixture isolated from the remaining authored-merge checks.
+        mixed_id, = query("INSERT INTO Invoices (Number,CustomerName) VALUES ('Mixed','Selector') RETURNING Id")
+        mixed_items = query(f"INSERT INTO InvoiceItems (InvoiceId,Description,Quantity) VALUES "
+                            f"({mixed_id},'First',1),({mixed_id},'Second',2),({mixed_id},'Third',3) RETURNING Id")
+        def selected_mixed(mode):
+            return subprocess.run([work / "native/program", socket, "--selected-mixed", mixed_id, mixed_items[0], mode],
+                                  cwd=work, capture_output=True, text=True)
+        mixed_before = invoice_rows()
+        for mode, field in [("missing", "Quantity"), ("excluded", "Description")]:
+            failed = selected_mixed(mode)
+            assert failed.returncode and f"Missing App.Invoices.Items.{field}" in failed.stdout, failed
+            assert invoice_rows() == mixed_before
+        success = selected_mixed("wildcard")
+        success.check_returncode()
+        edited, inserted = success.stdout.splitlines()
+        assert edited == mixed_items[0]
+        assert query(f"SELECT Id,Quantity FROM InvoiceItems WHERE InvoiceId={mixed_id} ORDER BY Id") == [
+            f"{edited}\t5.0000", f"{mixed_items[1]}\t2.0000", f"{mixed_items[2]}\t3.0000", f"{inserted}\t1.0000"]
+        assert query(f"SELECT Description,UnitPrice FROM InvoiceItems WHERE Id={inserted}") == ["Shipping 0\t19.0000"]
+        query("ALTER TABLE InvoiceItems ALTER COLUMN UnitPrice SET DEFAULT 3.25")
+        bulk = selected_mixed("bulk")
+        bulk.check_returncode()
+        kept, *published = bulk.stdout.splitlines()
+        assert kept == edited and len(set(published)) == 501
+        assert query(f"SELECT CONCAT(Id,':',Description) FROM InvoiceItems WHERE InvoiceId={mixed_id} "
+                     f"AND UnitPrice=3.25 AND Quantity=1 ORDER BY Id") == [
+                         f"{key}:Shipping {i}" for i, key in enumerate(published)]
+        query("ALTER TABLE InvoiceItems ALTER COLUMN UnitPrice DROP DEFAULT")
+        query(f"DELETE FROM InvoiceItems WHERE InvoiceId={mixed_id}")
+        query(f"DELETE FROM Invoices WHERE Id={mixed_id}")
+        print("Verified selected item update and inserts, sibling preservation, storage default, IDs and rollback.")
         before_merge = invoice_rows()
         for parent, child, mode, message in (
                 ("2147483647", line, "normal", "Unknown invoice"),

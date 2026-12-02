@@ -10,6 +10,8 @@ Prepare the runtime as described below, then build with Linux Clang/libc++, PHP 
 prepared Simple C++ checkout at the revision in [simplecpp.rev](../simplecpp.rev).
 Set `SCPP_ROOT` to that checkout. OpenM3 takes this dependency as a build argument.
 The build uses that checkout's default Clang runtime, generated headers and native facts.
+The generated model project enables native data-record reflection for the read planner’s row decoder.
+The invoice writer uses its prepared occurrence records and scalar binders with the compiler default.
 
 ```sh
 python3 reader/build.py "$SCPP_ROOT" /tmp/openm3-model-build
@@ -171,10 +173,12 @@ The transaction method takes the selector after the replacement mode too. The
 default selects all writable fields. A narrow selector updates the intersection
 of selected and supplied scalars. IDs still match rows and verify ownership.
 `Invoice::{Id,Number,Items.{*}}` includes the parent number and directly writable
-item scalars. Omitted siblings survive merge. This first selector slice handles
-existing invoice and item scalar patches. A selected unsaved invoice or item
-raises an error and rolls back. The default writer continues to handle creates
-and mixed graphs.
+item scalars. Omitted siblings survive merge. An existing invoice may mix identified items and new items in the same list.
+For each new item the writer binds the selected scalar values, supplies the owner
+ID, and publishes the generated item ID after commit. Unselected optional columns
+use their storage defaults. A missing required value or an excluded required
+field fails the whole save with its occurrence path. New root invoices currently
+require the default selection.
 
 Partial saves use `AppData` to record which fields, links and owned rows the
 caller intends to change. Assign the generated root to `$changes->graph` to

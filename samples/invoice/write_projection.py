@@ -33,13 +33,19 @@ def source_value(key, prop):
     return f"{converter}({value})"
 
 
-def bulk_item_binder(name, fields, guard):
-    """Emit the Connector/C columns in the same order as the scalar insert binder."""
-    code = [f"    public static function bulk(PendingAuthoredItems $pending, vector<int> $owners, {name}ResolvedScalars $fields): mysqli_batch {{",
+def selected_item_field(slots, key):
+    word, bit = divmod(slots[key], 16)
+    return f"($selection->word(true, {word}) & {1 << bit}) !== 0"
+
+
+def bulk_item_binder(name, fields, slots, guard):
+    """Emit selected Connector/C columns in SQL order, including their NULL indicators."""
+    code = [f"    public static function bulk(PendingAuthoredItems $pending, vector<int> $owners, {name}ResolvedScalars $fields, InvoiceSaveSelection $selection): mysqli_batch {{",
             "        $batch = new mysqli_batch();",
             '        if (!$batch->add_ints($owners)) { throw new Exception("Invalid item owner batch"); }']
     for key, prop in fields.items():
-        code.append(f"        $column_{key} vector<string> = [];")
+        code.extend([f"        $bind_{key} = {selected_item_field(slots, key)};",
+                     f"        $column_{key} vector<string> = [];"])
         if not prop.get("required"):
             code.append(f"        $null_{key} vector<int> = [];")
     code.extend(["        $start = count($pending->records) - count($owners);",
@@ -47,22 +53,25 @@ def bulk_item_binder(name, fields, guard):
                  "            $source = $pending->records[$start + $i];", "    " + guard])
     for key, prop in fields.items():
         cast = "(string)" if scalar_type(prop) in ("int", "integer", "float") else ""
-        code.append(f"            $value_{key} = $source->{key};")
+        code.extend([f"            if ($bind_{key}) {{", f"                $value_{key} = $source->{key};"])
         if prop.get("required"):
-            code.append(f"            $column_{key}[] = {cast}$value_{key};")
+            code.append(f"                $column_{key}[] = {cast}$value_{key};")
         else:
-            code.extend([f"            if ($value_{key} === null) {{",
-                         f"                resolved_text_binding($fields->{key}, null);",
-                         f'                $column_{key}[] = "";',
-                         f"                $null_{key}[] = $i;", "            } else {",
-                         f"                $column_{key}[] = {cast}$value_{key};", "            }"])
-    code.append("        }")
-    for slot, (key, prop) in enumerate(fields.items(), 1):
-        code.append(f'        if (!$batch->add_strings($column_{key})) {{ throw new Exception("Invalid item column {key}"); }}')
+            code.extend([f"                if ($value_{key} === null) {{",
+                         f"                    resolved_text_binding($fields->{key}, null);",
+                         f'                    $column_{key}[] = "";',
+                         f"                    $null_{key}[] = $i;", "                } else {",
+                         f"                    $column_{key}[] = {cast}$value_{key};", "                }"])
+        code.append("            }")
+    code.extend(["        }", "        $slot = 0;"])
+    for key, prop in fields.items():
+        code.extend([f"        if ($bind_{key}) {{", "            $slot += 1;",
+                     f'            if (!$batch->add_strings($column_{key})) {{ throw new Exception("Invalid item column {key}"); }}'])
         if not prop.get("required"):
-            code.extend([f"        foreach ($null_{key} as $row) {{",
-                         f'            if (!$batch->set_null({slot}, $row)) {{ throw new Exception("Invalid NULL row for {key}"); }}',
-                         "        }"])
+            code.extend([f"            foreach ($null_{key} as $row) {{",
+                         f'                if (!$batch->set_null($slot, $row)) {{ throw new Exception("Invalid NULL row for {key}"); }}',
+                         "            }"])
+        code.append("        }")
     return [*code, "        return $batch;", "    }"]
 
 
@@ -89,29 +98,39 @@ def binders(namespace, invoice, models):
                      f"    public function bind_fields({name}ResolvedScalars $fields, InvoiceInsertBatch $batch): void {{"])
         code.extend(f"        $batch->values[] = resolved_text_binding($fields->{k}, $this->{k});" for k in fields)
         code.append("    }")
+        slots = {key: i for i, key in enumerate(sorted(models[name]["properties"]))}
         if owner_key:
+            code.extend(["    public static function insert_columns(WriterOccurrence $item, InvoiceSaveSelection $selection): vector<string> {",
+                         "        $columns vector<string> = [mysql_identifier($item->owner_column)];"])
+            for key in fields:
+                code.extend([f"        if ({selected_item_field(slots, key)}) {{",
+                             f"            $columns[] = mysql_identifier({literal(key)});",
+                             "        } else {",
+                             f"            resolved_text_binding($item->fields[{literal(key)}], null);", "        }"])
+            code.extend(["        return $columns;", "    }"])
             location = "App.Invoices.Items." + owner_key
             guard = f"        if ($source->{owner_key} !== 0) {{ throw new Exception('Expected an unassigned owner at {location}'); }}"
             code.extend([f"    public static function check_owner(Authored{name} $source, int $owner): void {{",
                          f"        if ($source->{owner_key} !== 0 && $source->{owner_key} !== $owner) {{ throw new Exception('Incorrect owner at {location}'); }}",
-                         "    }", f"    public static function bind_authored(Authored{name} $source, {name}ResolvedScalars $fields, InvoiceInsertBatch $batch): void {{", guard])
+                         "    }", f"    public static function bind_authored(Authored{name} $source, {name}ResolvedScalars $fields, InvoiceInsertBatch $batch, InvoiceSaveSelection $selection): void {{", guard])
             for k, prop in fields.items():
                 cast = "(string)" if scalar_type(prop) in ("int", "integer", "float") else ""
+                code.append(f"        if ({selected_item_field(slots, k)}) {{")
                 if prop.get("required"):
-                    code.append(f"        $batch->values[] = {cast}$source->{k};")
+                    code.append(f"            $batch->values[] = {cast}$source->{k};")
                 else:
-                    code.extend([f"        $value_{k} = $source->{k};", f"        if ($value_{k} === null) {{",
-                                 f"            $batch->values[] = resolved_text_binding($fields->{k}, null);",
-                                 "        } else {", f"            $batch->values[] = {cast}$value_{k};", "        }"])
+                    code.extend([f"            $value_{k} = $source->{k};", f"            if ($value_{k} === null) {{",
+                                 f"                $batch->values[] = resolved_text_binding($fields->{k}, null);",
+                                 "            } else {", f"                $batch->values[] = {cast}$value_{k};", "            }"])
+                code.append("        }")
             code.append("    }")
-            code.extend(bulk_item_binder(name, fields, guard))
+            code.extend(bulk_item_binder(name, fields, slots, guard))
         code.append(f"    public function copy_fields(Authored{name} $source): void {{")
         if owner_key:
             code.append(guard)
         code.extend(f"        $this->{k} = {source_value(k, p)};" for k, p in fields.items())
         code.extend(["    }", f"    public static function supplied(Authored{name} $source, InvoiceSaveSelection $selection, bool $item): hash<ItemFieldValue,string> {{",
                      "        $fields hash<ItemFieldValue,string> = [];"])
-        slots = {key: i for i, key in enumerate(sorted(models[name]["properties"]))}
         for word in sorted({slots[key] // 16 for key in fields}):
             code.append(f"        $bits{word} = $source->orm_bits({word}) & $selection->word($item, {word});")
         for k, prop in fields.items():

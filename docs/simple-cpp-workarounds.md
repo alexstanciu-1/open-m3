@@ -147,6 +147,14 @@ parameter, used by `samples/invoice/app/invoice_writes.phs::AuthoredItemInserts:
 When scoped borrowing of fields is supported, regenerate with a borrowed owner
 vector and retest a full batch followed by a single-item tail.
 
+A lowering probe on upstream `7fc9accb5` passed a batch's dynamic values field
+to a writable reference parameter and its owner-ID vector to a const reference
+parameter in the same direct synchronous call. With `SCPP_EXPLAIN_FIELD_BORROWS=1`,
+the compiler reported an explicit borrow with no field value copy for both.
+The project now pins `7fc9accb5`. Before changing the production signature,
+compare the current and borrowed binders on the same newer runtime.
+[Scoped borrow contract](https://github.com/alexstanciu-1/simplecpp/blob/7fc9accb5/specs/native_reference_safety.md#explicit-whole-field-borrows)
+
 ## Nullable qualified invoice type in a field
 
 On v0.2 revision `2f4c1b4fd`, the PHP-flavor field declaration

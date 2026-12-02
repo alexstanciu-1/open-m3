@@ -95,13 +95,19 @@ class PendingAuthoredItems {
 // Both insertion paths return one row per item. Keep its exact
 // generated key rather than deriving child IDs from the first auto-increment.
 class AuthoredItemInserts {
+	/** PROPERTIES */
+	private InvoiceSaveSelection $selection;
+	private vector<string> $selected_columns;
 	private DatabaseTransaction $transaction;
 	private PendingAuthoredItems $pending;
 	private vector<int> $owners;
 	private InvoiceInsertBatch $batch;
 
-	public function __construct(DatabaseTransaction $transaction)
+	/** CONSTRUCTOR */
+	/** Retain the save selection for each batch sharing this transaction. */
+	public function __construct(DatabaseTransaction $transaction, InvoiceSaveSelection $selection)
 	{
+		$this->selection = $selection;
 		$this->transaction = $transaction;
 		$model = InvoiceWriteModel::get();
 		$this->batch = new InvoiceInsertBatch($model->item->table, $model->item_columns);
@@ -109,6 +115,7 @@ class AuthoredItemInserts {
 		$this->owners = [];
 	}
 
+	/** METHODS */
 	public function add(SaveStatements $statements, int $owner, AuthoredInvoiceItem $record): void
 	{
 		if (!$record->orm_claim_insert()) { throw new Exception("Expected distinct new items at App.Invoices.Items"); }
@@ -127,6 +134,13 @@ class AuthoredItemInserts {
 		if ($rows === 0) { return; }
 		$model = InvoiceWriteModel::get();
 		$columns = $model->item_columns;
+		if (!$this->selection->unrestricted)
+		{
+			if (count($this->selected_columns) === 0) {
+				$this->selected_columns = InvoiceItemWriteFields::insert_columns($model->item, $this->selection);
+			}
+			$columns = $this->selected_columns;
+		}
 		$returning = " RETURNING " . mysql_identifier($model->item->identity) . ", " . mysql_identifier($model->item->owner_column);
 		$sql = insert_batch_sql($model->item->table, $columns, 1, $returning);
 		$stmt = $statements->statement($sql, "Insert authored items");
@@ -134,14 +148,14 @@ class AuthoredItemInserts {
 		{
 			$record = $this->pending->records[count($this->pending->records) - 1];
 			$this->batch->values[] = $this->owners[0];
-			InvoiceItemWriteFields::bind_authored($record, $model->item_scalars, $this->batch);
+			InvoiceItemWriteFields::bind_authored($record, $model->item_scalars, $this->batch, $this->selection);
 			$types = "i" . str_repeat("s", count($columns) - 1);
 			if (!db_execute($stmt, $types, $this->batch->values)) {
 				throw new Exception("Insert authored items: " . $stmt->error);
 			}
 		}
 		else {
-			$batch = InvoiceItemWriteFields::bulk($this->pending, $this->owners, $model->item_scalars);
+			$batch = InvoiceItemWriteFields::bulk($this->pending, $this->owners, $model->item_scalars, $this->selection);
 			if (!$stmt->execute_batch($batch)) {
 				throw new Exception("Insert authored items: " . $stmt->error);
 			}
@@ -1089,13 +1103,12 @@ class OrmTransaction {
 			}
 			apply_item_edits($statements, $merge->ItemEdits, true, $replace_items);
 			// Validate every supplied identity before a new row could acquire that ID.
-			$authored_items = new AuthoredItemInserts($tx);
+			$authored_items = new AuthoredItemInserts($tx, $selection);
 			foreach ($existing as $record) {
 				if (!$selection->items) { break; }
 				$id int = $record->Id;
 				foreach ($record->Items as $line) {
 					if ($line->Id === null) {
-						if (!$selection->unrestricted) { throw new Exception("Field-selected save requires an existing App.Invoices.Items.Id"); }
 						$authored_items->add($statements, $id, $line);
 					}
 				}

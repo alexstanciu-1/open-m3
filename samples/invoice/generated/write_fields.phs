@@ -72,64 +72,108 @@ class InvoiceItemWriteFields {
         $batch->values[] = resolved_text_binding($fields->Quantity, $this->Quantity);
         $batch->values[] = resolved_text_binding($fields->UnitPrice, $this->UnitPrice);
     }
+    public static function insert_columns(WriterOccurrence $item, InvoiceSaveSelection $selection): vector<string> {
+        $columns vector<string> = [mysql_identifier($item->owner_column)];
+        if (($selection->word(true, 0) & 1) !== 0) {
+            $columns[] = mysql_identifier('Description');
+        } else {
+            resolved_text_binding($item->fields['Description'], null);
+        }
+        if (($selection->word(true, 0) & 4) !== 0) {
+            $columns[] = mysql_identifier('Quantity');
+        } else {
+            resolved_text_binding($item->fields['Quantity'], null);
+        }
+        if (($selection->word(true, 0) & 8) !== 0) {
+            $columns[] = mysql_identifier('UnitPrice');
+        } else {
+            resolved_text_binding($item->fields['UnitPrice'], null);
+        }
+        return $columns;
+    }
     public static function check_owner(AuthoredInvoiceItem $source, int $owner): void {
         if ($source->InvoiceId !== 0 && $source->InvoiceId !== $owner) { throw new Exception('Incorrect owner at App.Invoices.Items.InvoiceId'); }
     }
-    public static function bind_authored(AuthoredInvoiceItem $source, InvoiceItemResolvedScalars $fields, InvoiceInsertBatch $batch): void {
+    public static function bind_authored(AuthoredInvoiceItem $source, InvoiceItemResolvedScalars $fields, InvoiceInsertBatch $batch, InvoiceSaveSelection $selection): void {
         if ($source->InvoiceId !== 0) { throw new Exception('Expected an unassigned owner at App.Invoices.Items.InvoiceId'); }
-        $batch->values[] = $source->Description;
-        $value_Quantity = $source->Quantity;
-        if ($value_Quantity === null) {
-            $batch->values[] = resolved_text_binding($fields->Quantity, null);
-        } else {
-            $batch->values[] = (string)$value_Quantity;
+        if (($selection->word(true, 0) & 1) !== 0) {
+            $batch->values[] = $source->Description;
         }
-        $value_UnitPrice = $source->UnitPrice;
-        if ($value_UnitPrice === null) {
-            $batch->values[] = resolved_text_binding($fields->UnitPrice, null);
-        } else {
-            $batch->values[] = (string)$value_UnitPrice;
+        if (($selection->word(true, 0) & 4) !== 0) {
+            $value_Quantity = $source->Quantity;
+            if ($value_Quantity === null) {
+                $batch->values[] = resolved_text_binding($fields->Quantity, null);
+            } else {
+                $batch->values[] = (string)$value_Quantity;
+            }
+        }
+        if (($selection->word(true, 0) & 8) !== 0) {
+            $value_UnitPrice = $source->UnitPrice;
+            if ($value_UnitPrice === null) {
+                $batch->values[] = resolved_text_binding($fields->UnitPrice, null);
+            } else {
+                $batch->values[] = (string)$value_UnitPrice;
+            }
         }
     }
-    public static function bulk(PendingAuthoredItems $pending, vector<int> $owners, InvoiceItemResolvedScalars $fields): mysqli_batch {
+    public static function bulk(PendingAuthoredItems $pending, vector<int> $owners, InvoiceItemResolvedScalars $fields, InvoiceSaveSelection $selection): mysqli_batch {
         $batch = new mysqli_batch();
         if (!$batch->add_ints($owners)) { throw new Exception("Invalid item owner batch"); }
+        $bind_Description = ($selection->word(true, 0) & 1) !== 0;
         $column_Description vector<string> = [];
+        $bind_Quantity = ($selection->word(true, 0) & 4) !== 0;
         $column_Quantity vector<string> = [];
         $null_Quantity vector<int> = [];
+        $bind_UnitPrice = ($selection->word(true, 0) & 8) !== 0;
         $column_UnitPrice vector<string> = [];
         $null_UnitPrice vector<int> = [];
         $start = count($pending->records) - count($owners);
         for ($i = 0; $i < count($owners); $i += 1) {
             $source = $pending->records[$start + $i];
             if ($source->InvoiceId !== 0) { throw new Exception('Expected an unassigned owner at App.Invoices.Items.InvoiceId'); }
-            $value_Description = $source->Description;
-            $column_Description[] = $value_Description;
-            $value_Quantity = $source->Quantity;
-            if ($value_Quantity === null) {
-                resolved_text_binding($fields->Quantity, null);
-                $column_Quantity[] = "";
-                $null_Quantity[] = $i;
-            } else {
-                $column_Quantity[] = (string)$value_Quantity;
+            if ($bind_Description) {
+                $value_Description = $source->Description;
+                $column_Description[] = $value_Description;
             }
-            $value_UnitPrice = $source->UnitPrice;
-            if ($value_UnitPrice === null) {
-                resolved_text_binding($fields->UnitPrice, null);
-                $column_UnitPrice[] = "";
-                $null_UnitPrice[] = $i;
-            } else {
-                $column_UnitPrice[] = (string)$value_UnitPrice;
+            if ($bind_Quantity) {
+                $value_Quantity = $source->Quantity;
+                if ($value_Quantity === null) {
+                    resolved_text_binding($fields->Quantity, null);
+                    $column_Quantity[] = "";
+                    $null_Quantity[] = $i;
+                } else {
+                    $column_Quantity[] = (string)$value_Quantity;
+                }
+            }
+            if ($bind_UnitPrice) {
+                $value_UnitPrice = $source->UnitPrice;
+                if ($value_UnitPrice === null) {
+                    resolved_text_binding($fields->UnitPrice, null);
+                    $column_UnitPrice[] = "";
+                    $null_UnitPrice[] = $i;
+                } else {
+                    $column_UnitPrice[] = (string)$value_UnitPrice;
+                }
             }
         }
-        if (!$batch->add_strings($column_Description)) { throw new Exception("Invalid item column Description"); }
-        if (!$batch->add_strings($column_Quantity)) { throw new Exception("Invalid item column Quantity"); }
-        foreach ($null_Quantity as $row) {
-            if (!$batch->set_null(2, $row)) { throw new Exception("Invalid NULL row for Quantity"); }
+        $slot = 0;
+        if ($bind_Description) {
+            $slot += 1;
+            if (!$batch->add_strings($column_Description)) { throw new Exception("Invalid item column Description"); }
         }
-        if (!$batch->add_strings($column_UnitPrice)) { throw new Exception("Invalid item column UnitPrice"); }
-        foreach ($null_UnitPrice as $row) {
-            if (!$batch->set_null(3, $row)) { throw new Exception("Invalid NULL row for UnitPrice"); }
+        if ($bind_Quantity) {
+            $slot += 1;
+            if (!$batch->add_strings($column_Quantity)) { throw new Exception("Invalid item column Quantity"); }
+            foreach ($null_Quantity as $row) {
+                if (!$batch->set_null($slot, $row)) { throw new Exception("Invalid NULL row for Quantity"); }
+            }
+        }
+        if ($bind_UnitPrice) {
+            $slot += 1;
+            if (!$batch->add_strings($column_UnitPrice)) { throw new Exception("Invalid item column UnitPrice"); }
+            foreach ($null_UnitPrice as $row) {
+                if (!$batch->set_null($slot, $row)) { throw new Exception("Invalid NULL row for UnitPrice"); }
+            }
         }
         return $batch;
     }
@@ -210,10 +254,12 @@ class CustomerWriteFields {
 }
 class InvoiceSaveSelectors {
     public readonly InvoiceSaveSelection $all;
+    public readonly InvoiceSaveSelection $item_description_quantity;
     public readonly InvoiceSaveSelection $item_quantity;
     public readonly InvoiceSaveSelection $number_items;
     public function __construct() {
         $this->all = new InvoiceSaveSelection(true, [], [], true);
+        $this->item_description_quantity = new InvoiceSaveSelection(false, [0], [5], true);
         $this->item_quantity = new InvoiceSaveSelection(false, [0], [4], true);
         $this->number_items = new InvoiceSaveSelection(false, [64], [13], true);
     }
