@@ -88,7 +88,7 @@ class OpenM3GraphStep
 
 	/** METHODS */
 	/** Bind batch owner keys before the step-specific captures. */
-	public function rows(OpenM3QuerySession $session, dynamic $values, const vector<int> &$owners, int $start, int $size): mysqli_result
+	public function cursor(OpenM3QuerySession $session, dynamic $values, const vector<int> &$owners, int $start, int $size): mysqli_cursor
 	{
 		$sql = $this->prefix;
 		$args dynamic = [];
@@ -97,7 +97,19 @@ class OpenM3GraphStep
 			for ($i = $start; $i < $start + $size; $i++) { $args[] = $owners[$i]; }
 		}
 		foreach ($this->captures as $index) { $args[] = $values[$index]; }
-		return $session->rows($sql . $this->suffix, str_repeat("i", $size) . $this->types, $args);
+		return $session->cursor($sql . $this->suffix, str_repeat("i", $size) . $this->types, $args);
+	}
+}
+
+/** The batch owns its cursor until EOF or stack unwind, before the next SQL command. */
+function openm3_read_batch(OpenM3GraphStep $step, OpenM3QuerySession $session, OpenM3GraphExecution $run, int $index,
+	dynamic $values, vector<int> &$owners, int $start, int $size): void
+{
+	$cursor = $step->cursor($session, $values, $owners, $start, $size);
+	$row dynamic = null;
+	while (openm3_next_row($cursor, $row)) {
+		if ($index === 0) { $owners[] = (int)$row[0]; }
+		$run->consume($index, $step, $row);
 	}
 }
 
@@ -171,18 +183,12 @@ class OpenM3GraphPlan
 			foreach ($this->steps as $index => $step) {
 				$session = $active->graph_step($step->statement_key);
 				if ($index === 0) {
-					$rows = $step->rows($session, $values, $owners, 0, 0);
-					for ($i = 0; $i < $rows->num_rows; $i++) {
-						$data = $rows->fetch_row();
-						$owners[] = (int)$data[0];
-						$run->consume($index, $step, $data);
-					}
+					openm3_read_batch($step, $session, $run, $index, $values, $owners, 0, 0);
 				} else {
 					for ($start = 0; $start < count($owners); $start += 500) {
 						$size = count($owners) - $start;
 						if ($size > 500) { $size = 500; }
-						$rows = $step->rows($session, $values, $owners, $start, $size);
-						for ($i = 0; $i < $rows->num_rows; $i++) { $run->consume($index, $step, $rows->fetch_row()); }
+						openm3_read_batch($step, $session, $run, $index, $values, $owners, $start, $size);
 					}
 				}
 			}

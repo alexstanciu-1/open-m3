@@ -428,7 +428,7 @@ class QueryParser {
 		return $value;
 	}
 
-	private function listing(QuerySelection $node): void
+	private function listing(QuerySelection $node, bool $root): void
 	{
 		if ($this->word("order")) {
 			$this->advance();
@@ -443,7 +443,7 @@ class QueryParser {
 				$this->advance();
 			}
 		}
-		if ($this->word("limit")) {
+		if ($root && $this->word("limit")) {
 			$this->advance();
 			$first = $this->page_value();
 			if ($this->token === QueryToken::comma) {
@@ -514,7 +514,7 @@ class QueryParser {
 				$node->having = $this->comparison($start);
 			}
 		}
-		if ($root) { $this->listing($node); }
+		if ($root || $this->host_flavor !== "") { $this->listing($node, $root); }
 		if ($this->token !== QueryToken::close_block) { $this->fail("expected ',' or closing '}'"); }
 		$node->end = $this->end;
 		$this->advance();

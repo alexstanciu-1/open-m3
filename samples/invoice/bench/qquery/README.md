@@ -153,4 +153,52 @@ expected full page and all 11 paired trials favored streaming. The prototype
 skips both `mysql_stmt_store_result` and the connector's complete row cache,
 and builds the current dynamic row as it fetches. The benchmark drains each
 statement before starting the next one. This measures the combined effect of
-those changes. The pinned publication still exposes buffered multi-row results.
+those changes. The publication used for that prototype benchmark was buffered.
+
+### Remaining hydration work after the identity-map change
+
+On the same buffered 100-invoice page, the original core-stage probes left
+253 µs/page unassigned after the optimization. A second run measured the gaps
+between the generated calls. The coarse hydration control took 899 µs/page.
+The model loader, child-to-parent lookup and item append accounted for about
+649 µs, leaving 251 µs on that control scale.
+
+| Remaining interval | Estimated µs/page | Share of 251 µs |
+|---|---:|---:|
+| Return from the row consumer after the action loop, including local and parameter cleanup | 64.9 | 25.9% |
+| Enter the consumer, call the owner helper and receive its result, excluding lookup and load | 56.1 | 22.4% |
+| Obtain the item adapter and prepare the loader call | 27.1 | 10.8% |
+| Mark Items filtered on the 100 invoice objects | 24.8 | 9.9% |
+| Iterate and dispatch relationship actions, including loop completion | 17.5 | 7.0% |
+| Return the model from its loader and pass it to the append site | 14.8 | 5.9% |
+| Append invoices to the root vector | 0.4 | 0.2% |
+| Unresolved difference against the coarse control | 45.2 | 18.0% |
+
+These are exclusive time intervals in the generated reader. The return
+interval includes releasing handles and row parameters, but does not measure
+individual destructors. Graph destruction after hydration is outside the timer.
+The comparison uses medians from nine rotating trials of 50 warm pages for
+each build. Empty marker costs are subtracted before scaling the sampled root
+and child rows independently. The detailed build's outer hydration timer read
+952 µs versus 899 µs for the coarse control. Sampling, clock overhead and
+run variation limit precision. The unexplained difference is left unassigned.
+Each build returned the expected ordered graph with 1,782 items.
+
+```sh
+python3 -B samples/invoice/bench/qquery/hydration_remaining.py "$SCPP_ROOT" "$MODEL_READER" "$QUERY_PROVIDER"
+```
+
+### Published prepared-result cursor
+
+At Simple C++ `5524a021e`, 11 alternating pairs of 75 warm reads on one local
+MariaDB Unix socket gave median page latency of **5.007 ms buffered** and
+**4.578 ms streamed** (8.6% lower). Streaming won all 11 pairs. Both executables
+used the same compiler, native flags, current identity map, provider, schema and
+fixture. The buffered build used the graph executor from OpenM3 `0d3cbcf`.
+The runner checked all 100 invoices and 1,782 items against the expected graph.
+Both traces recorded one status check, one snapshot start, two prepared data
+executions and one commit per warm graph. No prepares occurred in the warm trace.
+The earlier 11.8% figure was measured with the private prototype.
+
+The `page.py` profiler now counts opening a cursor (OpenM3) or buffering a result
+(Omi) under `result_setup`. Fetch includes cursor advancement and row conversion.

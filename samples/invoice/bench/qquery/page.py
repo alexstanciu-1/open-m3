@@ -12,7 +12,7 @@ from compare import build, cases, count_calls, invoice, repo, source_for, sql, t
 folder, models, target, root, _ = cases[1]
 selector = (invoice / "selector.qquery").read_text().strip().replace("LIMIT 2", "LIMIT 100")
 bench = Path(__file__).resolve().parent
-DB_PHASES = ("state", "snapshot", "prepare", "execute", "buffer", "fetch", "commit")
+DB_PHASES = ("state", "snapshot", "prepare", "execute", "result_setup", "fetch", "commit")
 
 
 def replace_once(text, old, new):
@@ -58,7 +58,7 @@ def stage_php(work, profile):
                              "$st = hrtime(true); $ok = $conn->real_query($exe_q); "
                              "$GLOBALS['page_ns']['execute'] += hrtime(true)-$st; "
                              "$st = hrtime(true); $result = $ok ? $conn->store_result() : false; "
-                             "$GLOBALS['page_ns']['buffer'] += hrtime(true)-$st;")
+                             "$GLOBALS['page_ns']['result_setup'] += hrtime(true)-$st;")
         query = replace_once(query, "while (($row = $result->fetch_assoc()))",
                              "$startLoop = hrtime(true); $fetchNs = 0;\n"
                              "while (true)")
@@ -87,14 +87,14 @@ def stage_php(work, profile):
 
 def profile_native(work):
     # Wrap individual connector calls and only the row consumer (after fetching).
-    names = ("query", "prepare", "execute_values", "stmt_get_result", "fetch_row", "commit")
+    names = ("query", "prepare", "execute_values", "stmt_get_result", "stmt_open_cursor", "cursor_next", "fetch_row", "commit")
     header = work / "page.hpp"
     wrappers = ['#include <chrono>', '#include <cstdio>', '#include <utility>']
     wrappers.extend(f'#include <scpp/mysqli/{name}.hpp>' for name in names)
     wrappers.append("""
 namespace page_profile {
 using Clock = std::chrono::steady_clock;
-struct Times { long long state{}, snapshot{}, prepare{}, execute{}, buffer{}, fetch{}, commit{}; };
+struct Times { long long state{}, snapshot{}, prepare{}, execute{}, result_setup{}, fetch{}, commit{}; };
 inline Times times;
 inline long long hydrate{};
 inline long long ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count(); }
@@ -108,11 +108,12 @@ inline long long boundary() {
     auto now = ns();
     if (first) { times = {}; hydrate = 0; first = false; }
     else std::fprintf(stderr, "%lld %lld %lld %lld %lld %lld %lld %lld\\n", times.state, times.snapshot,
-        times.prepare, times.execute, times.buffer, times.fetch, times.commit, hydrate);
+        times.prepare, times.execute, times.result_setup, times.fetch, times.commit, hydrate);
     return now / 1000;
 }
 """)
-    phases = dict(query="snapshot", prepare="prepare", execute_values="execute", stmt_get_result="buffer",
+    phases = dict(query="snapshot", prepare="prepare", execute_values="execute", stmt_get_result="result_setup",
+                  stmt_open_cursor="result_setup", cursor_next="fetch",
                   fetch_row="fetch", commit="commit", state_query="state", state_fetch="state")
     for wrapper, phase in phases.items():
         name = {"state_query": "query", "state_fetch": "fetch_row"}.get(wrapper, wrapper)
@@ -136,8 +137,14 @@ inline long long boundary() {
             assert queries == fetches == 1
         if code != original:
             path.write_text(f'#include "{header}"\n' + code)
-    assert (clocks, consumers) == (1, 2), (clocks, consumers)
+    assert (clocks, consumers) == (1, 1), (clocks, consumers)
     subprocess.run(["ninja", "--quiet", "-C", work / "native"], check=True)
+
+
+def sample_consumer(code, probe):
+    # The common streaming loop passes the step index to the generated consume method.
+    pattern = r"(page_profile::Timer row_timer\{page_profile::hydrate\}; )(?=\(receiver_payload\)\.scpp_slot_consume_\w+\((\w+),)"
+    return re.subn(pattern, lambda m: m[1] + probe.replace("INDEX", m[2]), code)
 
 
 def measure(commands, socket, reads, trials, profiled):
@@ -153,7 +160,7 @@ def measure(commands, socket, reads, trials, profiled):
                 assert len(phase_ns) == len(DB_PHASES)
                 phases = {name: ns / 1000 / reads for name, ns in zip(DB_PHASES, phase_ns)}
                 assert phases["prepare"] == 0 and (phases["state"] > 0) == (key == "OpenM3")
-                assert all(phases[name] > 0 for name in ("snapshot", "execute", "buffer", "fetch", "commit"))
+                assert all(phases[name] > 0 for name in ("snapshot", "execute", "result_setup", "fetch", "commit"))
                 row.extend([sum(phases.values()), hydrate_ns / 1000 / reads])
                 row.append(row[0] - sum(row[1:]))
                 assert min(row) > 0, row

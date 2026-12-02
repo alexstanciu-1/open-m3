@@ -111,10 +111,7 @@ class ProviderPlan {
 		}
 		$order[] = mysql_identifier($occ->identity);
 		$this->sql .= " ORDER BY " . implode(", ", $order);
-		if ($selection->limit !== null) {
-			$at = $selection->limit->value->start;
-			throw new Exception("Pagination in compiled query expressions is not supported");
-		}
+		$this->append_page($selection);
 		if ($this->item_type === "Omi\\OpenM3\\InvoiceProject\\Invoice" && count($fields) === 2 &&
 			$fields[0] === "Id" && $fields[1] === "Number" && $this->bindings === "i" &&
 			$occ->storage->columns["Id"]->primary && $occ->model->properties["Number"]->required &&
@@ -219,7 +216,16 @@ class ProviderPlan {
 			$order[] = $sql;
 		}
 		if (count($order) > 0) { $this->sql .= " ORDER BY " . implode(", ", $order); }
-		if ($node->limit !== null) { throw new Exception("Projection pagination is not supported"); }
+		$this->append_page($node);
+	}
+
+	private function append_page(QuerySelection $node): void
+	{
+		if ($node->limit === null) { return; }
+		$page = provider_page($this->tree->source, $node);
+		$this->sql .= $page->sql;
+		$this->bindings .= $page->types;
+		foreach ($page->indexes as $capture) { $this->capture_types[] = "i"; }
 	}
 
 	/** Emit a typed root graph using the parameter names assigned by the compiler. */
@@ -260,9 +266,10 @@ class ProviderPlan {
 				'$root->' . $this->property . '[] = $item;' . "\n" . 'return $root;';
 		}
 		return $code . '$root = new ' . $this->root_type . "();\n" .
-			'$rows = OpenM3Query::rows(' . provider_literal($this->sql) . ", " . provider_literal($this->bindings) . ', $values);' . "\n" .
-			'for ($i = 0; $i < $rows->num_rows; $i++) {' . "\n" .
-			'$row = $rows->fetch_row();' . "\n" . '$item = new ' . $this->item_type . "();\n" .
+			'$session = OpenM3Query::active_session();' . "\n" .
+			'$cursor = $session->cursor(' . provider_literal($this->sql) . ", " . provider_literal($this->bindings) . ', $values);' . "\n" .
+			'$row dynamic = null;' . "\n" . 'while (openm3_next_row($cursor, $row)) {' . "\n" .
+			'$item = new ' . $this->item_type . "();\n" .
 			$this->hydrate . '$root->' . $this->property . '[] = $item;' . "\n}\n" . 'return $root;';
 	}
 }

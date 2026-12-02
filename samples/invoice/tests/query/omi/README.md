@@ -4,7 +4,7 @@ Run [omi.php](omi.php) to read the same invoice page as the compiled OpenM3
 fixture. Both readers consume [selector.qquery](selector.qquery).
 
 ```php
-QQuery('Invoices.{Id, Number, Items.{Id, Description WHERE UnitPrice>10} ORDER BY Id LIMIT 2}',
+QQuery('Invoices.{Id, Number, Items.{Id, Description WHERE UnitPrice>10 ORDER BY Id} ORDER BY Id LIMIT 2}',
     null, $app, $data, true, null, $db);
 ```
 
@@ -30,3 +30,17 @@ php -d 'error_reporting=E_ERROR|E_PARSE' samples/invoice/tests/query/omi/omi.php
 For the automated comparison, the [benchmark runner](../../../bench/qquery/compare.py)
 creates its own temporary server, verifies the complete results and times
 repeated reads over the same Unix socket.
+
+## Ordering collection members
+
+The child-order regression runs both readers on one schema and compares their
+iteration order directly. With `Items.{Id, Description WHERE UnitPrice>10
+ORDER BY UnitPrice DESC, Id DESC}`, invoice 7 returns items 74, 72, 71.
+The first two have the same price. Invoice 11 has no qualifying items, and
+invoice 20 returns 203, 201, 202. OpenM3 orders each batch by owner, then by
+the declared child keys, appending target identity ascending when omitted.
+Specify an explicit tie-breaker for portable ordering of ties across engines.
+
+```sh
+python3 -B samples/invoice/tests/query/omi/child_order.py "$SCPP_ROOT" "$MODEL_READER" "$QUERY_PROVIDER"
+```

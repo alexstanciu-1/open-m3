@@ -1,5 +1,21 @@
 # What OpenM3 should ask of Simple C++
 
+## Current ORM reader requests
+
+| Priority | What OpenM3 wants | Acceptance case |
+|---|---|---|
+| 1 | Typed output slots for the prepared-result cursor, resolved once per query layout | Read nullable IDs, string values (including embedded NUL), and numeric columns without allocating a packed dynamic row. Preserve row/EOF/error and early-close behavior. Benchmark against the published dynamic cursor on the same invoice page. |
+| 2 | Scoped synchronous borrows of model, row and layout fields, with diagnostics for copies and owner retains | Compile the row-consumer call chain, retain a selected field in the model, and reject references escaping their owner's lifetime. See request 1 below. |
+| 3 | Lazy identity-map lookup or insert returning the stored shared handle in one probe | A miss calls the factory once. Repeated IDs return the same object and allow additional selected fields to be populated. Verify a Customer shared between two invoice relationships. |
+| 4 | Typed operations by reflected slot and discovery of concrete descendant types | Prepare a polymorphic relationship once and hydrate it without per-row name lookup. See requests 2 and 4 below. |
+
+The prepared streaming cursor shipped in `5524a021e`. Connection status is also
+available through `db_transaction_status`; adopting its SQL fallback policy is
+OpenM3 work. Partial reads of large columns can wait for a BLOB workload.
+[Published mysqli contract](https://github.com/alexstanciu-1/simplecpp/blob/5524a021e/specs/database_desktop_modules.md)
+
+## Earlier cross-project requests
+
 OpenM3's first compiler request should be **scoped borrowing of fields at a synchronous call**. Its first reflection request should be **a supported bridge from a reflected model and property slot to typed native operations**. The first targets a recurring writer workaround. The second would let the reader extend beyond the invoice graph while keeping reflection out of the row loop.
 
 This assessment uses OpenM3 `a4b896792` and Simple C++ `802514ac0`, the revision used in the cited writer comparison. The inspected development tip `b2606d2e9` adds compile-time reflection attributes on JS models and fields. That is available for OpenM3 to adopt and test against its PHP output. The older failure cases below are regression fixtures to run on the chosen compiler revision. [OpenM3 compiler setup](../reader/README.md) · [Upstream JS change](https://github.com/alexstanciu-1/simplecpp/commit/b2606d2e9)
@@ -56,15 +72,12 @@ the unchanged object's timestamp is preserved, and removing a site removes
 its companion from the link. Include a schema-input change that affects only
 one query and a no-op rebuild.
 
-## Expose connection transaction status without SQL
+## Delivered connection transaction status
 
-Expose the connector's last server-reported in-transaction and autocommit flags
-on a live `mysqli` connection. The compiled graph reader checks both before
-starting its own snapshot. The native invoice reader already reads the flags
-from Connector/C. The Simple C++ reader issues a separate SELECT for them.
-The API should distinguish unknown status from a known idle connection so
-OpenM3 can fall back to SQL when needed. Test explicit BEGIN, COMMIT,
-ROLLBACK, autocommit changes and replacement of the connection, including
-changes made outside the ORM.
+`db_transaction_status($db)` supplies the connector's last server-reported
+in-transaction and autocommit flags, with an availability flag. The compiled
+graph reader can use this in a separate change and fall back to SQL when status
+is unavailable. Test explicit BEGIN, COMMIT, ROLLBACK, autocommit changes and
+connection replacement, including changes made outside the ORM.
 
 [Native consumer](../samples/invoice/app/invoice_reader.hpp) · [Compiled graph reader](../modules/query/provider/graph_runtime.phs)
