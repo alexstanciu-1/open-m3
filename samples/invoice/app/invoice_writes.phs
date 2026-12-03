@@ -234,7 +234,7 @@ class PendingCustomers
 	public function merge_fields(AuthoredCustomer $customer, WriterOccurrence $route, InvoiceSaveSelection $selection,
 		bool $recipient = false): bool
 	{
-		$customer->orm_check_id($route->path . "." . $route->identity);
+		$customer->orm_check_write_id($route->path . "." . $route->identity);
 		$id int = $customer->Id;
 		if ($id < 1 || $id > OrmIdentity::MAX_ID) { throw new Exception("Invalid Id at " . $route->path); }
 		$fields = CustomerWriteFields::supplied($customer, $selection, $recipient);
@@ -291,7 +291,7 @@ class PendingCustomers
 	public function collect(AuthoredCustomer $customer, int $invoice_slot): void
 	{
 		$path = $invoice_slot === 0 ? "App.Customers.Id" : "App.Invoices.Customer.Id";
-		$customer->orm_check_id($path);
+		$customer->orm_check_write_id($path);
 		$id = $customer->Id;
 		if ($id !== null)
 		{
@@ -915,9 +915,6 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 		$id int = $record->Id;
 		$supplied_fields = InvoiceWriteFields::supplied($record, $selection, false);
 		$customer = $record->Customer;
-		if ($selection->customer_id && $customer !== null) {
-			$customer->orm_check_id("App.Invoices.Customer.Id");
-		}
 		if ($selection->customer_id && $record->orm_has("Customer"))
 		{
 			if ($customer !== null && $customer->Id === null && $selection->customer_scalars) {
@@ -1014,7 +1011,7 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 		$new_recipients vector<AuthoredCustomer> = [];
 		foreach ($record->Recipients as $customer)
 		{
-			$customer->orm_check_id("App.Invoices.Recipients.Id");
+			$customer->orm_check_write_id("App.Invoices.Recipients.Id");
 			$customer_id = $customer->Id;
 			if ($customer_id === null) {
 				if (!$selection->unrestricted && !$selection->recipient_scalars) { throw new Exception("Missing App.Invoices.Recipients.Id"); }
@@ -1242,19 +1239,19 @@ class Orm {
 	public const string MERGE = "merge";
 	public const string REPLACE = "replace";
 
-	/** Require creation when saving an owned item or delivery note. */
+	/** Require creation when saving an item, delivery note or customer. */
 	public static function create_only(StoredRecord $item): void
 	{
 		self::set_expected_identity($item, false);
 	}
 
-	/** Require an existing row owned by the invoice. */
+	/** Require an existing target row when saving the record. */
 	public static function update_only(StoredRecord $item): void
 	{
 		self::set_expected_identity($item, true);
 	}
 
-	/** Apply explicit operation intent to the supported owned records. */
+	/** Apply explicit operation intent to the supported records. */
 	private static function set_expected_identity(StoredRecord $record, bool $existing): void
 	{
 		if ($record instanceof AuthoredInvoiceItem) {
@@ -1263,8 +1260,11 @@ class Orm {
 		else if ($record instanceof AuthoredDeliveryNote) {
 			object_cast($record, AuthoredDeliveryNote::class)->orm_set_expected_identity($existing);
 		}
+		else if ($record instanceof AuthoredCustomer) {
+			object_cast($record, AuthoredCustomer::class)->orm_set_expected_identity($existing);
+		}
 		else {
-			throw new Exception("Explicit write intent requires an owned item or delivery note");
+			throw new Exception("Explicit write intent requires an item, delivery note or customer");
 		}
 	}
 
@@ -1455,6 +1455,9 @@ class OrmTransaction {
 						$customers->collect_recipients($record, InvoiceWriteModel::get()->recipients, $selection);
 					}
 					$reference = $record->Customer;
+					if ($reference !== null && ($selection->customer_id || $selection->customer_scalars)) {
+						$reference->orm_check_write_id("App.Invoices.Customer.Id");
+					}
 					if ($selection->customer_scalars && !$selection->unrestricted && $reference !== null && $reference->Id === null
 						&& !($selection->customer_id && $record->orm_has("Customer"))) {
 						throw new Exception("Expected an existing Id at App.Invoices.Customer.Id");

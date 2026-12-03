@@ -1048,6 +1048,39 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
                         f"Selected customer {owners[0]}\tNULL"]
                     assert query(f"SELECT * FROM {customers} WHERE Id<>{target} ORDER BY Id") == prior_customers
             print(f"Verified one selected customer insert, one batched {reference} update and missing-Name retry.")
+            def customer_intent(mode, target):
+                result = subprocess.run([work / "native/program", socket, "--customer-intent", *owners, str(target), mode],
+                                        capture_output=True, text=True)
+                assert result.returncode == 0, result
+                key, thread = map(int, result.stdout.split())
+                statements = query(f"SELECT argument FROM mysql.general_log WHERE thread_id={thread} "
+                                   "AND command_type IN ('Query','Execute') ORDER BY event_time")
+                assert sum(sql.upper() == "ROLLBACK" for sql in statements) == int(mode != "create"), statements
+                return key, [sql for sql in statements if sql.startswith(("INSERT ", "UPDATE ", "DELETE "))]
+
+            before = query(f"SELECT * FROM {customers} ORDER BY Id")
+            created, writes = customer_intent("create", 0)
+            assert created > 0 and len(writes) == 2, writes
+            assert writes[0].startswith(f"INSERT INTO `{customers}` (`Id`, `Name`)"), writes
+            assert writes[1].startswith(f"UPDATE `{invoices}` SET `{reference}` = CASE"), writes
+            assert query(f"SELECT * FROM {customers} WHERE Id<>{created} ORDER BY Id") == before
+            assert query(f"SELECT Name,Email FROM {customers} WHERE Id={created}") == ["Created shared customer\tNULL"]
+            assigned = query(parent_rows)
+            assert assigned == [f"{owner}\t{created}" if owner in owners else f"{owner}\t{old}"
+                                for owner, old in (row.split("\t") for row in prior_parents)]
+            before = query(f"SELECT * FROM {customers} ORDER BY Id")
+            for mode in ("create-conflict", "missing", "retry"):
+                key, writes = customer_intent(mode, created)
+                assert key == (0 if mode == "missing" else created)
+                assert query(parent_rows) == assigned and query(links) == prior_links
+                if mode == "retry":
+                    customer_writes = [sql for sql in writes if sql.startswith(f"UPDATE `{customers}`")]
+                    assert len(customer_writes) == 1 and "`Name`" in customer_writes[0], writes
+                    assert not any(sql.startswith(("INSERT ", "DELETE ")) for sql in writes), writes
+                    assert query(f"SELECT Name,Email FROM {customers} WHERE Id={created}") == ["Updated shared customer\tNULL"]
+                else:
+                    assert query(f"SELECT * FROM {customers} ORDER BY Id") == before
+            print(f"Verified shared Customer write intents, one insert, batched {reference} assignment and missing-Id retry.")
             query("SET GLOBAL general_log=OFF")
             print(f"Verified A-to-C replacement on {junction}, untouched B links, rollback and same-object retry.")
 

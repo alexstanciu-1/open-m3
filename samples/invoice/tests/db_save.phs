@@ -1055,6 +1055,63 @@ function selected_customer_save(mysqli $db, int $owner, int $sibling, int $targe
 	Orm::db_save($db, $app, Orm::MERGE, $selectors->customer_id);
 }
 
+/** Save a single shared Customer under an explicit operation, retrying the same graph after a missing Id. */
+function save_customer_intent(mysqli $db, int $first, int $second, int $target, string $mode): void
+{
+	$model = InvoiceWriteModel::get();
+	$selection = $model->selectors->customer_id_name;
+	$graph = new AuthoredApp();
+	$customer = new AuthoredCustomer();
+	$customer->set_Email("excluded@example.test");
+	$owners vector<int> = [$first, $second];
+	foreach ($owners as $id) {
+		$invoice = new AuthoredInvoice();
+		$invoice->Id = $id;
+		$invoice->set_Customer($customer);
+		$graph->Invoices[] = $invoice;
+	}
+	if ($mode === "create") {
+		Orm::create_only($customer);
+		$customer->set_Name("Created shared customer");
+	}
+	else
+	{
+		$customer->set_Name("Updated shared customer");
+		Orm::update_only($customer);
+		if ($mode === "create-conflict") {
+			$customer->Id = $target;
+			$customer->orm_remember_id();
+			Orm::create_only($customer);
+		}
+		try
+		{
+			q_transaction($db, function(OrmTransaction $tx) use ($graph, $selection, $first): void {
+				$prior = new AppData();
+				$prior->set_invoice_number($first, "Should roll back");
+				$tx->db_save($prior);
+				$tx->db_save($graph, Orm::MERGE, $selection);
+			});
+			throw new Exception("Expected customer identity failure");
+		}
+		catch (Exception $error) {
+			$expected = $mode === "create-conflict" ? "Create-only requires a missing Id at " : "Missing ";
+			if ($error->get_message() !== $expected . "App.Invoices.Customer.Id") { throw $error; }
+		}
+		if ($mode !== "create-conflict" && $customer->Id !== null) { throw new Exception("Published invalid customer Id"); }
+		$table = mysql_identifier($model->invoice->table);
+		$reference = mysql_identifier($model->customer_reference->reference_column);
+		$result mysqli_result = $db->query("SELECT COUNT(*) FROM $table WHERE Id IN ($first,$second) AND $reference=$target"
+			. " AND Number IN ('Replacement first','Replacement second')");
+		if ((int)$result->fetch_row()[0] !== 2) { throw new Exception("Customer intent failed to roll back"); }
+		if ($mode === "retry") { $customer->Id = $target; }
+	}
+	if ($mode === "retry" || $mode === "create") {
+		Orm::db_save($db, $graph, Orm::MERGE, $selection);
+	}
+	$result mysqli_result = $db->query("SELECT CONNECTION_ID()");
+	echo (string)($customer->Id ?? 0), " ", (string)$result->fetch_row()[0], "\n";
+}
+
 /** Retry a selected customer assignment or recipient replacement after supplying the missing name. */
 function save_selected_customer_name(mysqli $db, int $first, int $second, int $keep_id, bool $retry): void
 {
@@ -1361,6 +1418,10 @@ try {
 	}
 	if (count($args) === 7 && $args[2] === "--recipient-email") {
 		save_recipient_email($db, (int)$args[3], (int)$args[4], (int)$args[5], $args[6] === "missing");
+		return 0;
+	}
+	if (count($args) === 7 && $args[2] === "--customer-intent") {
+		save_customer_intent($db, (int)$args[3], (int)$args[4], (int)$args[5], $args[6]);
 		return 0;
 	}
 	if (count($args) === 6 && $args[2] === "--assign-customer-name") {
