@@ -639,6 +639,56 @@ function session_write_count(mysqli $db): int
 	return $total;
 }
 
+/** Verify the selected recipient delta before failure, after rollback and on the same-graph retry. */
+function save_recipient_unlink(mysqli $db, int $owner, int $remove, int $add, string $mode): void
+{
+	$model = InvoiceWriteModel::get();
+	$selection = $model->selectors->recipients_id;
+	$app = new AuthoredApp();
+	$invoice = new AuthoredInvoice();
+	$invoice->Id = $owner;
+	$app->Invoices[] = $invoice;
+	if ($mode === "filtered-retry")
+	{
+		OpenM3Query::use_connection($db);
+		$app = query { ROOT Invoices.{Recipients.{Name WHERE Id=$remove} WHERE Id=$owner} };
+		$invoice = $app->Invoices[0];
+		if (count($invoice->Recipients) !== 1 || $invoice->orm_relation_state("Recipients") !== "filtered") {
+			throw new Exception("Expected one filtered recipient");
+		}
+	}
+	$invoice->unlink_Recipients($remove);
+	$c = new AuthoredCustomer();
+	$c->Id = $add;
+	$invoice->Recipients[] = $c;
+	if ($mode !== "commit")
+	{
+		$links = $model->recipients;
+		$target = mysql_identifier($links->target_column);
+		$sum = "SELECT SUM(CASE WHEN $target=$add THEN 1 ELSE 0 END) - SUM(CASE WHEN $target=$remove THEN 1 ELSE 0 END)"
+			. " FROM " . mysql_identifier($links->junction) . " WHERE " . mysql_identifier($links->owner_column) . "=$owner";
+		try
+		{
+			q_transaction($db, function(OrmTransaction $tx) use ($app, $selection, $sum, $db, $owner): void {
+				$tx->db_save($app, Orm::MERGE, $selection);
+				$changed mysqli_result = $db->query($sum);
+				if ((int)$changed->fetch_row()[0] !== 1) { throw new Exception("Expected C linked and A unlinked"); }
+				$late = new AppData();
+				$late->set_delivery_note($owner, "reject-shared-customer-note");
+				$tx->db_save($late);
+			});
+			throw new Exception("Expected late note failure");
+		}
+		catch (Exception $error) {
+			if (!str_contains($error->get_message(), "reject_shared_note")) { throw $error; }
+		}
+		$restored mysqli_result = $db->query($sum);
+		if ((int)$restored->fetch_row()[0] !== -1) { throw new Exception("Recipient delta survived rollback"); }
+	}
+	Orm::db_save($db, $app, Orm::MERGE, $selection);
+	if ($invoice->orm_has_unlinks_Recipients()) { throw new Exception("Committed unlink still pending"); }
+}
+
 /** Exercise independent membership modes on an existing invoice. */
 function save_recipient_membership(mysqli $db, int $owner, int $keep, int $add, int $item_id, string $mode, bool $selected): void
 {
@@ -1180,6 +1230,10 @@ try {
 	}
 	if (count($args) === 3 && $args[2] === "--authored-graph") {
 		authored_invoice_save($db);
+		return 0;
+	}
+	if (count($args) === 7 && $args[2] === "--recipient-unlink") {
+		save_recipient_unlink($db, (int)$args[3], (int)$args[4], (int)$args[5], $args[6]);
 		return 0;
 	}
 	if (count($args) === 8 && ($args[2] === "--recipient-membership" || $args[2] === "--selected-recipients")) {

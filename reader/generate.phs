@@ -255,6 +255,23 @@ function generate_model(string $model, string $source, string $metadata, string 
 			$word = "\$this->orm_supplied_" . (string)($slot >> 4);
 			$declaration .= "  public function set_" . $key . "(" . $type . " \$value): void { \$this->" . $key
 				. " = \$value; " . $word . " = " . $word . " | " . (string)(1 << ($slot % 16)) . "; }\n";
+			if ($property->is_list && $property->junction !== "")
+			{
+				$pending = "orm_unlinked_" . $key;
+				$declaration .= "  private vector<int> $" . $pending . ";\n"
+					. "  public function unlink_" . $key . "(int \$id): void {\n"
+					. "    \$kept " . $type . " = [];\n"
+					. "    foreach (\$this->" . $key . " as \$member) {\n"
+					. "      if (\$member->Id !== \$id) { \$kept[] = \$member; }\n"
+					. "      else { \$member->orm_check_id(" . attribute_string($name . "." . $key . ".Id") . "); }\n"
+					. "    }\n    \$this->" . $key . " = \$kept;\n"
+					. "    \$this->" . $pending . "[] = \$id;\n  }\n"
+					. "  public function orm_has_unlinks_" . $key . "(): bool { return count(\$this->" . $pending . ") > 0; }\n"
+					. "  public function orm_take_unlinks_" . $key . "(): vector<int> {\n"
+					. "    \$ids = \$this->" . $pending . ";\n    \$this->" . $pending . " = [];\n    return \$ids;\n  }\n"
+					. "  public function orm_restore_unlinks_" . $key . "(vector<int> \$ids): void {\n"
+					. "    foreach (\$ids as \$id) { \$this->" . $pending . "[] = \$id; }\n  }\n";
+			}
 		}
 		$out->write($declaration, $name . "." . $key,
 			origin_offset($member, "key"), origin_offset($member, "end"), false);

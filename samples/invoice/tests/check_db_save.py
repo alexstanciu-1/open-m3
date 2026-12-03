@@ -754,6 +754,17 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             original = {str(customer), other}
             desired = {other, added}
 
+            for mode in ("commit", "filtered-retry" if invoices == "Invoices" else "retry"):
+                result = subprocess.run([work / "native/program", socket, "--recipient-unlink", str(first),
+                                         str(customer), added, mode], capture_output=True, text=True)
+                assert result.returncode == 0, result
+                assert set(query(f"SELECT CustomerId FROM {junction} WHERE InvoiceId={first}")) == desired
+                assert query(others_sql) == others and f"{second}\t{customer}" in others
+                assert query(f"SELECT * FROM {customers} ORDER BY Id") == saved_customers
+                query(f"DELETE FROM {junction} WHERE InvoiceId={first} AND CustomerId={added}")
+                query(f"INSERT INTO {junction} (InvoiceId,CustomerId) VALUES ({first},{customer})")
+            print(f"Verified selected unlink/add, omitted sibling, shared recipient, rollback and same-graph retry on {junction}.")
+
             def membership(mode, expected, target=added, error=None, *, selected=False):
                 command = "--selected-recipients" if selected else "--recipient-membership"
                 result = subprocess.run([work / "native/program", socket, command, str(first),

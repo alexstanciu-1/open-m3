@@ -1007,6 +1007,9 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 		}
 		if ($replace_recipients)
 		{
+			if ($record->orm_has_unlinks_Recipients()) {
+				throw new Exception("Explicit unlink requires merge at App.Invoices.Recipients");
+			}
 			$supplied = $record->orm_has("Recipients");
 			$state = $record->orm_relation_state("Recipients");
 			if (!$supplied && $state === "filtered") {
@@ -1025,9 +1028,17 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 				$membership[$id] = $intent;
 			}
 		}
-		else if (count($record->Recipients) > 0)
+		else if (count($record->Recipients) > 0 || $record->orm_has_unlinks_Recipients())
 		{
-			$edit = new InvoiceRecipientEdit($id, [], $recipients);
+			$unlinked vector<int> = [];
+			if ($record->orm_has_unlinks_Recipients())
+			{
+				$unlinked = $record->orm_take_unlinks_Recipients();
+				$tx->on_finish(function(bool $committed) use ($record, $unlinked): void {
+					if (!$committed) { $record->orm_restore_unlinks_Recipients($unlinked); }
+				});
+			}
+			$edit = new InvoiceRecipientEdit($id, $unlinked, $recipients);
 			queue_recipient_edit($edits, $edit, $new_recipients, $tx, $customers);
 		}
 	}
@@ -1413,6 +1424,9 @@ class OrmTransaction {
 					}
 					if ($id === null)
 					{
+						if ($selection->recipients_id && $record->orm_has_unlinks_Recipients()) {
+							throw new Exception("Unlink requires an existing invoice at App.Invoices.Recipients");
+						}
 						$invoices[] = invoice_create_input($record, $selection, count($invoices) + 1, $tx, $customers);
 						if ($selection->customer_id && $reference !== null)
 						{
