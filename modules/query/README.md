@@ -257,7 +257,11 @@ ineligible for prepared statements when it sees either membership operator.
 For supported flat reads the provider emits a direct SELECT, renders integer IDs
 as decimal literals, and decodes the buffered result by column position. Empty
 IN is false and empty NOT IN is true, including inside grouped conditions.
-Duplicate IDs preserve SQL membership semantics. Ordinary scalar-only reads
+Flat reads also accept `Number IN ($numbers)` and `Number NOT IN ($numbers)`
+when the mapped field is a string and the capture is a `vector<string>`.
+Each element uses the existing UTF-8 hex literal encoder, including an empty
+string or a value containing a quote. Empty vectors follow the same empty-set
+rules as ID vectors. Repeated values preserve SQL membership semantics. Ordinary scalar-only reads
 remain eligible for prepared execution. Future dynamic SQL blocks should clear
 the same parser flag when their syntax is introduced.
 

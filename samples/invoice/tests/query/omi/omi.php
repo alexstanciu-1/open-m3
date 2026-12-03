@@ -1,6 +1,15 @@
 <?php
 require __DIR__ . '/../../../bench/qquery/legacy.php';
 
+/** Let the archived string binder use its standalone escaping path. */
+class QApp
+{
+	public static function GetStorage()
+	{
+		return null;
+	}
+}
+
 /** Root object supplied to QQuery. */
 class Application extends Row {
 	public $Invoices;
@@ -60,6 +69,9 @@ if (($argv[2] ?? '') === 'id-list') {
 }
 else if (($argv[2] ?? '') === 'item-id-list') {
 	$binds = [[72, 201, 72, 999]];
+}
+else if (($argv[2] ?? '') === 'number-list') {
+	$binds = [json_decode($argv[3], true, flags: JSON_THROW_ON_ERROR)];
 }
 else if (isset($argv[2])) {
 	require __DIR__ . '/../../../bench/qquery/bench.php';

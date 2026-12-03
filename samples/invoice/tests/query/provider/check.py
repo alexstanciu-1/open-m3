@@ -158,6 +158,12 @@ def main():
             result = project()
             assert result.returncode and f":2:{line.index('$ids') + 1}:" in result.stderr, result
             assert "Expected integer ID vector" in result.stderr, result
+        line = "$rows = query { Invoices.{Id WHERE Number IN ($numbers)} };"
+        for declaration in ('$numbers = "INV-007";', "$numbers vector<int> = [7];"):
+            entry.write_text(declaration + "\n" + line + "\nreturn 0;\n")
+            result = project()
+            assert result.returncode and f":2:{line.index('$numbers') + 1}:" in result.stderr, result
+            assert "Expected string vector" in result.stderr, result
         line = "$rows = query { Invoices.{Id WHERE (Id,Number) IN ((7,$wrong))} };"
         entry.write_text("$wrong = 11;\n" + line + "\nreturn 0;\n")
         result = project()

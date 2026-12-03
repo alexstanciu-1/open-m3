@@ -75,3 +75,13 @@ with no items. Both readers exclude that invoice. On NOT IN, Omi returns
 invoice 7 twice because two items qualify. OpenM3 returns it once and the
 second one-invoice page contains invoice 11. Both load the complete Items
 collection for each returned invoice.
+
+## Flat invoice-number lists
+
+The [string-list regression](string_list.py) compares both operators against
+archived QQuery using a quoted invoice number, a duplicate, and an absent
+number. It also checks empty vectors and counts the actual MariaDB commands.
+
+```sh
+python3 -B samples/invoice/tests/query/omi/string_list.py "$SCPP_ROOT" "$MODEL_READER" "$QUERY_PROVIDER"
+```

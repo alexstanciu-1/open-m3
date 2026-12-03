@@ -153,7 +153,7 @@ class ProviderPlan {
 				if ($this->projected) { throw new Exception("Row membership requires a flat model read"); }
 				$this->append_rows($term, $occ, $at);
 			} else if (!$this->projected && ($term->op === QueryOperator::in_list || $term->op === QueryOperator::not_in)) {
-				$this->append_id_list($term, $occ, $at);
+				$this->append_scalar_list($term, $occ, $at);
 			} else {
 				$predicate = $this->condition_sql($term, $occ, false, $at);
 				if (!$this->tree->supports_prepared && $term->bind_index >= 0) {
@@ -232,13 +232,16 @@ class ProviderPlan {
 	}
 
 	/** Keep SQL fragments separate so list widths can vary independently of the captured values. */
-	private function append_id_list(QueryComparison $term, StorageOccurrence $occ, int &$at): void
+	private function append_scalar_list(QueryComparison $term, StorageOccurrence $occ, int &$at): void
 	{
 		$at = $term->path[0]->start;
 		$key = provider_text($this->tree->source, $term->path[0]);
 		$column = provider_column($occ, $key);
-		if ($term->expression !== null || $key !== $occ->identity || $column->kind !== "i") {
-			throw new Exception("IN list requires the mapped integer identity");
+		$is_id = $key === $occ->identity && $column->kind === "i";
+		$is_string = $column->kind === "s" && hash_contains($occ->model->properties, $key) &&
+			$occ->model->properties[$key]->type === "string";
+		if ($term->expression !== null || (!$is_id && !$is_string)) {
+			throw new Exception("IN list requires a mapped string field or integer identity");
 		}
 		$operator = " IN (";
 		$empty = "0=1";
@@ -246,10 +249,10 @@ class ProviderPlan {
 			$operator = " NOT IN (";
 			$empty = "1=1";
 		}
-		$ids = '$ids' . (string)$term->bind_index;
-		$this->append_direct_value("openm3_membership(" . $ids . ", " .
+		$list = '$list' . (string)$term->bind_index;
+		$this->append_direct_value("openm3_membership(" . $list . ", " .
 			provider_literal($column->sql . $operator) . ", " . provider_literal($empty) . ")");
-		$this->capture_types[] = "id_list";
+		$this->capture_types[] = $is_string ? "string_list" : "id_list";
 	}
 
 	/** Insert one typed SQL expression between literal pieces at a parser-resolved position. */
@@ -394,16 +397,23 @@ class ProviderPlan {
 					$rows . ' .= "(" . ' . $this->record_rows[$index] . ' . ")";' . "\n}\n";
 				continue;
 			}
-			if ($expected === "id_list") {
-				if ($type !== "vector<int64>" && $type !== "vector<int32>" && $type !== "vector<uint32>") {
+			if ($expected === "id_list" || $expected === "string_list")
+			{
+				$item = '$entry' . (string)$index;
+				$encoded = '(string)(int)' . $item;
+				if ($expected === "string_list") {
+					if ($type !== "vector<string>") { throw new Exception("Expected string vector for $capture, got $type"); }
+					$encoded = 'openm3_sql_text(' . $item . ')';
+				}
+				else if ($type !== "vector<int64>" && $type !== "vector<int32>" && $type !== "vector<uint32>") {
 					throw new Exception("Expected integer ID vector for $capture, got $type");
 				}
-				$ids = '$ids' . (string)$index;
-				$code .= $ids . ' = "";' . "\n" . 'foreach ($' . $name . ' as $id' . (string)$index . ') { ' .
-					'if (' . $ids . ' !== "") { ' . $ids . ' .= ","; } ' .
-					$ids . ' .= (string)(int)$id' . (string)$index . "; }\n";
+				$list = '$list' . (string)$index;
+				$code .= $list . ' = "";' . "\n" . 'foreach ($' . $name . ' as ' . $item . ') { ' .
+					'if (' . $list . ' !== "") { ' . $list . ' .= ","; } ' .
+					$list . ' .= ' . $encoded . "; }\n";
 				if ($this->graph_body !== "") {
-					$code .= '$literal' . (string)$index . ' = ' . $ids . ' === "" ? "SELECT NULL WHERE 0" : ' . $ids . ";\n";
+					$code .= '$literal' . (string)$index . ' = ' . $list . ' === "" ? "SELECT NULL WHERE 0" : ' . $list . ";\n";
 				}
 				continue;
 			}
