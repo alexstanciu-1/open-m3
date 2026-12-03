@@ -7,10 +7,14 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 
 REPO = Path(__file__).resolve().parents[5]
+sys.path.insert(0, str(REPO / "samples/invoice/bench"))
+from fixture_manifest import fixture_manifest
+
 TRACE = '''#!/usr/bin/env python3
 import json
 import os
@@ -34,7 +38,7 @@ with open(os.environ["OM3_TRACE"], "a") as log, subprocess.Popen(
 def verify(work, compiler, provider, resident):
     app = work / "invoice"
     out = work / "out"
-    manifest = json.loads((REPO / "module.json").read_text())
+    manifest = fixture_manifest(REPO)
     inputs = manifest["expression_providers"]["query"]["inputs"]
     for path in [*manifest["sources"], *inputs,
                  *(d["path"] + "/module.json" for d in manifest["dependencies"].values())]:

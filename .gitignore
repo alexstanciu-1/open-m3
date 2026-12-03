@@ -19,3 +19,6 @@ Thumbs.db
 # Simple C++ generated module inventory and invoice compiler outputs
 /module.sources.json
 /samples/invoice/.generated/
+
+/invoice-generated
+/.scpp-generations/

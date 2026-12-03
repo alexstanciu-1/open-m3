@@ -10,7 +10,8 @@ def resolve_fields(source, fields, models, root, prefix):
     """Walk the selector AST through declared properties and retain distinct occurrence masks."""
     nodes = []
     masks, identities, occurrences = {}, set(), {prefix}
-    for field in fields:
+    parents = {field["parent"] for field in fields}
+    for index, field in enumerate(fields):
         parent = field["parent"]
         scope, model = nodes[parent] if parent >= 0 else (prefix, root)
         name = field["name"]
@@ -19,7 +20,7 @@ def resolve_fields(source, fields, models, root, prefix):
         prop = props.get(name, {})
         target = models.get(scalar_type(prop))
         nodes.append((path, target))
-        if target and not field["explicit"]:
+        if target and index in parents:
             occurrences.add(path)
             continue
         if model and name == "Id":
@@ -36,18 +37,14 @@ def resolve_fields(source, fields, models, root, prefix):
     return occurrences, masks, identities
 
 
-def compile_selection(compiler, source, app, models):
-    tree = json.loads(subprocess.check_output(
-        ["php8.5", compiler / "compiler/main.php", "parse", "php", source]))
-    statements = tree["statements"]
-    expr = statements[0].get("value", {}) if len(statements) == 1 else {}
+def compile_tree(tree, source, app, models):
     invoice = models[scalar_type(app["properties"]["Invoices"])]
     entry = (app["name"],)
     invoices, customers = (*entry, "Invoices"), (*entry, "Customers")
-    prefix = {app["name"]: entry, invoice["name"]: invoices}.get(expr.get("name"))
-    if expr.get("kind") != "field_selector" or prefix is None:
+    prefix = {app["name"]: entry, invoice["name"]: invoices}.get(tree["root"])
+    if prefix is None:
         raise ValueError(f"{source}: expected an {app['name']} or {invoice['name']} save selector")
-    occurrences, masks, ids = resolve_fields(source, expr["fields"], models, models[expr["name"]], prefix)
+    occurrences, masks, ids = resolve_fields(source, tree["nodes"], models, models[tree["root"]], prefix)
     items, note, reference, recipients = [(*invoices, key) for key in ("Items", "DeliveryNote", "Customer", "Recipients")]
     # The invoice adapter currently implements these occurrences. Never redirect an unknown path by target type.
     for path in occurrences - {entry, invoices, customers, items, note, reference, recipients}:
@@ -78,16 +75,39 @@ def compile_selection(compiler, source, app, models):
     return f"new InvoiceSaveSelection(false, {', '.join(args)})"
 
 
+def parse_catalog(compiler, paths):
+    records = []
+    if paths:
+        result = subprocess.run(["php8.5", compiler / "compiler/main.php", "selector-tree", *paths],
+                                capture_output=True)
+        if not result.stdout:
+            raise ValueError(result.stderr.decode())
+        response = json.loads(result.stdout)
+        if response["version"] != 1:
+            raise ValueError("Unsupported selector catalog version")
+        records = response["files"]
+        if result.returncode:
+            raise ValueError("\n".join(f"{r['path']}: {d['message']}" for r in records for d in r["diagnostics"]))
+    return records
+
+
+def compile_selection(compiler, source, app, models):
+    record, = parse_catalog(compiler, [source])
+    return compile_tree(record["tree"], source, app, models)
+
+
 def catalog(compiler, sources, metadata):
     models = {model["name"]: model for model in metadata.values()}
     app, = [model for model in models.values() if model.get("orm.entry")]
     code = ["class InvoiceSaveSelectors {",
             "    public readonly InvoiceSaveSelection $all;"]
     init = ["        $this->all = new InvoiceSaveSelection(true, [], [], [], [], true, true);"]
-    for source in sorted(sources.glob("*.phs")):
+    paths = sorted(sources.glob("*.phs") if hasattr(sources, "glob") else sources)
+    records = parse_catalog(compiler, paths)
+    for source, record in zip(paths, records, strict=True):
         name = source.stem
         if not re.fullmatch(r"[a-z][a-z0-9_]*", name) or name == "all":
             raise ValueError(f"Invalid save selector name: {source}")
         code.append(f"    public readonly InvoiceSaveSelection ${name};")
-        init.append(f"        $this->{name} = {compile_selection(compiler, source, app, models)};")
+        init.append(f"        $this->{name} = {compile_tree(record['tree'], source, app, models)};")
     return "\n".join([*code, "    public function __construct() {", *init, "    }", "}", ""])

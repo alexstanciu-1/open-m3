@@ -16,22 +16,9 @@
     "modules/model/definitions.phs",
     "modules/model/json_reader.phs",
     "modules/model/path_resolution.phs",
-    "samples/invoice/generated/App.phs",
-    "samples/invoice/generated/Customer.phs",
-    "samples/invoice/generated/DeliveryNote.phs",
-    "samples/invoice/generated/Invoice.phs",
-    "samples/invoice/generated/Invoice.rules.js",
-    "samples/invoice/generated/InvoiceItem.phs",
     "modules/model/app_root.phs",
-    "reader/attributes.phs",
-    "samples/invoice/generated/write_fields.phs",
-    "samples/invoice/generated/writer_records.phs",
     "modules/query/provider/runtime.phs",
-    "modules/query/provider/graph_runtime.phs",
-    "samples/invoice/generated/Customer.graph.phs",
-    "samples/invoice/generated/DeliveryNote.graph.phs",
-    "samples/invoice/generated/Invoice.graph.phs",
-    "samples/invoice/generated/InvoiceItem.graph.phs"
+    "modules/query/provider/graph_runtime.phs"
   ],
   "general_api": true,
   "dependencies": {
@@ -47,14 +34,31 @@
     "query": {
       "provider": "openm3.orm",
       "inputs": [
-        "samples/invoice/model/app.json",
-        "samples/invoice/model/customer.json",
-        "samples/invoice/model/delivery_note.json",
-        "samples/invoice/model/invoice.json",
-        "samples/invoice/model/invoice_item.json",
+        "invoice-generated/metadata.json",
         "modules/orm/schema.phs",
         "modules/orm/storage_mapping.phs"
       ]
     }
+  },
+  "generator": {
+    "executable": "openm3.models",
+    "inputs": [
+      "samples/invoice/src/model/*.model",
+      "samples/invoice/src/selectors/*.phs",
+      "samples/invoice/modelgen.py",
+      "samples/invoice/save_selectors.py",
+      "samples/invoice/write_projection.py",
+      "reader/diagnostics.py",
+      "reader/generate.py",
+      "reader/graph_models.py",
+      "simplecpp.rev"
+    ],
+    "output_dir": "invoice-generated",
+    "outputs": [
+      "*.phs",
+      "*.js",
+      "*.map.json",
+      "metadata.json"
+    ]
   }
 }

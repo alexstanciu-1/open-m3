@@ -304,3 +304,14 @@ On `v0.2/develop-php` at `4a07064f0`, using
 The writer caps the exclusive end at the record count with an integer
 comparison. When the PHP flavor supports the two-integer minimum, restore
 the expression and verify the final short batch. [Batch calculation](../samples/invoice/app/invoice_writes.phs)
+
+## Rebuilding tools after application source generation
+
+At `c1f3c8010`, build the root invoice module, then build `reader.module.json` or
+`query-provider.module.json` from the same directory. Simple C++ reports
+“Cannot track a symlinked input directory” for `invoice-generated`. The two tools
+declare explicit source lists and should build independently of the application's
+published generation. `tools/tool_project.py::tool_project` stages their declared
+sources and model dependency into their respective build directories. After an
+upstream fix, repeat application → reader → provider builds in one checkout;
+restore direct manifest builds and keep staging only for the historical typed-pair benchmark.

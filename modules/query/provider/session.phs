@@ -53,16 +53,23 @@ class QueryProviderSession {
 			if (!str_ends_with($file, ".json")) { continue; }
 			$doc = read_json_document($file);
 			$model_root json_node = json_document_root($doc);
-			$model = model_from_document($doc, $file, request_string($model_root, "namespace"));
-			foreach (explode("\\", $model->model_namespace) as $segment) {
-				if (!provider_identifier($segment)) { throw new Exception("Invalid model namespace in $file"); }
-			}
-			if (!provider_identifier($model->name)) { throw new Exception("Invalid model name in $file"); }
-			if (hash_contains($types, $model->name)) { throw new Exception("Duplicate model in $file"); }
-			$types[$model->name] = $model;
-			if (optional_flag($model_root, "orm.entry", $file)) {
-				if ($entry_name !== "") { throw new Exception("Multiple ORM entry models"); }
-				$entry_name = $model->name;
+			$catalog = json_node_kind($model_root) === "array";
+			$count = 1;
+			if ($catalog) { $count = json_node_size($model_root); }
+			for ($index = 0; $index < $count; $index++) {
+				$definition json_node = $model_root;
+				if ($catalog) { $definition = json_node_at($model_root, $index); }
+				$model = model_from_node($definition, $file, request_string($definition, "namespace"));
+				foreach (explode("\\", $model->model_namespace) as $segment) {
+					if (!provider_identifier($segment)) { throw new Exception("Invalid model namespace in $file"); }
+				}
+				if (!provider_identifier($model->name)) { throw new Exception("Invalid model name in $file"); }
+				if (hash_contains($types, $model->name)) { throw new Exception("Duplicate model in $file"); }
+				$types[$model->name] = $model;
+				if (optional_flag($definition, "orm.entry", $file)) {
+					if ($entry_name !== "") { throw new Exception("Multiple ORM entry models"); }
+					$entry_name = $model->name;
+				}
 			}
 		}
 		if ($entry_name === "") { throw new Exception("Missing ORM entry model in query inputs"); }

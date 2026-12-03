@@ -1,7 +1,5 @@
 namespace Omi\OpenM3\InvoiceProject {
 use OpenM3\Model\StoredRecord;
-#[openm3.required_paths(required: '', optional: '')]
-#[orm.table(name: 'Customers', id_sequence: '')]
 data class Customer implements StoredRecord {
   public ?int $Id;
   private ?int $orm_persisted_id;
@@ -54,13 +52,10 @@ data class Customer implements StoredRecord {
     if ($field === 'TaxId') { return ($this->orm_supplied_0 & 4) !== 0; }
     return false;
   }
-  #[openm3.field(model_type: 'string', required: true, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public string $Name;
   public function set_Name(string $value): void { $this->Name = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 2; }
-  #[openm3.field(model_type: 'string', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public nullable<string> $Email;
   public function set_Email(nullable<string> $value): void { $this->Email = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 1; }
-  #[openm3.field(model_type: 'string', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public nullable<string> $TaxId;
   public function set_TaxId(nullable<string> $value): void { $this->TaxId = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 4; }
 }

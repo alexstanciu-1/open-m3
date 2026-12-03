@@ -1,7 +1,5 @@
 namespace Omi\OpenM3\InvoiceProject {
 use OpenM3\Model\StoredRecord;
-#[openm3.required_paths(required: '', optional: '')]
-#[orm.table(name: 'Invoices', id_sequence: 'Invoice_Id_seq')]
 data class Invoice implements StoredRecord {
   public ?int $Id;
   private ?int $orm_persisted_id;
@@ -66,24 +64,16 @@ data class Invoice implements StoredRecord {
     if (!hash_contains($this->orm_loaded_relations, $field)) { return "unloaded"; }
     return $this->orm_loaded_relations[$field];
   }
-  #[openm3.field(model_type: 'string', required: true, weak_ref: false, sub: false, indexed: true, not_null: false)]
-  #[openm3.readonly_if(method: 'Number_readonly_if')]
   public string $Number;
   public function set_Number(string $value): void { $this->Number = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 64; }
-  #[openm3.field(model_type: 'string', required: true, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public string $CustomerName;
   public function set_CustomerName(string $value): void { $this->CustomerName = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 2; }
-  #[openm3.field(model_type: 'date', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public nullable<string> $IssueDate;
   public function set_IssueDate(nullable<string> $value): void { $this->IssueDate = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 16; }
-  #[openm3.field(model_type: 'date', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public nullable<string> $DueDate;
   public function set_DueDate(nullable<string> $value): void { $this->DueDate = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 8; }
-  #[openm3.field(model_type: 'float', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public nullable<float> $TaxRate;
   public function set_TaxRate(nullable<float> $value): void { $this->TaxRate = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 256; }
-  #[openm3.field(model_type: 'InvoiceItem', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
-  #[orm.has_many(owner_column: 'InvoiceId')]
   public vector<InvoiceItem> $Items;
   public function set_Items(vector<InvoiceItem> $value): void { $this->Items = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 32; }
   private vector<int> $orm_deleted_Items;
@@ -105,8 +95,6 @@ data class Invoice implements StoredRecord {
   public function orm_restore_deletes_Items(vector<int> $ids): void {
     foreach ($ids as $id) { $this->orm_deleted_Items[] = $id; }
   }
-  #[openm3.field(model_type: 'Customer', required: false, weak_ref: true, sub: false, indexed: false, not_null: false)]
-  #[orm.many_to_many(junction: 'InvoiceRecipients')]
   public vector<Customer> $Recipients;
   public function set_Recipients(vector<Customer> $value): void { $this->Recipients = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 128; }
   private vector<int> $orm_unlinked_Recipients;
@@ -128,12 +116,8 @@ data class Invoice implements StoredRecord {
   public function orm_restore_unlinks_Recipients(vector<int> $ids): void {
     foreach ($ids as $id) { $this->orm_unlinked_Recipients[] = $id; }
   }
-  #[openm3.field(model_type: 'Customer', required: false, weak_ref: true, sub: false, indexed: false, not_null: false)]
-  #[orm.reference(column: 'CustomerId')]
   public nullable<Customer> $Customer;
   public function set_Customer(nullable<Customer> $value): void { $this->Customer = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 1; }
-  #[openm3.field(model_type: 'DeliveryNote', required: false, weak_ref: false, sub: true, indexed: false, not_null: false)]
-  #[orm.one_to_one(shared_key: 'Id')]
   public nullable<DeliveryNote> $DeliveryNote;
   public function set_DeliveryNote(nullable<DeliveryNote> $value): void { $this->DeliveryNote = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 4; }
   public static function Number_readonly_if(Invoice $invoice): bool { return om3_rule_7_Invoice_Number_readonly_if($invoice); }

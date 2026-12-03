@@ -1,5 +1,5 @@
 /** Parse or generate a single registered model, retaining offsets into the original bytes. */
-function read_model_file(fragment_session $session, string $path, bool $generate, bool $php): string
+function read_model_file(fragment_session $session, string $path, bool $generate, bool $php, bool $reflection): string
 {
 	$bytes = fs_get($path);
 	if (!isset($bytes)) {
@@ -18,7 +18,7 @@ function read_model_file(fragment_session $session, string $path, bool $generate
 		return $model;
 	}
 	try {
-		return generate_model($model, $source, $metadata, $path, $php);
+		return generate_model($model, $source, $metadata, $path, $php, $reflection);
 	}
 	catch (Exception $failure) {
 		throw new Exception($path . ": " . $failure->get_message());
@@ -33,7 +33,7 @@ function run_reader(vector<string> $args): int
 		return 0;
 	}
 	if (count($args) < 3) {
-		throw new Exception("Usage: model-reader PHP_CLI FRAGMENT_WORKER [--generate|--generate-js] FILE.model ...");
+		throw new Exception("Usage: model-reader PHP_CLI FRAGMENT_WORKER [--generate|--generate-js [--reflection]] FILE.model ...");
 	}
 	$php = $args[1];
 	$worker = $args[2];
@@ -49,8 +49,13 @@ function run_reader(vector<string> $args): int
 	}
 	$mode = $args[$first];
 	$generate = $mode === "--generate" || $mode === "--generate-js";
+	$reflection = false;
 	if ($generate) {
 		$first++;
+		if ($first < count($args) && $args[$first] === "--reflection") {
+			$reflection = true;
+			$first++;
+		}
 	}
 	if ($first >= count($args)) {
 		throw new Exception("Expected a model file");
@@ -58,7 +63,7 @@ function run_reader(vector<string> $args): int
 	$session = fragment_open($php, $worker);
 	try {
 		for ($i = $first; $i < count($args); $i++) {
-			echo read_model_file($session, $args[$i], $generate, $mode !== "--generate-js"), "\n";
+			echo read_model_file($session, $args[$i], $generate, $mode !== "--generate-js", $reflection), "\n";
 		}
 	}
 	finally {

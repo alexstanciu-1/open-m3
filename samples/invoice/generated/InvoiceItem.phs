@@ -1,7 +1,5 @@
 namespace Omi\OpenM3\InvoiceProject {
 use OpenM3\Model\StoredRecord;
-#[openm3.required_paths(required: '', optional: '')]
-#[orm.table(name: 'InvoiceItems', id_sequence: '')]
 data class InvoiceItem implements StoredRecord {
   public ?int $Id;
   private ?int $orm_persisted_id;
@@ -55,16 +53,12 @@ data class InvoiceItem implements StoredRecord {
     if ($field === 'UnitPrice') { return ($this->orm_supplied_0 & 8) !== 0; }
     return false;
   }
-  #[openm3.field(model_type: 'uint32', required: true, weak_ref: false, sub: false, indexed: false, not_null: true)]
   public uint32 $InvoiceId;
   public function set_InvoiceId(uint32 $value): void { $this->InvoiceId = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 2; }
-  #[openm3.field(model_type: 'string', required: true, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public string $Description;
   public function set_Description(string $value): void { $this->Description = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 1; }
-  #[openm3.field(model_type: 'float', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public nullable<float> $Quantity;
   public function set_Quantity(nullable<float> $value): void { $this->Quantity = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 4; }
-  #[openm3.field(model_type: 'float', required: false, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public nullable<float> $UnitPrice;
   public function set_UnitPrice(nullable<float> $value): void { $this->UnitPrice = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 8; }
 }

@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import time
 
+from fixture_manifest import fixture_manifest
 from temporary_db import temporary_db
 
 sample = Path(__file__).resolve().parents[1]
@@ -36,7 +37,7 @@ namespace = r"Omi\OpenM3\InvoiceProject"
 
 def build(work, entry=None):
     manifest_path = (sample / "module.json").resolve()
-    manifest = json.loads(manifest_path.read_bytes())
+    manifest = fixture_manifest(manifest_path.parent)
     app = work / "app"
     for path in [*manifest["sources"], *manifest["expression_providers"]["query"]["inputs"],
                  *(d["path"] + "/module.json" for d in manifest["dependencies"].values())]:
@@ -44,7 +45,7 @@ def build(work, entry=None):
         target.parent.mkdir(parents=True, exist_ok=True)
         source = (entry or Path(__file__).with_suffix(".phs")) if path == manifest["entry"] else manifest_path.parent / path
         shutil.copyfile(source, target)
-    shutil.copyfile(manifest_path, app / "module.json")
+    (app / "module.json").write_text(json.dumps(manifest))
     compiler = args.compiler.resolve()
     subprocess.run(["php8.5", compiler / "compiler/main.php", "build", app,
                     compiler / "build/clang/native-layout/facts.json", work / "cpp", work / "native",

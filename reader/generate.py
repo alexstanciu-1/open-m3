@@ -1,4 +1,5 @@
 """Write Simple C++ classes, native reflection and byte maps from model-reader output."""
+from diagnostics import run as run_with_diagnostics
 from graph_models import graph_models
 
 import argparse
@@ -12,11 +13,12 @@ import sys
 import tempfile
 
 
-def generate(reader, compiler, output, models, flavor):
+def generate(reader, compiler, output, models, flavor, include_support=True, reflection=False):
     php = shutil.which("php8.5")
     if not php:
         raise ValueError("PHP 8.5 CLI executable not found")
-    result = subprocess.run([reader, Path(php).resolve(), compiler.resolve() / "compiler/host/fragment_worker.php", "--generate" if flavor == "php" else "--generate-js", *models],
+    result = subprocess.run([reader, Path(php).resolve(), compiler.resolve() / "compiler/host/fragment_worker.php", "--generate" if flavor == "php" else "--generate-js",
+                             *(["--reflection"] if reflection else []), *models],
                             stdout=subprocess.PIPE, check=True)
     output.mkdir(parents=True, exist_ok=True)
     records = [json.loads(row) for row in result.stdout.splitlines()]
@@ -35,10 +37,11 @@ def generate(reader, compiler, output, models, flavor):
             unit.write_bytes(code.encode())
             unit.with_suffix(unit.suffix + ".map.json").write_text(json.dumps(mapping, indent=2) + "\n")
             generated.append(unit)
-    if any(path.suffix == ".phs" for path in classes):
-        attrs = output / "openm3.attributes.phs"
-        attrs.write_bytes(Path(__file__).with_name("attributes.phs").read_bytes())
-        generated.append(attrs)
+    if include_support and any(path.suffix == ".phs" for path in classes):
+        if reflection:
+            attrs = output / "openm3.attributes.phs"
+            attrs.write_bytes(Path(__file__).with_name("attributes.phs").read_bytes())
+            generated.append(attrs)
         root = output / "openm3.app_root.phs"
         root.write_bytes((Path(__file__).resolve().parents[1] / "modules/model/app_root.phs").read_bytes())
         generated.append(root)
@@ -155,11 +158,9 @@ def reflect(compiler, project, facts, sources, output, library):
 def compile_program(compiler, project, facts, sources, build):
     bundle = build / "cpp"
     args = ["php8.5", compiler / "compiler/main.php", "project", project, facts, bundle]
-    result = subprocess.run(args, stderr=subprocess.PIPE, text=True)
-    if result.returncode:
-        for line in result.stderr.splitlines():
-            print(model_diagnostic(line, sources), file=sys.stderr)
-        return result.returncode
+    status = run_with_diagnostics(args, project)
+    if status:
+        return status
     manifest = json.loads((bundle / "manifest.json").read_bytes())
     subprocess.run(["clang++", "-std=c++23", "-stdlib=libc++", "-I", compiler / "runtime/generated/public",
                     *(bundle / unit for unit in manifest["translation_units"]),
@@ -181,7 +182,7 @@ if __name__ == "__main__":
     parser.add_argument("--entry", type=Path, help="compile and link these classes with a .phs or .js entry")
     args = parser.parse_args()
     try:
-        sources, metadata = generate(args.reader.resolve(), args.compiler.resolve(), args.output.resolve(), args.models, args.flavor)
+        sources, metadata = generate(args.reader.resolve(), args.compiler.resolve(), args.output.resolve(), args.models, args.flavor, reflection=True)
         project = model_project(args.output.resolve(), sources, args.entry)
         facts = args.compiler.resolve() / "build/clang/native-layout/facts.json"
         status = reflect(args.compiler.resolve(), project, facts, sources, args.output.resolve(), args.library)

@@ -211,14 +211,16 @@ The server-only measurements below come from a separate pass on reused queries.
 
 The invoice provider uses the `v0.2/develop-php` revision in [simplecpp.rev](../../simplecpp.rev).
 Point `SCPP_ROOT` at a checkout of that revision. Rebuild the runtime publication
-with I/O for the provider, JSON and filesystem for the schema, and mysqli for the invoice application.
+with process support for model fragments, I/O for the provider, JSON and filesystem for the schema, and mysqli for the invoice application.
 From the OpenM3 root, run:
 
 ```sh
 test "$(git -C "$SCPP_ROOT" rev-parse HEAD)" = "$(cat simplecpp.rev)" &&
-  (cd "$SCPP_ROOT" && cmake --preset default -DSCPP_ENABLE_IO=ON -DSCPP_ENABLE_NUMERIC=ON -DSCPP_ENABLE_JSON=ON -DSCPP_ENABLE_FILESYSTEM=ON -DSCPP_ENABLE_MYSQLI=ON &&
-   cmake --build --preset default --target scpp_io scpp_json scpp_filesystem scpp_mysqli scpp_runtime scpp_layout_facts) &&
+  (cd "$SCPP_ROOT" && cmake --preset default -DSCPP_ENABLE_PROCESS=ON -DSCPP_ENABLE_IO=ON -DSCPP_ENABLE_NUMERIC=ON -DSCPP_ENABLE_JSON=ON -DSCPP_ENABLE_FILESYSTEM=ON -DSCPP_ENABLE_MYSQLI=ON &&
+   cmake --build --preset default --target scpp_process scpp_io scpp_json scpp_filesystem scpp_mysqli scpp_runtime scpp_layout_facts) &&
+  python3 reader/build.py "$SCPP_ROOT" /tmp/openm3-model-build &&
   python3 modules/query/provider/build.py "$SCPP_ROOT" /tmp/openm3-provider
+export SCPP_SOURCE_GENERATORS='{"openm3.models":"/tmp/openm3-model-build/openm3-modelgen"}'
 export SCPP_EXPRESSION_PROVIDERS='{"openm3.orm":{"executable":"/tmp/openm3-provider/openm3-query-provider"}}'
 ```
 
@@ -441,8 +443,8 @@ relationship assignment once per schema. A selected collection adds a SQL step
 and attachment data to the descriptor. Each call still performs a lookup using
 the full descriptor string.
 
-The [compiler request for separate query files](../../docs/simple-cpp-compiler-requests.md#compiler-debt--one-generated-file-per-query)
-covers incremental compilation of companions. A common executor drives
+Invoice keeps the grouped native layout. Editing one host file reruns provider work for its sites.
+[Companion measurements](../../docs/simple-cpp-compiler-requests.md#query-companion-compilation-and-remaining-invalidation-cost). A common executor drives
 the steps, reuses prepared handles on the active connection and batches up
 to 500 owner identities per child query. Each collection step identifies the
 earlier step that loaded its owners. When a room appears in a selected property,

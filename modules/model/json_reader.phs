@@ -67,6 +67,12 @@ function read_model(string $path, string $expected_namespace): ModelDefinition
 function model_from_document(json_document $doc, string $path, string $expected_namespace): ModelDefinition
 {
 	$root json_node = json_document_root($doc);
+	return model_from_node($root, $path, $expected_namespace);
+}
+
+/** Decode one authored model from an individual document or a schema catalog. */
+function model_from_node(json_node $root, string $path, string $expected_namespace): ModelDefinition
+{
 	$namespace_node = json_node_member($root, "namespace");
 	if (!isset($namespace_node)) { throw new Exception("Missing namespace in $path"); }
 	$ns_node json_node = $namespace_node;

@@ -10,7 +10,7 @@ Prepare the runtime as described below, then build with Linux Clang/libc++, a 64
 prepared Simple C++ checkout at the revision in [simplecpp.rev](../simplecpp.rev).
 Set `SCPP_ROOT` to that checkout. OpenM3 takes this dependency as a build argument.
 The build uses that checkout's default Clang runtime, generated headers and native facts.
-The generated model project enables native data-record reflection for the read planner’s row decoder.
+The invoice application emits plain typed models. Its compiled query provider obtains storage and relationship metadata from the generated schema catalog. The standalone reflection tool enables attributes for native reference consumers.
 The invoice writer uses its prepared occurrence records and scalar binders with the compiler default.
 
 ```sh
@@ -26,13 +26,34 @@ and body span, and resumes at the returned byte. Syntax diagnostics identify the
 file and byte. Worker failures propagate as exceptions. The storage-only command runs
 without opening a fragment session.
 
+## Build the invoice application from authored models
+
+From the repository root, build both tools against the pinned compiler and register their absolute paths.
+
+```sh
+python3 reader/build.py "$SCPP_ROOT" /tmp/openm3-model-build
+python3 modules/query/provider/build.py "$SCPP_ROOT" /tmp/openm3-provider-build
+export SCPP_SOURCE_GENERATORS='{"openm3.models":"/tmp/openm3-model-build/openm3-modelgen"}'
+export SCPP_EXPRESSION_PROVIDERS='{"openm3.orm":{"executable":"/tmp/openm3-provider-build/openm3-query-provider"}}'
+python3 reader/diagnostics.py php8.5 "$SCPP_ROOT/compiler/main.php" build module.json \
+    "$SCPP_ROOT/build/clang/native-layout/facts.json" /tmp/invoice-cpp /tmp/invoice-native \
+    /tmp/openm3-model-build/toolchain.json
+```
+
+The compiler runs the generator before discovering sources. The generator emits the model classes, rule bodies,
+maps, graph adapters, writer code and query schema into a staging directory. The invoice save selector catalog
+uses one compiler invocation. A successful generation publishes the complete tree at `invoice-generated/`.
+The query provider consumes its `metadata.json`. The diagnostic driver preserves JSON and translates mapped
+ranges to half-open byte offsets in the authored file. The tracked invoice snapshot remains available for
+benchmarks and tests that deliberately edit generated code.
+
 ## Generate and compile the invoice class
 
 The Simple C++ emitter uses the JSON runtime to read the model and its source
 spans. Prepare the compiler checkout once before building the reader:
 
 ```sh
-(cd "$SCPP_ROOT" && cmake --preset default -DSCPP_ENABLE_PROCESS=ON -DSCPP_ENABLE_NUMERIC=ON -DSCPP_ENABLE_JSON=ON -DSCPP_ENABLE_FILESYSTEM=ON -DSCPP_ENABLE_MYSQLI=ON && cmake --build --preset default --target scpp_process scpp_json scpp_filesystem scpp_mysqli scpp_runtime scpp_layout_facts)
+(cd "$SCPP_ROOT" && cmake --preset default -DSCPP_ENABLE_IO=ON -DSCPP_ENABLE_PROCESS=ON -DSCPP_ENABLE_NUMERIC=ON -DSCPP_ENABLE_JSON=ON -DSCPP_ENABLE_FILESYSTEM=ON -DSCPP_ENABLE_MYSQLI=ON && cmake --build --preset default --target scpp_io scpp_process scpp_json scpp_filesystem scpp_mysqli scpp_runtime scpp_layout_facts)
 ```
 
 Generate the classes, compile with the invoice test entry, and run the native program:
@@ -52,15 +73,16 @@ and ORM consume `ModelDefinition` from the Model module. Legacy JSON spelling
 A path refinement such as `App.Invoices.Items.Quantity.required` applies at that use.
 The generated `InvoiceItem.Quantity` field uses its declaration's optionality.
 
-PHP-flavor Simple C++ (`.phs`) is the default. Each model is a reflected `data class`.
-In PHP output, typed attributes expose the table and ID sequence, property type and
+PHP-flavor Simple C++ (`.phs`) is the default. Each model is a typed `data class`.
+For the native reference tools, `reader/generate.py` requests `--reflection` from the model reader.
+In that output, typed attributes expose the table and ID sequence, property type and
 declaration flags, relation storage, and the method implementing `readonly_if`.
 For a JS-authored rule, the PHP method calls a typed function in a generated
 `.rules.js` companion. The compiler builds both units together and the body retains
 its original byte map.
 
 The invoice application marks its existing `App` model with `"orm.entry": true`.
-The reader emits `#[orm.entry()]` on that declaration. With `--flavor js`, the
+The invoice provider finds this marker in `metadata.json`. The reflection tool also emits `#[orm.entry()]` on that declaration. With `--flavor js`, the
 marked model uses a PHP-flavor declaration because the compiler accepts
 reflection attributes in PHP syntax. Other classes and their rules use JS.
 

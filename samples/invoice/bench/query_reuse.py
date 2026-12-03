@@ -8,6 +8,7 @@ import statistics
 import subprocess
 import tempfile
 
+from fixture_manifest import fixture_manifest
 from temporary_db import temporary_db
 
 here = Path(__file__).resolve().parent
@@ -18,13 +19,13 @@ runtime = Path("modules/query/provider/runtime.phs")
 def build_pair(work, compiler, provider, baseline, typed_provider):
     app = work / "app"
     cpp = work / "cpp"
-    manifest = json.loads((repo / "module.json").read_text())
+    manifest = fixture_manifest(repo)
     inputs = manifest["expression_providers"]["query"]["inputs"]
     modules = [d["path"] + "/module.json" for d in manifest["dependencies"].values()]
     for path in set(manifest["sources"] + inputs + modules):
         (app / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(repo / path, app / path)
-    shutil.copyfile(repo / "module.json", app / "module.json")
+    (app / "module.json").write_text(json.dumps(manifest))
     shutil.copyfile(here / "query_reuse.phs", app / manifest["entry"])
     toolchain = work / "toolchain.json"
     toolchain.write_text(json.dumps({"cxx": "clang++", "flags": [

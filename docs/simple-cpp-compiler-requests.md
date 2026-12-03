@@ -70,18 +70,13 @@ These requests address different timelines. Descendant discovery enables legacy 
 
 Start with the exact borrow fixture and a typed reflection prototype against the existing member tuples. The first establishes what needs new compiler lowering. The second establishes how much can be delivered by documenting an existing interface. The typed database transport can proceed independently in the runtime. For performance claims, alternate baseline and candidate at identical compiler flags, SQL shape and transaction scope. Compare a single invoice with a large graph, report preparation separately from execution, and check row contents and identities before comparing timings. No new benchmark was run for this report.
 
-## Compiler debt — one generated file per query
+## Query companion compilation and remaining invalidation cost
 
-Simple C++ currently places query companions from a host source in the same
-compilation unit. Give each query its own stable logical source and C++
-translation unit. Preserve the existing file when its generated content and
-dependencies are unchanged. The compiler owns naming, invalidation and linking.
-
-Acceptance: put two queries in one host source, build, edit one query and
-rebuild. Verify that only the changed companion is recompiled among the two,
-the unchanged object's timestamp is preserved, and removing a site removes
-its companion from the link. Include a schema-input change that affects only
-one query and a no-op rebuild.
+Invoice uses the grouped default at `c1f3c8010`. In the compiler team's 24-query fixture, grouped units took
+593 ms cold and 585 ms after a host edit. Per-site units took 1,052 ms cold and 576 ms after the edit.
+Both rebuilt one native object after the edit and zero on a no-op. Both ran 24 provider parses and 24 body
+generations after the host edit. A future site-level provider cache would target that remaining build cost.
+The optional `native_units: "site"` setting isolates native compilation for larger bodies.
 
 ## Delivered connection transaction status
 

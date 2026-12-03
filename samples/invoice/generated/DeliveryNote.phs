@@ -1,7 +1,5 @@
 namespace Omi\OpenM3\InvoiceProject {
 use OpenM3\Model\StoredRecord;
-#[openm3.required_paths(required: '', optional: '')]
-#[orm.table(name: 'InvoiceDeliveryNotes', id_sequence: '')]
 data class DeliveryNote implements StoredRecord {
   public ?int $Id;
   private ?int $orm_persisted_id;
@@ -52,7 +50,6 @@ data class DeliveryNote implements StoredRecord {
     if ($field === 'Text') { return ($this->orm_supplied_0 & 1) !== 0; }
     return false;
   }
-  #[openm3.field(model_type: 'string', required: true, weak_ref: false, sub: false, indexed: false, not_null: false)]
   public string $Text;
   public function set_Text(string $value): void { $this->Text = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 1; }
 }

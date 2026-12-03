@@ -13,6 +13,7 @@ here = Path(__file__).resolve().parent
 sample = here.parents[2]
 repo = sample.parents[1]
 sys.path.insert(0, str(sample / "bench"))
+from fixture_manifest import fixture_manifest
 from temporary_db import temporary_db
 
 
@@ -143,7 +144,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="om3-expression-") as directory:
         work = Path(directory)
         app = work / "app"
-        manifest = json.loads((repo / "module.json").read_text())
+        manifest = fixture_manifest(repo)
         inputs = manifest["expression_providers"]["query"]["inputs"]
         for file in [*manifest["sources"], *inputs, *(d["path"] + "/module.json" for d in manifest["dependencies"].values())]:
             (app / file).parent.mkdir(parents=True, exist_ok=True)
