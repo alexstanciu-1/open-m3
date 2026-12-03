@@ -6,7 +6,7 @@ import subprocess
 from write_projection import scalar_type, relation_kind
 
 
-def compile_selection(compiler, source, invoice, item, note):
+def compile_selection(compiler, source, invoice, item, note, customer):
     tree = json.loads(subprocess.check_output(
         ["php8.5", compiler / "compiler/main.php", "parse", "php", source]))
     statements = tree["statements"]
@@ -16,6 +16,8 @@ def compile_selection(compiler, source, invoice, item, note):
     models = {"": invoice, "Items": item}
     if note is not None:
         models["DeliveryNote"] = note
+    if customer is not None:
+        models["Customer"] = customer
     masks = {path: [0] * ((len(model["properties"]) + 15) // 16) for path, model in models.items()}
     nodes = []
     items = False
@@ -24,7 +26,6 @@ def compile_selection(compiler, source, invoice, item, note):
     recipients_id = False
     recipients = invoice["properties"].get("Recipients", {})
     junction = recipients.get("type.list") and recipients.get("storage", {}).get("manyToMany")
-    customer_reference = relation_kind(invoice["properties"].get("Customer", {})) == "reference"
     owner = invoice["properties"]["Items"]["storage"]["oneToMany"]
     for field in expr["fields"]:
         parent = field["parent"]
@@ -32,9 +33,7 @@ def compile_selection(compiler, source, invoice, item, note):
         name = field["name"]
         path = f"{scope}.{name}" if scope else name
         nodes.append(path)
-        if customer_reference and path == "Customer" and not field["explicit"]:
-            continue
-        if customer_reference and path == "Customer.Id":
+        if customer is not None and path == "Customer.Id":
             customer_id = True
             continue
         if junction and path == "Recipients" and not field["explicit"]:
@@ -62,7 +61,8 @@ def compile_selection(compiler, source, invoice, item, note):
             else:
                 word, bit = divmod(slots.index(key), 16)
                 masks[scope][word] |= 1 << bit
-    return (f"new InvoiceSaveSelection(false, {masks['']}, {masks['Items']}, "
+    customer_words = masks.get("Customer", [])
+    return (f"new InvoiceSaveSelection(false, {masks['']}, {masks['Items']}, {customer_words if any(customer_words) else []}, "
             f"{str(items).lower()}, {str(note_text).lower()}, {str(customer_id).lower()}, {str(recipients_id).lower()})")
 
 
@@ -73,13 +73,15 @@ def catalog(compiler, sources, metadata):
     item = models[scalar_type(invoice["properties"]["Items"])]
     relation = invoice["properties"].get("DeliveryNote", {})
     note = models[scalar_type(relation)] if relation_kind(relation) == "part" else None
+    reference = invoice["properties"].get("Customer", {})
+    customer = models[scalar_type(reference)] if relation_kind(reference) == "reference" else None
     code = ["class InvoiceSaveSelectors {",
             "    public readonly InvoiceSaveSelection $all;"]
-    init = ["        $this->all = new InvoiceSaveSelection(true, [], [], true, true);"]
+    init = ["        $this->all = new InvoiceSaveSelection(true, [], [], [], true, true);"]
     for source in sorted(sources.glob("*.phs")):
         name = source.stem
         if not re.fullmatch(r"[a-z][a-z0-9_]*", name) or name == "all":
             raise ValueError(f"Invalid save selector name: {source}")
         code.append(f"    public readonly InvoiceSaveSelection ${name};")
-        init.append(f"        $this->{name} = {compile_selection(compiler, source, invoice, item, note)};")
+        init.append(f"        $this->{name} = {compile_selection(compiler, source, invoice, item, note, customer)};")
     return "\n".join([*code, "    public function __construct() {", *init, "    }", "}", ""])

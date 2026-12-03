@@ -610,6 +610,14 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
                 assert query(others_sql) == other_customers
             print(f"Verified one shared Email update on {customers}, conflict rejection and late rollback.")
 
+            subprocess.run([work / "native/program", socket, "--selected-customer-email",
+                            str(first), str(second), str(customer)], check=True)
+            assert query(f"SELECT Name,Email FROM {customers} WHERE Id={customer}") == [
+                "Shared customer fixture\tselected@example.test"]
+            assert set(query(invoice_rows_sql)) == actual_invoices
+            assert query(others_sql) == other_customers
+            print(f"Verified one selected Email update on {customers}, preserving Name and both {reference} values.")
+
             # Exercise the same authored edit against both physical mappings.
             other, = query(f"SELECT MIN(Id) FROM {customers} WHERE Id <> {customer}")
             saved_customers = query(f"SELECT * FROM {customers} ORDER BY Id")
@@ -770,6 +778,10 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
                 for old, new in replacements.items():
                     text = text.replace(f'"{old}"', f'"{new}"')
                 file.write_text(text.replace("    InvoiceId: {", "    ParentBillId: {"))
+            # Shift Email's alphabetic slot to exercise the regenerated Customer mask.
+            customer_model = source / "customer.model"
+            customer_model.write_text(customer_model.read_text().replace(
+                "    Name: {", '    Alias: { type: "string" },\n    Name: {'))
             invoice_model = source / "invoice.model"
             invoice_model.write_text(invoice_model.read_text().replace("    Number: {", '    Memo: { type: "string" },\n    Number: {'))
             invoice_model.write_text(invoice_model.read_text().replace('reference: "CustomerId"', 'reference: "BuyerKey"'))
@@ -780,6 +792,7 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
                 return "`" + name.replace("`", "``") + "`"
             query("RENAME TABLE " + ", ".join(f"{ident(old)} TO {ident(new)}" for old, new in replacements.items()
                                               if old != "InvoiceId"))
+            query("ALTER TABLE Accounts ADD COLUMN Alias VARCHAR(255)")
             query("ALTER TABLE Bills MODIFY COLUMN Id INT UNSIGNED NOT NULL DEFAULT (NEXT VALUE FOR Bill_seq), ADD COLUMN Memo VARCHAR(255), "
                   "CHANGE CustomerId BuyerKey INT UNSIGNED NULL")
             query("ALTER TABLE `Bill``Lines` CHANGE InvoiceId ParentBillId INT UNSIGNED NOT NULL")

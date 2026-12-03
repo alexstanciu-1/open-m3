@@ -710,6 +710,28 @@ function merge_customer_email(mysqli $db, int $owner, int $id, string $mode): vo
 	if (session_write_count($db) - $before !== 1) { throw new Exception("Expected exactly one customer write"); }
 }
 
+/** Select one Customer scalar through two invoices that already share its stored identity. */
+function save_selected_customer_email(mysqli $db, int $first, int $second, int $target): void
+{
+	$app = new AuthoredApp();
+	foreach ([$first, $second] as $owner)
+	{
+		$customer = new AuthoredCustomer();
+		$customer->Id = $target;
+		$customer->set_Email("selected@example.test");
+		$customer->set_Name("excluded " . (string)$owner);
+		$invoice = new AuthoredInvoice();
+		$invoice->Id = $owner;
+		$invoice->set_Customer($customer);
+		$app->Invoices[] = $invoice;
+	}
+	$before = session_write_count($db);
+	Orm::db_save($db, $app, Orm::MERGE, InvoiceWriteModel::get()->selectors->customer_email);
+	if (session_write_count($db) - $before !== 1) {
+		throw new Exception("Expected exactly one write for selected Customer.Email");
+	}
+}
+
 /** Reassign a reference or reject a changed customer identity after the first invoice batch. */
 function selected_customer_save(mysqli $db, int $owner, int $sibling, int $target, string $mode): void
 {
@@ -942,6 +964,10 @@ try {
 	}
 	if (count($args) === 7 && $args[2] === "--selected-customer") {
 		selected_customer_save($db, (int)$args[3], (int)$args[4], (int)$args[5], $args[6]);
+		return 0;
+	}
+	if (count($args) === 6 && $args[2] === "--selected-customer-email") {
+		save_selected_customer_email($db, (int)$args[3], (int)$args[4], (int)$args[5]);
 		return 0;
 	}
 	if (count($args) === 6 && $args[2] === "--merge-customer") {

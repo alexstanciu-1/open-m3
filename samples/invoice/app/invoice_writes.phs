@@ -206,12 +206,12 @@ class PendingCustomers
 
 	/** METHODS */
 	/** Validate at each occurrence before coalescing equal assignments to a stored row. */
-	public function merge_fields(AuthoredCustomer $customer, WriterOccurrence $route): void
+	public function merge_fields(AuthoredCustomer $customer, WriterOccurrence $route, InvoiceSaveSelection $selection): void
 	{
 		$customer->orm_check_id($route->path . "." . $route->identity);
 		$id int = $customer->Id;
 		if ($id < 1 || $id > OrmIdentity::MAX_ID) { throw new Exception("Invalid Id at " . $route->path); }
-		foreach (CustomerWriteFields::supplied($customer) as $field => $entry)
+		foreach (CustomerWriteFields::supplied($customer, $selection) as $field => $entry)
 		{
 			$rule = $route->fields[$field];
 			resolved_text_binding($rule, $entry->value);
@@ -1125,17 +1125,20 @@ class OrmTransaction {
 				if ($customers !== null) {
 					foreach ($graph->Customers as $customer) {
 						$customers->collect($customer, 0);
-						if ($customer->Id !== null) { $customers->merge_fields($customer, InvoiceWriteModel::get()->customers); }
+						if ($customer->Id !== null) { $customers->merge_fields($customer, InvoiceWriteModel::get()->customers, $selection); }
 					}
 				}
 				foreach ($graph->Invoices as $record) {
 					$record->orm_check_id("App.Invoices.Id");
 					$id = $record->Id;
 					$reference = $record->Customer;
-					if ($selection->unrestricted && $reference !== null && $reference->Id !== null)
+					if ($selection->customer_scalars && !$selection->unrestricted && $reference !== null && $reference->Id === null) {
+						throw new Exception("Expected an existing Id at App.Invoices.Customer.Id");
+					}
+					if ($selection->customer_scalars && $reference !== null && $reference->Id !== null)
 					{
 						if ($customers === null) { $customers = PendingCustomers::begin($tx); }
-						$customers->merge_fields($reference, InvoiceWriteModel::get()->customer_reference);
+						$customers->merge_fields($reference, InvoiceWriteModel::get()->customer_reference, $selection);
 					}
 					if ($id === null)
 					{
