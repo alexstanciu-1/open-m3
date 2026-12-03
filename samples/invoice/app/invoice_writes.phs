@@ -242,14 +242,17 @@ class PendingCustomers
 	public function collect_recipients(AuthoredInvoice $invoice, WriterOccurrence $route, InvoiceSaveSelection $selection): void
 	{
 		$owner = $invoice->Id;
-		if ($owner === null) { throw new Exception("Missing existing invoice at " . $route->path); }
+		if (!$selection->recipients_id && $owner === null) { throw new Exception("Missing existing invoice at " . $route->path); }
 		$seen hash<bool,int> = [];
 		foreach ($invoice->Recipients as $customer)
 		{
-			if ($customer->Id === null) { throw new Exception("Missing " . $route->path . "." . $route->identity); }
+			if ($customer->Id === null) {
+				if ($selection->recipients_id) { continue; }
+				throw new Exception("Missing " . $route->path . "." . $route->identity);
+			}
 			$this->merge_fields($customer, $route, $selection, true);
 			$id int = $customer->Id;
-			if (!hash_contains($seen, $id)) {
+			if (!$selection->recipients_id && !hash_contains($seen, $id)) {
 				$this->recipient_pairs[] = "(" . (string)$owner . "," . (string)$id . ")";
 				$seen[$id] = true;
 			}
@@ -357,7 +360,8 @@ class PendingCustomers
 	}
 
 	/** Check existing references before a new customer can acquire a stale supplied ID. */
-	public function write(SaveStatements $statements, vector<InvoiceData> $invoices, AppData $merge, AppData $data): void
+	public function write(SaveStatements $statements, vector<InvoiceData> $invoices, AppData $merge, AppData $data,
+		InvoiceSaveSelection $selection): void
 	{
 		$model = InvoiceWriteModel::get();
 		$pairs vector<string> = [];
@@ -402,23 +406,45 @@ class PendingCustomers
 			}
 		}
 		self::lock_targets($statements->db(), $model->recipients, $recipients);
-		$columns = CustomerWriteFields::columns($model->customers->identity);
+		$selected_fields vector<string> = [];
+		$columns vector<string> = [];
+		if ($selection->unrestricted) {
+			$columns = CustomerWriteFields::columns($model->customers->identity);
+		}
+		else
+		{
+			$selected_fields = CustomerWriteFields::recipient_create_fields($model->recipients, $selection);
+			$columns[] = mysql_identifier($model->recipients->identity);
+			foreach ($selected_fields as $field) { $columns[] = mysql_identifier($field); }
+		}
 		$batch = new InvoiceInsertBatch($model->customers->table, $columns);
 		$rows = 0;
 		$slot = 0;
 		foreach ($this->records as $customer)
 		{
-			$fields = new CustomerWriteFields();
-			$fields->copy_fields($customer);
 			$batch->values[] = null;
-			$routes vector<CustomerResolvedScalars> = [];
-			if (hash_contains($this->references, $slot)) { $routes[] = $model->reference_scalars; }
-			if (hash_contains($this->roots, $slot)) { $routes[] = $model->customer_scalars; }
-			if (hash_contains($this->recipient_links, $slot)) { $routes[] = $model->recipient_scalars; }
-			$fields->bind_fields($routes[0], $batch);
-			for ($route = 1; $route < count($routes); $route += 1) {
-				$validation = new InvoiceInsertBatch($model->customers->table, $columns);
-				$fields->bind_fields($routes[$route], $validation);
+			if ($selection->unrestricted)
+			{
+				$fields = new CustomerWriteFields();
+				$fields->copy_fields($customer);
+				$routes vector<CustomerResolvedScalars> = [];
+				if (hash_contains($this->references, $slot)) { $routes[] = $model->reference_scalars; }
+				if (hash_contains($this->roots, $slot)) { $routes[] = $model->customer_scalars; }
+				if (hash_contains($this->recipient_links, $slot)) { $routes[] = $model->recipient_scalars; }
+				$fields->bind_fields($routes[0], $batch);
+				for ($route = 1; $route < count($routes); $route += 1) {
+					$validation = new InvoiceInsertBatch($model->customers->table, $columns);
+					$fields->bind_fields($routes[$route], $validation);
+				}
+			}
+			else
+			{
+				$supplied = CustomerWriteFields::supplied($customer, $selection, true);
+				foreach ($selected_fields as $field) {
+					$value ?string = null;
+					if (hash_contains($supplied, $field)) { $value = $supplied[$field]->value; }
+					$batch->values[] = resolved_text_binding($model->recipients->fields[$field], $value);
+				}
 			}
 			$slot += 1;
 			$rows += 1;
@@ -930,7 +956,7 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 			$customer->orm_check_id("App.Invoices.Recipients.Id");
 			$customer_id = $customer->Id;
 			if ($customer_id === null) {
-				if (!$selection->unrestricted) { throw new Exception("Missing App.Invoices.Recipients.Id"); }
+				if (!$selection->unrestricted && !$selection->recipient_scalars) { throw new Exception("Missing App.Invoices.Recipients.Id"); }
 				$new_recipients[] = $customer;
 				continue;
 			}
@@ -1366,7 +1392,7 @@ class OrmTransaction {
 					$selection, $expected_customers, $tx, $customers);
 			}
 			if ($customers !== null) {
-				$customers->write($statements, $invoices, $merge, $data);
+				$customers->write($statements, $invoices, $merge, $data, $selection);
 			}
 			apply_item_edits($statements, $merge->ItemEdits, true, $replace_items);
 			// Validate every supplied identity before a new row could acquire that ID.

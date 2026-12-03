@@ -136,7 +136,7 @@ function invoice_create_input(AuthoredInvoice $record, InvoiceSaveSelection $sel
 			$id = $recipient->Id;
 			if ($id === null)
 			{
-				if (!$selection->unrestricted) { throw new Exception("Missing App.Invoices.Recipients.Id"); }
+				if (!$selection->unrestricted && !$selection->recipient_scalars) { throw new Exception("Missing App.Invoices.Recipients.Id"); }
 				if ($customers === null) { $customers = PendingCustomers::begin($tx); }
 				$customers->link_new_invoice($recipient, $invoice_slot);
 			}

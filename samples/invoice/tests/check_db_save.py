@@ -929,6 +929,37 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
                     assert set(query(links)) == (original_links - {f"{owner}\t{a}" for owner in owners}
                                                  | {f"{owner}\t{generated}" for owner in owners})
                     assert query(f"SELECT Text FROM {notes} WHERE Id={owners[1]}") == ["Retried shared recipient"]
+            # Restore [A,B] and repeat with the compiled Id,Name selector.
+            query(f"DELETE FROM {junction} WHERE InvoiceId IN ({','.join(owners)}) AND CustomerId={generated}")
+            query(f"INSERT INTO {junction} (InvoiceId,CustomerId) VALUES " +
+                  ",".join(f"({owner},{a})" for owner in owners))
+            assert set(query(links)) == original_links
+            before_selected = query(f"SELECT * FROM {customers} ORDER BY Id")
+            for mode in ("fail", "retry"):
+                output = subprocess.check_output([work / "native/program", socket, "--replace-recipient-name",
+                                                  *owners, b, mode], text=True)
+                selected_id, thread = map(int, output.split())
+                statements = query(f"SELECT argument FROM mysql.general_log WHERE thread_id={thread} "
+                                   "AND command_type IN ('Query','Execute') ORDER BY event_time")
+                assert sum(sql.upper() == "ROLLBACK" for sql in statements) == 1, statements
+                writes = [sql for sql in statements if sql.startswith(("INSERT ", "DELETE ", "UPDATE "))]
+                if mode == "fail":
+                    assert selected_id == 0 and not writes
+                    assert set(query(links)) == original_links
+                    assert query(f"SELECT * FROM {customers} ORDER BY Id") == before_selected
+                else:
+                    assert selected_id > 0 and len(writes) == 3, writes
+                    create, delete, insert = writes
+                    assert create.startswith(f"INSERT INTO `{customers}` (`Id`, `Name`)"), create
+                    assert delete.startswith(f"DELETE FROM `{junction}`") and sorted(re.findall(pair_pattern, delete)) == sorted(removed)
+                    new_pairs = {(owner, str(selected_id)) for owner in owners}
+                    assert insert.startswith(f"INSERT INTO `{junction}`") and sorted(re.findall(pair_pattern, insert)) == sorted(new_pairs)
+                    assert set(query(links)) == (original_links - {f"{owner}\t{a}" for owner in owners}
+                                                 | {f"{owner}\t{selected_id}" for owner in owners})
+                    assert query(f"SELECT Name,Email FROM {customers} WHERE Id={selected_id}") == [
+                        f"Selected recipient {owners[0]}\tNULL"]
+                    assert query(f"SELECT * FROM {customers} WHERE Id<>{selected_id} ORDER BY Id") == before_selected
+            print(f"Verified selected Id,Name replacement on {junction}, required path, rollback and retry.")
             query("SET GLOBAL general_log=OFF")
             print(f"Verified A-to-C replacement on {junction}, untouched B links, rollback and same-object retry.")
 

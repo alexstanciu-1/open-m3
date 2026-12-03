@@ -267,6 +267,25 @@ class CustomerWriteFields {
         $batch->values[] = resolved_text_binding($fields->Email, $this->Email);
         $batch->values[] = resolved_text_binding($fields->TaxId, $this->TaxId);
     }
+    public static function recipient_create_fields(WriterOccurrence $route, InvoiceSaveSelection $selection): vector<string> {
+        $names vector<string> = [];
+        if (($selection->customer_word(0, true) & 2) !== 0) {
+            $names[] = 'Name';
+        } else {
+            resolved_text_binding($route->fields['Name'], null);
+        }
+        if (($selection->customer_word(0, true) & 1) !== 0) {
+            $names[] = 'Email';
+        } else {
+            resolved_text_binding($route->fields['Email'], null);
+        }
+        if (($selection->customer_word(0, true) & 4) !== 0) {
+            $names[] = 'TaxId';
+        } else {
+            resolved_text_binding($route->fields['TaxId'], null);
+        }
+        return $names;
+    }
     public function copy_fields(AuthoredCustomer $source): void {
         $this->Name = $source->Name;
         $this->Email = $source->Email;
@@ -297,6 +316,7 @@ class InvoiceSaveSelectors {
     public readonly InvoiceSaveSelection $number_recipients_id;
     public readonly InvoiceSaveSelection $recipients_email;
     public readonly InvoiceSaveSelection $recipients_id;
+    public readonly InvoiceSaveSelection $recipients_id_name;
     public function __construct() {
         $this->all = new InvoiceSaveSelection(true, [], [], [], [], true, true);
         $this->customer_email = new InvoiceSaveSelection(false, [0], [0], [1], [], false, false, false, false);
@@ -313,5 +333,6 @@ class InvoiceSaveSelectors {
         $this->number_recipients_id = new InvoiceSaveSelection(false, [64], [0], [], [], false, false, false, true);
         $this->recipients_email = new InvoiceSaveSelection(false, [0], [0], [], [1], false, false, false, false);
         $this->recipients_id = new InvoiceSaveSelection(false, [0], [0], [], [], false, false, false, true);
+        $this->recipients_id_name = new InvoiceSaveSelection(false, [0], [0], [], [2], false, false, false, true);
     }
 }

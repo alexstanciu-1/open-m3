@@ -105,6 +105,15 @@ def binders(namespace, invoice, models):
                 bind = f"if ({selected_field(slots, key, item=False)}) {{ {bind} }}"
             code.append("        " + bind)
         code.append("    }")
+        if name == scalar_type(invoice["properties"]["Customer"]):
+            code.extend(["    public static function recipient_create_fields(WriterOccurrence $route, InvoiceSaveSelection $selection): vector<string> {",
+                         "        $names vector<string> = [];"])
+            for key in fields:
+                word, bit = divmod(slots[key], 16)
+                code.extend([f"        if (($selection->customer_word({word}, true) & {1 << bit}) !== 0) {{",
+                             f"            $names[] = {literal(key)};", "        } else {",
+                             f"            resolved_text_binding($route->fields[{literal(key)}], null);", "        }"])
+            code.extend(["        return $names;", "    }"])
         if root or owner_key:
             identity = "identity" if root else "owner_column"
             code.extend(["    public static function insert_columns(WriterOccurrence $occurrence, InvoiceSaveSelection $selection): vector<string> {",
