@@ -1,5 +1,12 @@
 use Omi\OpenM3\InvoiceProject\Invoice as ReadInvoice;
 
+/** Invoice lookup key declared in the reverse of the query tuple order. */
+data struct InvoicePairKey
+{
+	public string $Number;
+	public string $CustomerName;
+}
+
 /** Read a flat model page for one integer vector. */
 function invoices_in(vector<int> $ids): vector<ReadInvoice>
 {
@@ -274,6 +281,22 @@ $triple = query { Invoices.{Id WHERE (Id, Number, CustomerName) IN ((201,'A','Ac
 $emptyPairs = query { Invoices.{Id WHERE Id >= $pairFloor AND (Number,CustomerName) NOT IN ()} };
 if (count($triple) !== 2 || count($emptyPairs) !== 4 || prepared_count($db) !== $beforeLists) {
 	throw new Exception("Literal triples, empty rows or unexpected prepared statement");
+}
+$firstKey InvoicePairKey = ['Number' => 'A', 'CustomerName' => 'Acme'];
+$secondKey InvoicePairKey = ['Number' => 'B', 'CustomerName' => 'Other'];
+$pairKeys vector<InvoicePairKey> = [$firstKey, $secondKey];
+$emptyKeys vector<InvoicePairKey> = [];
+$included = query { Invoices.{Id WHERE (CustomerName, Number) IN ($pairKeys) AND Id >= $pairFloor ORDER BY Id} };
+if (count($included) !== 2 || $included[0]->Id !== 201 || $included[1]->Id !== 204) {
+	throw new Exception("Record IN lost tuple pairing or read fields in declaration order");
+}
+if (!jsExcludesInvoiceKeys($pairFloor, $pairKeys)) {
+	throw new Exception("Record NOT IN lost the crossed pairs");
+}
+$emptyIn = query { Invoices.{Id WHERE (CustomerName, Number) IN ($emptyKeys)} };
+$emptyNotIn = query { Invoices.{Id WHERE (CustomerName, Number) NOT IN ($emptyKeys) AND Id >= $pairFloor} };
+if (count($emptyIn) !== 0 || count($emptyNotIn) !== 4 || prepared_count($db) !== $beforeLists) {
+	throw new Exception("Empty record vector semantics or unexpected prepared statement");
 }
 if (!$db->rollback()) { throw new Exception($db->error); }
 return 0;

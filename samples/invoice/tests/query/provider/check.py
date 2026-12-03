@@ -74,7 +74,7 @@ def protocol(provider, app):
             ("Id WHERE (Id,Number) IN ((7))", "))", "too few cells"),
             ("Id WHERE (Id,Number) IN ((7,'Seven',9))", ",9", "end of membership row"),
             ("Id WHERE (Id,Number) IN ((7,null))", "null", "non-null scalar"),
-            ("Id WHERE (Id,Number) IN ($rows)", "$rows", "expected explicit row"),
+            ("Id WHERE (Id,Number) IN ($rows,(7,'Seven'))", ",(7", "end of membership list"),
             ("MAGIC(Number) AS N", "MAGIC", "Unknown SQL function"),
         ]):
             path = f"invalid-{i}"
@@ -151,6 +151,17 @@ def main():
         result = project()
         assert result.returncode and f":2:{line.index('$wrong') + 1}:" in result.stderr, result
         assert "Expected string capture" in result.stderr, result
+        line = "$rows = query { Invoices.{Id WHERE (Id,Number) IN ($keys)} };"
+        entry.write_text("$keys = 7;\n" + line + "\nreturn 0;\n")
+        result = project()
+        assert result.returncode and f":2:{line.index('$keys') + 1}:" in result.stderr, result
+        assert "Expected a typed record vector" in result.stderr, result
+        for members, diagnostic in [("public int $Id;", "Number"),
+                                    ("public int $Id; public int $Number;", "string")]:
+            entry.write_text("data struct BadKey {" + members + "}\n$keys vector<BadKey> = [];\n" +
+                             line + "\nreturn 0;\n")
+            result = project()
+            assert result.returncode and diagnostic in result.stderr, result
         print("PHP/JS framing, UTF-8 capture spans, both projections and compiler source diagnostics passed.", flush=True)
         if args.diagnostics_only:
             return

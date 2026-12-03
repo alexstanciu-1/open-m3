@@ -363,7 +363,12 @@ class QueryParser {
 		$part = new QueryComparison($start, $path, $op, $operator, $this->span(), -1);
 		$part->row_columns = $columns;
 		$this->advance();
-		if ($this->token !== QueryToken::right_paren) {
+		if ($this->at_bind() && !$this->word("null")) {
+			$part->operand = $this->span();
+			$part->bind_index = $this->record_bind();
+			$this->advance();
+		}
+		else if ($this->token !== QueryToken::right_paren) {
 			while (true) {
 				if ($this->token !== QueryToken::left_paren) { $this->fail("expected explicit row"); }
 				$this->advance();

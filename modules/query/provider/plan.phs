@@ -25,6 +25,7 @@ class ProviderPlan {
 	private string $route;
 	private string $graph_body;
 	private string $direct_sql_expression;
+	private hash<string,int> $record_rows;
 	public string $hydrate;
 	public vector<string> $capture_types;
 
@@ -178,6 +179,25 @@ class ProviderPlan {
 			$kinds[] = $column->kind;
 		}
 		$negated = $term->op === QueryOperator::not_in;
+		if ($term->bind_index >= 0)
+		{
+			$cells vector<string> = [];
+			foreach ($term->row_columns as $i => $field) {
+				$encoder = "openm3_sql_text";
+				if ($kinds[$i] === "i") { $encoder = "openm3_sql_integer"; }
+				if ($kinds[$i] === "d") { $encoder = "openm3_sql_decimal"; }
+				$cells[] = $encoder . '($record' . (string)$term->bind_index . '->' .
+					provider_text($this->tree->source, $field) . ')';
+			}
+			$this->record_rows[$term->bind_index] = implode(' . "," . ', $cells);
+			$this->capture_types[] = "record_list";
+			$prefix = "(" . implode(", ", $columns) . ")";
+			if ($negated) { $prefix .= " NOT"; }
+			$empty = $negated ? "1=1" : "0=1";
+			$this->append_direct_value("openm3_membership(" . '$rows' . (string)$term->bind_index . ", " .
+				provider_literal($prefix . " IN (") . ", " . provider_literal($empty) . ")");
+			return;
+		}
 		if (count($term->row_cells) === 0) {
 			if ($negated) { $this->sql .= "1=1"; }
 			else { $this->sql .= "0=1"; }
@@ -226,7 +246,7 @@ class ProviderPlan {
 			$empty = "1=1";
 		}
 		$ids = '$ids' . (string)$term->bind_index;
-		$this->append_direct_value("openm3_id_membership(" . $ids . ", " .
+		$this->append_direct_value("openm3_membership(" . $ids . ", " .
 			provider_literal($column->sql . $operator) . ", " . provider_literal($empty) . ")");
 		$this->capture_types[] = "id_list";
 	}
@@ -357,6 +377,17 @@ class ProviderPlan {
 			$capture = provider_text($this->tree->source, $this->tree->captures[$index]);
 			if (string_byte_at($capture, 0) === 36) { $capture = substr($capture, 1); }
 			if ($capture !== request_string($p, "capture") || !provider_identifier($name)) { throw new Exception("Capture signature mismatch"); }
+			if ($expected === "record_list")
+			{
+				if (!str_starts_with($type, "vector<") || $type === "vector<dynamic>" || $type === "vector<mixed>") {
+					throw new Exception("Expected a typed record vector for $capture, got $type");
+				}
+				$rows = '$rows' . (string)$index;
+				$code .= $rows . ' = "";' . "\n" . 'foreach ($' . $name . ' as $record' . (string)$index . ') {' . "\n" .
+					'if (' . $rows . ' !== "") { ' . $rows . ' .= ","; }' . "\n" .
+					$rows . ' .= "(" . ' . $this->record_rows[$index] . ' . ")";' . "\n}\n";
+				continue;
+			}
 			if ($expected === "id_list") {
 				if ($type !== "vector<int64>" && $type !== "vector<int32>" && $type !== "vector<uint32>") {
 					throw new Exception("Expected integer ID vector for $capture, got $type");

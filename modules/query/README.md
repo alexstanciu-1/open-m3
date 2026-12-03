@@ -266,8 +266,14 @@ Flat compiled reads also accept explicit rows, for example
 Each row has one non-null literal or scalar capture per mapped column, in
 the same order. The provider checks column names, row widths and cell types.
 Both IN and NOT IN compare whole rows and run as direct SQL. An empty outer
-list follows the scalar membership rules above. Captured records and nested
-row cells are outside the current grammar.
+list follows the scalar membership rules above.
+
+A single vector of typed records can supply the rows in either host flavor:
+`(CustomerName, Number) IN ($keys)` in PHP or `(CustomerName, Number) IN (keys)`
+in JS. Each record supplies public scalar members named `CustomerName` and
+`Number`. The query tuple determines their order. The generated companion
+reads those members directly and passes them to typed SQL literal encoders.
+An empty vector makes IN false and NOT IN true. Nested row cells remain open.
 
 For both host flavors, the provider returns `Omi\OpenM3\InvoiceProject\App`
 as the root type. The compiler projects `Invoices` when `result_property` is
