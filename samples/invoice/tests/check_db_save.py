@@ -855,6 +855,36 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
                     assert query(f"SELECT Text FROM {notes} WHERE Id={second}") == ["Retried shared recipient"]
             print(f"Verified one shared customer insert, one two-row {junction} insert and same-object retry.")
 
+            # Slot zero in this fixture requests a new authored invoice. The second owner is already stored.
+            all_invoices = f"SELECT * FROM {invoices}"
+            prior_invoices = query(f"{all_invoices} ORDER BY Id")
+            prior_customers = query(f"SELECT * FROM {customers} ORDER BY Id")
+            prior_links = set(query(links))
+            prior_notes = query(note_rows)
+            for mode in ("fail", "retry"):
+                output = subprocess.check_output([work / "native/program", socket, "--shared-recipient",
+                                                  "0", str(second), mode], text=True).splitlines()
+                target, owner = map(int, output[:2])
+                attempts = 1 if mode == "fail" else 2
+                # One customer, one invoice, one two-row junction INSERT, then the existing owner's note.
+                assert dict(line.split() for line in output[2:]) == {
+                    "Com_insert": str(4 * attempts), "Com_update": "0",
+                    "Com_commit": str(attempts - 1), "Com_rollback": "1"}
+                if mode == "fail":
+                    assert (target, owner) == (0, 0)
+                    assert query(f"{all_invoices} ORDER BY Id") == prior_invoices
+                    assert query(f"SELECT * FROM {customers} ORDER BY Id") == prior_customers
+                    assert set(query(links)) == prior_links and query(note_rows) == prior_notes
+                else:
+                    assert target > 0 and owner > 0 and owner != second
+                    assert query(f"SELECT Id FROM {invoices} WHERE Number='Mixed recipient {second}'") == [str(owner)]
+                    assert query(f"SELECT Id FROM {customers} WHERE Name='Mixed recipient {second}'") == [str(target)]
+                    assert query(f"{all_invoices} WHERE Id<>{owner} ORDER BY Id") == prior_invoices
+                    assert query(f"SELECT * FROM {customers} WHERE Id<>{target} ORDER BY Id") == prior_customers
+                    assert set(query(links)) == prior_links | {f"{owner}\t{target}", f"{second}\t{target}"}
+                    assert query(f"SELECT Text FROM {notes} WHERE Id={second}") == ["Retried mixed recipient"]
+            print(f"Verified one shared new recipient across new and existing owners on {junction}, rollback and retry.")
+
         query("ALTER TABLE InvoiceDeliveryNotes ADD CONSTRAINT reject_shared_note "
               "CHECK (Text <> 'reject-shared-customer-note')")
         before_shared = invoice_rows()

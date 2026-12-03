@@ -852,9 +852,18 @@ function share_new_customer(mysqli $db, int $first_id, int $second_id, bool $ret
 	$app = new AuthoredApp();
 	$customer = new AuthoredCustomer();
 	$customer->Name = $recipient ? "Shared recipient $first_id" : "Shared reassignment $first_id";
-	foreach ([$first_id, $second_id] as $id) {
+	$owner_ids vector<int> = [$first_id, $second_id];
+	foreach ($owner_ids as $id)
+	{
 		$invoice = new AuthoredInvoice();
-		$invoice->Id = $id;
+		if ($id === 0) {
+			$invoice->Number = "Mixed recipient $second_id";
+			$invoice->CustomerName = "Mixed recipient fixture";
+			$customer->Name = "Mixed recipient $second_id";
+		}
+		else {
+			$invoice->Id = $id;
+		}
 		if ($recipient) {
 			$invoice->Recipients[] = $customer;
 		}
@@ -873,13 +882,18 @@ function share_new_customer(mysqli $db, int $first_id, int $second_id, bool $ret
 	catch (Exception $error) {
 		if (!str_contains($error->get_message(), "reject_shared_note")) { throw $error; }
 	}
-	if ($customer->Id !== null) { throw new Exception("Published rolled-back customer Id"); }
+	$first = $app->Invoices[0];
+	if ($customer->Id !== null || ($first_id === 0 && $first->Id !== null)) {
+		throw new Exception("Published a rolled-back identity");
+	}
 	if ($retry) {
 		$note->set_Text($recipient ? "Retried shared recipient" : "Retried shared reassignment");
+		if ($first_id === 0) { $note->set_Text("Retried mixed recipient"); }
 		Orm::db_save($db, $app);
 		if ($customer->Id === null) { throw new Exception("Missing committed customer Id"); }
 	}
 	echo (string)($customer->Id ?? 0), "\n";
+	if ($first_id === 0) { echo (string)($first->Id ?? 0), "\n"; }
 	$stats mysqli_result = $db->query("SHOW SESSION STATUS WHERE Variable_name IN ('Com_insert','Com_update','Com_commit','Com_rollback')");
 	for ($i = 0; $i < $stats->num_rows; $i += 1) {
 		$row = $stats->fetch_row();

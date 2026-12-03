@@ -123,7 +123,8 @@ function invoice_integer_text(?int $value): ?string
 }
 
 /** Adapt an authored create and include reference data when selected by the writer. */
-function invoice_create_input(AuthoredInvoice $record, InvoiceSaveSelection $selection): InvoiceData
+function invoice_create_input(AuthoredInvoice $record, InvoiceSaveSelection $selection, int $invoice_slot,
+	DatabaseTransaction $tx, ?PendingCustomers &$customers): InvoiceData
 {
 	if ($record->Id !== null) { throw new Exception("Expected an unsaved App.Invoices record"); }
 	$invoice = new InvoiceData($record->Number, $record->CustomerName);
@@ -133,8 +134,15 @@ function invoice_create_input(AuthoredInvoice $record, InvoiceSaveSelection $sel
 		foreach ($record->Recipients as $recipient) {
 			$recipient->orm_check_id("App.Invoices.Recipients.Id");
 			$id = $recipient->Id;
-			if ($id === null) { throw new Exception("Missing App.Invoices.Recipients.Id"); }
-			$invoice->RecipientIds[] = $id;
+			if ($id === null)
+			{
+				if (!$selection->unrestricted) { throw new Exception("Missing App.Invoices.Recipients.Id"); }
+				if ($customers === null) { $customers = PendingCustomers::begin($tx); }
+				$customers->link_new_invoice($recipient, $invoice_slot);
+			}
+			else {
+				$invoice->RecipientIds[] = $id;
+			}
 		}
 	}
 	if (!$selection->note_text) { return $invoice; }

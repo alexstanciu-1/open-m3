@@ -193,6 +193,7 @@ class CustomerColumnMerge {
 /** Invoice membership edits waiting for the same generated customer identity. */
 class PendingRecipientLinks {
 	public hash<InvoiceRecipientEdit,int> $owners;
+	public hash<InvoiceRecipientEdit,int> $new_owners;
 }
 
 /** Customer object slots and reference bindings private to one graph save. */
@@ -206,6 +207,7 @@ class PendingCustomers
 	private hash<int,int> $new_links;
 	private hash<int,int> $reassignments;
 	private hash<PendingRecipientLinks,int> $recipient_links;
+	private hash<InvoiceRecipientEdit,int> $new_invoice_recipient_edits;
 	private hash<int,int> $existing_links;
 	private hash<bool,int> $lock_ids;
 	private hash<bool,int> $root_ids;
@@ -308,12 +310,27 @@ class PendingCustomers
 	/** Attach a generated target to each invoice's existing merge edit once its Id is known. */
 	public function link_new(AuthoredCustomer $customer, InvoiceRecipientEdit $edit): void
 	{
+		$links = $this->recipient_links_for($customer);
+		$links->owners[$edit->invoice_id] = $edit;
+	}
+
+	/** Collect a link by input slot until the invoice sequence assigns its owner identity. */
+	public function link_new_invoice(AuthoredCustomer $customer, int $invoice_slot): void
+	{
+		if (!hash_contains($this->new_invoice_recipient_edits, $invoice_slot)) {
+			$this->new_invoice_recipient_edits[$invoice_slot] = new InvoiceRecipientEdit(0, [], []);
+		}
+		$links = $this->recipient_links_for($customer);
+		$links->new_owners[$invoice_slot] = $this->new_invoice_recipient_edits[$invoice_slot];
+	}
+
+	private function recipient_links_for(AuthoredCustomer $customer): PendingRecipientLinks
+	{
 		$slot = $this->claim_new($customer);
 		if (!hash_contains($this->recipient_links, $slot)) {
 			$this->recipient_links[$slot] = new PendingRecipientLinks();
 		}
-		$links = $this->recipient_links[$slot];
-		$links->owners[$edit->invoice_id] = $edit;
+		return $this->recipient_links[$slot];
 	}
 
 	/** Share one insert slot across every occurrence of the same unsaved object. */
@@ -439,6 +456,9 @@ class PendingCustomers
 			foreach ($links->owners as $edit) {
 				$edit->add[] = $generated_id;
 			}
+			foreach ($links->new_owners as $edit) {
+				$edit->add[] = $generated_id;
+			}
 		}
 		if (count($this->reassignments) > 0) {
 			$this->write_reassignments($statements->db(), $model);
@@ -459,6 +479,15 @@ class PendingCustomers
 			if (count($update->pairs) === 500) { $update->flush($db, $model->invoice, $column); }
 		}
 		if (count($update->pairs) > 0) { $update->flush($db, $model->invoice, $column); }
+	}
+
+	/** Include newly inserted owners in the same junction batch as existing owners. */
+	public function resolve_recipient_owners(hash<int,int> &$invoice_ids, AppData $merge): void
+	{
+		foreach ($this->new_invoice_recipient_edits as $invoice_slot => $edit) {
+			$edit->invoice_id = $invoice_ids[$invoice_slot];
+			$merge->RecipientEdits[] = $edit;
+		}
 	}
 
 	public function has_links(): bool
@@ -1292,7 +1321,7 @@ class OrmTransaction {
 					}
 					if ($id === null)
 					{
-						$invoices[] = invoice_create_input($record, $selection);
+						$invoices[] = invoice_create_input($record, $selection, count($invoices) + 1, $tx, $customers);
 						if ($selection->customer_id && $reference !== null)
 						{
 							if (!$selection->unrestricted && $reference->Id === null) {
@@ -1351,6 +1380,7 @@ class OrmTransaction {
 				}
 				$ids = allocate_invoice_ids($db, $count);
 				insert_invoice_graph($statements, $invoices, $ids, $authored_items, $customers, $selection);
+				if ($customers !== null) { $customers->resolve_recipient_owners($ids, $merge); }
 				if ($selection->recipients_id || $selection->note_text) { insert_invoice_relations($statements, $invoices, $ids); }
 				for ($slot = 1; $slot <= $count; $slot += 1) { $batch->allocated[] = $ids[$slot]; }
 			}
