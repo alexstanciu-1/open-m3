@@ -276,6 +276,12 @@ root eligible for prepared execution. An empty child IN gives each qualifying
 parent an empty collection. Empty NOT IN admits all otherwise matching items.
 Both mark the selected collection as filtered.
 
+In the parent WHERE, `Items.Id IN ($ids)` and `Items.Id NOT IN ($ids)`
+qualify invoices through a correlated EXISTS before ordering and pagination.
+Either form requires at least one qualifying item. An invoice with no items
+therefore fails both predicates, including NOT IN with an empty list.
+An unfiltered Items selection loads all items of each qualifying invoice.
+
 Flat compiled reads also accept explicit rows, for example
 `(CustomerName, Number) IN (('Acme', $number), ($customer, 'B'))`.
 Each row has one non-null literal or scalar capture per mapped column, in

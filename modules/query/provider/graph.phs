@@ -166,9 +166,8 @@ class ProviderGraph {
 			else if ($term->op === QueryOperator::is_not_null) { $sql .= " IS NOT NULL"; }
 			else if ($term->op === QueryOperator::in_list || $term->op === QueryOperator::not_in)
 			{
-				if ($count !== 1 || count($term->row_columns) > 0 ||
-					$field !== $base->identity || $column->kind !== "i") {
-					throw new Exception("Graph IN requires the local integer identity");
+				if (count($term->row_columns) > 0 || $field !== $occ->identity || $column->kind !== "i") {
+					throw new Exception("Graph IN requires a mapped integer identity");
 				}
 				$sql .= $term->op === QueryOperator::in_list ? " IN (?)" : " NOT IN (?)";
 				$out->indexes[] = (string)$term->bind_index;

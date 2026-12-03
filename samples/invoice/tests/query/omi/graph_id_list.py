@@ -1,4 +1,4 @@
-"""Compare root ID-list graph reads with QQuery and count actual MariaDB commands."""
+"""Compare local and related ID-list graph reads with QQuery and count actual MariaDB commands."""
 import argparse
 from pathlib import Path
 import subprocess
@@ -17,13 +17,15 @@ def native_read(socket, native, mode, empty):
         page.sql(socket, "SET GLOBAL general_log=OFF;")
     commands = page.sql(socket, "SELECT command_type,argument FROM mysql.general_log ORDER BY event_time").splitlines()
     roots = [s for s in commands if "FROM `Invoices` r" in s]
-    children = [s for s in commands if "FROM `InvoiceItems`" in s]
+    children = [s for s in commands if "FROM `InvoiceItems`" in s and s not in roots]
     if mode.startswith("child"):
         assert sum(s.startswith("Execute\t") for s in roots) == 1, roots
         assert len(children) == 1 and children[0].startswith("Query\tSELECT"), children
         return rows
     assert len(roots) == 1 and roots[0].startswith("Query\tSELECT"), roots
-    if mode == "in" and empty:
+    if mode.startswith("related"):
+        assert "EXISTS (SELECT 1 FROM `InvoiceItems` x WHERE x.`InvoiceId` = r.`Id` AND " in roots[0], roots
+    if mode in ("in", "related-in") and empty:
         assert not children, children
     else:
         assert sum(s.startswith("Execute\t") for s in children) == 1, children
@@ -39,22 +41,28 @@ def main():
                  for op in ("IN", "NOT IN")]
     child_selectors = ["Invoices.{Id, Number, Items.{Id, Description WHERE Id " + op +
                        " (?) ORDER BY Id} WHERE Id<=11 ORDER BY Id}" for op in ("IN", "NOT IN")]
+    related = [s.replace("WHERE Id " + op, "WHERE Items.Id " + op) for s, op in zip(selectors, ("IN", "NOT IN"))]
+    second_page = related[1].removesuffix("}") + " LIMIT 1,1}"
+    modes = [
+        ("in", selectors[0], "$ids"), ("out", selectors[1], "$ids"),
+        ("child-in", child_selectors[0], "$itemIds"), ("child-out", child_selectors[1], "$itemIds"),
+        ("related-in", related[0], "$itemIds"), ("related-out", related[1], "$itemIds"),
+        ("related-page", second_page, "$itemIds"),
+    ]
     with tempfile.TemporaryDirectory(prefix="invoice-graph-ids-") as directory:
         work = Path(directory)
         template = (page.invoice / "main.phs.in").read_text()
-        template = template.replace("$invoices =", '$ids vector<int> = [];\n'
-                                    'if ($args[3] === "0") { $ids = [11,7,7,999]; }\n$invoices =')
-        inside, outside = [s.replace("(?)", "($ids)") for s in selectors]
-        source = template.replace("query { INVOICE_SELECTOR }",
-                                  f'$args[2] === "in" ? query {{ {inside} }} : query {{ {outside} }}')
-        child_in, child_out = [s.replace("(?)", "($itemIds)") for s in child_selectors]
-        query = '$args[2] === "child-in" ? query { ' + child_in + ' } : query { ' + child_out + ' }'
-        source = source.replace("$invoices =", '$itemIds vector<int> = [];\n'
-                                'if ($args[3] === "0") { $itemIds = [72,201,72,999]; }\n'
-                                f'$invoices = str_starts_with($args[2], "child") ? ({query}) :')
-        source = source.replace('echo "invoice "', 'if (str_starts_with($args[2], "child") && '
-                                '$invoice->orm_relation_state("Items") !== "filtered") { '
-                                'throw new Exception("Incomplete Items load state"); }\n\techo "invoice "')
+        dispatch = [r'$invoices vector<Omi\OpenM3\InvoiceProject\Invoice> = [];', '$ids vector<int> = [];', '$itemIds vector<int> = [];',
+                    'if ($args[3] === "0") { $ids = [11,7,7,999]; $itemIds = [72,201,72,999]; }']
+        for index, (mode, selector, capture) in enumerate(modes):
+            keyword = "if" if index == 0 else "else if"
+            query = selector.replace("(?)", f"({capture})")
+            dispatch.append(f'{keyword} ($args[2] === "{mode}") {{ $invoices = query {{ {query} }}; }}')
+        dispatch.append('else { throw new Exception("Unknown graph ID-list test mode"); }')
+        source = template.replace("$invoices = query { INVOICE_SELECTOR };", "\n".join(dispatch))
+        source = source.replace('echo "invoice "', '$state = str_starts_with($args[2], "child") ? "filtered" : "complete";\n'
+                                '\tif ($invoice->orm_relation_state("Items") !== $state) { '
+                                'throw new Exception("Incorrect Items load state"); }\n\techo "invoice "')
         native = page.build(args.compiler, args.reader, args.provider, work, page.models, source)
         legacy = work / "omi"
         omi = page.stage_php(legacy, False)
@@ -77,6 +85,22 @@ def main():
                 assert native_read(socket, native, mode, False) == reference == expected, (mode, reference, expected)
             assert native_read(socket, native, "child-in", True) == [included[0], included[4]]
             assert native_read(socket, native, "child-out", True) == included
+            page.sql(socket, "USE invoice_read; INSERT INTO Invoices VALUES (30,1,'EMPTY');")
+            seven, eleven = included[:4], included[4:]
+            for mode, selector, expected, legacy_expected in (
+                    ("related-in", related[0], seven + excluded, seven + excluded),
+                    ("related-out", related[1], included, seven + seven + eleven)):
+                (legacy / "selector.qquery").write_text(selector)
+                reference = subprocess.check_output([*omi, socket, "item-id-list"], text=True).splitlines()
+                assert reference == legacy_expected, (mode, reference)
+                assert native_read(socket, native, mode, False) == expected
+            (legacy / "selector.qquery").write_text(second_page)
+            legacy_page = subprocess.check_output([*omi, socket, "item-id-list"], text=True).splitlines()
+            assert legacy_page == seven, legacy_page
+            assert native_read(socket, native, "related-page", False) == eleven
+            assert native_read(socket, native, "related-in", True) == []
+            assert native_read(socket, native, "related-out", True) == included + excluded
+            print("Passed related IN/NOT IN, complete Items, unique parent pagination and itemless invoice exclusion.")
             print("Passed independent child membership, direct child SQL and filtered collection state.")
             print("Passed direct root IN/NOT IN, Omi invoice/item parity and empty-list child command counts.")
 

@@ -76,6 +76,7 @@ def protocol(provider, app):
             ("Customer.{Name ORDER BY Id}", "Id", "requires a collection"),
             ("Items.{Description ORDER BY Id LIMIT 2}", "}", "expected PER OWNER"),
             ("Customer.{Name LIMIT 1 PER OWNER}", "1", "requires a collection"),
+            ("Id WHERE Items.Quantity IN ($ids)", "Quantity", "Graph IN requires a mapped integer identity"),
             ("Id WHERE (Id,Missing) IN ((7,'Seven'))", "Missing", "Expected a mapped scalar"),
             ("Id WHERE (Id,Number) IN (('7','Seven'))", "'7'", "Incompatible row literal"),
             ("Id WHERE (Id,Number) IN ((7))", "))", "too few cells"),

@@ -55,7 +55,7 @@ same three invoice rows with both readers. Invoice 20 is paired with invoice
 python3 -B samples/invoice/tests/query/omi/nested_rows.py "$SCPP_ROOT" "$MODEL_READER" "$QUERY_PROVIDER"
 ```
 
-## Graph reads by root and child ID lists
+## Graph reads by local and related ID lists
 
 The ID-list regression compares both operators against QQuery using
 `[11, 7, 7, 999]`. It checks invoice and item iteration order and uses the
@@ -68,3 +68,10 @@ state in OpenM3. The server log verifies prepared root and direct child reads.
 ```sh
 python3 -B samples/invoice/tests/query/omi/graph_id_list.py "$SCPP_ROOT" "$MODEL_READER" "$QUERY_PROVIDER"
 ```
+
+
+The same test puts the item list in the invoice WHERE and adds an invoice
+with no items. Both readers exclude that invoice. On NOT IN, Omi returns
+invoice 7 twice because two items qualify. OpenM3 returns it once and the
+second one-invoice page contains invoice 11. Both load the complete Items
+collection for each returned invoice.
