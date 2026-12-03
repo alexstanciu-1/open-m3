@@ -1,7 +1,9 @@
 {
   "name": "query-provider",
-  "entry": "modules/query/provider/session.phs",
+  "entry": "modules/query/provider/main.phs",
   "sources": [
+    "modules/query/provider/main.phs",
+    "modules/query/provider/pipe.phs",
     "modules/query/provider/session.phs",
     "modules/query/provider/plan.phs",
     "modules/query/provider/graph.phs",
@@ -18,6 +20,11 @@
   "dependencies": {
     "model": {
       "path": "modules/model"
+    },
+    "runtime": {
+      "modules": [
+        "io"
+      ]
     }
   }
 }

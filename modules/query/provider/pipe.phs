@@ -1,0 +1,36 @@
+/** Write a complete protocol frame and make it available before reading the next request. */
+function write_query_reply(file_stream $output, string $frame): void
+{
+	$offset = 0;
+	while ($offset < strlen($frame)) {
+		$written int = io_write($output, substr($frame, $offset));
+		if ($written === 0) {
+			throw new Exception("Cannot write query provider reply");
+		}
+		$offset += $written;
+	}
+	if (!io_flush($output)) {
+		throw new Exception("Cannot flush query provider reply");
+	}
+}
+
+/** Retain one provider session while the compiler's input pipe is open. */
+function serve_query_provider(bool $typed_pair): int
+{
+	$respond = open_query_provider($typed_pair);
+	$input file_stream = io_open("/dev/stdin", "rb");
+	$output file_stream = io_open("/dev/stdout", "ab");
+	while (true)
+	{
+		$request = io_read_line($input);
+		if (!isset($request)) {
+			if (!io_eof($input)) {
+				throw new Exception("Cannot read query provider request");
+			}
+			break;
+		}
+		$line string = $request;
+		write_query_reply($output, $respond($line) . "\n");
+	}
+	return 0;
+}
