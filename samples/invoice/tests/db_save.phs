@@ -639,6 +639,59 @@ function session_write_count(mysqli $db): int
 	return $total;
 }
 
+/** Delete and patch owned items on a partial graph, optionally retrying after a late failure. */
+function save_item_delete(mysqli $db, int $owner, int $remove, int $edit, string $mode): void
+{
+	$model = InvoiceWriteModel::get();
+	$selection = $model->selectors->item_id_quantity;
+	$app = new AuthoredApp();
+	$invoice = new AuthoredInvoice();
+	$invoice->Id = $owner;
+	$app->Invoices[] = $invoice;
+	$b = new AuthoredInvoiceItem();
+	$b->Id = $edit;
+	$b->set_Quantity(9.0);
+	$b->set_Description("Excluded");
+	$invoice->Items[] = $b;
+	$invoice->delete_Items($remove);
+	if ($mode === "wrong-owner")
+	{
+		q_transaction($db, function(OrmTransaction $tx) use ($app, $selection, $owner): void {
+			$prior = new AppData();
+			$prior->set_invoice_number($owner, "Should roll back");
+			$tx->db_save($prior);
+			$tx->db_save($app, Orm::MERGE, $selection);
+		});
+		return;
+	}
+	if ($mode === "retry")
+	{
+		$source = " FROM " . mysql_identifier($model->item->table)
+			. " WHERE " . mysql_identifier($model->item->owner_column) . "=$owner";
+		$changed = "SELECT (SELECT COUNT(*)" . $source . " AND Id=$edit AND Quantity=9)"
+			. " - (SELECT COUNT(*)" . $source . " AND Id=$remove)";
+		try
+		{
+			q_transaction($db, function(OrmTransaction $tx) use ($app, $selection, $changed, $db, $owner): void {
+				$tx->db_save($app, Orm::MERGE, $selection);
+				$result mysqli_result = $db->query($changed);
+				if ((int)$result->fetch_row()[0] !== 1) { throw new Exception("Expected item delete and update"); }
+				$late = new AppData();
+				$late->set_delivery_note($owner, "reject-shared-customer-note");
+				$tx->db_save($late);
+			});
+			throw new Exception("Expected late note failure");
+		}
+		catch (Exception $error) {
+			if (!str_contains($error->get_message(), "reject_shared_note")) { throw $error; }
+		}
+		$result mysqli_result = $db->query("SELECT COUNT(*)" . $source . " AND (Id=$remove OR (Id=$edit AND Quantity=2))");
+		if ((int)$result->fetch_row()[0] !== 2) { throw new Exception("Item delete or update survived rollback"); }
+	}
+	Orm::db_save($db, $app, Orm::MERGE, $selection);
+	if ($invoice->orm_has_deletes_Items()) { throw new Exception("Committed delete still pending"); }
+}
+
 /** Verify the selected recipient delta before failure, after rollback and on the same-graph retry. */
 function save_recipient_unlink(mysqli $db, int $owner, int $remove, int $add, string $mode): void
 {
@@ -1230,6 +1283,10 @@ try {
 	}
 	if (count($args) === 3 && $args[2] === "--authored-graph") {
 		authored_invoice_save($db);
+		return 0;
+	}
+	if (count($args) === 7 && $args[2] === "--item-delete") {
+		save_item_delete($db, (int)$args[3], (int)$args[4], (int)$args[5], $args[6]);
 		return 0;
 	}
 	if (count($args) === 7 && $args[2] === "--recipient-unlink") {

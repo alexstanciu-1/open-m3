@@ -743,6 +743,22 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             assert query(f"SELECT * FROM {customers} ORDER BY Id") == before_customers
             query(f"INSERT INTO {junction} (InvoiceId,CustomerId) VALUES ({second},{customer})")
             print(f"Verified one shared recipient update, zero link writes and missing-pair rollback on {junction}.")
+            for mode in ("commit", "retry"):
+                a, b, c, foreign = query(f"INSERT INTO {lines} ({owner_column},Description,Quantity) VALUES "
+                                         f"({first},'A',1),({first},'B',2),({first},'C',3),({second},'Foreign',4) RETURNING Id")
+                rows = f"SELECT * FROM {lines} ORDER BY Id"
+                before_items, before_pair = query(rows), query(pair)
+                command = [work / "native/program", socket, "--item-delete", str(first)]
+                failed = subprocess.run([*command, foreign, b, "wrong-owner"], capture_output=True, text=True)
+                assert failed.returncode and "Missing item or incorrect owner at App.Invoices.Items" in failed.stdout, failed
+                assert query(rows) == before_items and query(pair) == before_pair
+                saved = subprocess.run([*command, a, b, mode], capture_output=True, text=True)
+                assert saved.returncode == 0, saved
+                assert query(f"SELECT Id,{owner_column},Description,Quantity FROM {lines} "
+                             f"WHERE Id IN ({a},{b},{c},{foreign}) ORDER BY Id") == [
+                                 f"{b}\t{first}\tB\t9.0000", f"{c}\t{first}\tC\t3.0000", f"{foreign}\t{second}\tForeign\t4.0000"]
+                query(f"DELETE FROM {lines} WHERE Id IN ({b},{c},{foreign})")
+            print(f"Verified selected owned-item delete and update, wrong-owner rollback and same-graph retry on {lines}.")
             query(f"INSERT INTO {lines} ({owner_column},Description,Quantity) VALUES "
                   f"({first},'scope one',1),({first},'scope two',2)")
             item_sql = f"SELECT Id FROM {lines} WHERE {owner_column}={first} ORDER BY Id"

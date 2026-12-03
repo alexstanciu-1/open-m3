@@ -82,6 +82,25 @@ data class Invoice {
   #[orm.has_many(owner_column: 'InvoiceId')]
   public vector<InvoiceItem> $Items;
   public function set_Items(vector<InvoiceItem> $value): void { $this->Items = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 32; }
+  private vector<int> $orm_deleted_Items;
+  public function delete_Items(int $id): void {
+    $kept vector<InvoiceItem> = [];
+    foreach ($this->Items as $member) {
+      if ($member->Id !== $id) { $kept[] = $member; }
+      else { $member->orm_check_id('Invoice.Items.Id'); }
+    }
+    $this->Items = $kept;
+    $this->orm_deleted_Items[] = $id;
+  }
+  public function orm_has_deletes_Items(): bool { return count($this->orm_deleted_Items) > 0; }
+  public function orm_take_deletes_Items(): vector<int> {
+    $ids = $this->orm_deleted_Items;
+    $this->orm_deleted_Items = [];
+    return $ids;
+  }
+  public function orm_restore_deletes_Items(vector<int> $ids): void {
+    foreach ($ids as $id) { $this->orm_deleted_Items[] = $id; }
+  }
   #[openm3.field(model_type: 'Customer', required: false, weak_ref: true, sub: false, indexed: false, not_null: false)]
   #[orm.many_to_many(junction: 'InvoiceRecipients')]
   public vector<Customer> $Recipients;

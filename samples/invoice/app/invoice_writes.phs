@@ -948,6 +948,17 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 		if ($selection->items)
 		{
 			$items = new InvoiceItemEdit($id);
+			if ($record->orm_has_deletes_Items())
+			{
+				if ($replace_items) {
+					throw new Exception("Explicit delete requires merge at App.Invoices.Items");
+				}
+				$removed = $record->orm_take_deletes_Items();
+				$tx->on_finish(function(bool $committed) use ($record, $removed): void {
+					if (!$committed) { $record->orm_restore_deletes_Items($removed); }
+				});
+				$items->remove = $removed;
+			}
 			if ($replace_items)
 			{
 				$supplied = $record->orm_has("Items");
@@ -975,7 +986,9 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 					$items->update[] = $patch;
 				}
 			}
-			if (count($items->update) > 0) { $edits->ItemEdits[] = $items; }
+			if (count($items->update) > 0 || count($items->remove) > 0) {
+				$edits->ItemEdits[] = $items;
+			}
 		}
 		if ($selection->note_text)
 		{
@@ -1424,6 +1437,9 @@ class OrmTransaction {
 					}
 					if ($id === null)
 					{
+						if ($selection->items && $record->orm_has_deletes_Items()) {
+							throw new Exception("Delete requires an existing invoice at App.Invoices.Items");
+						}
 						if ($selection->recipients_id && $record->orm_has_unlinks_Recipients()) {
 							throw new Exception("Unlink requires an existing invoice at App.Invoices.Recipients");
 						}
