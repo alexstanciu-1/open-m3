@@ -269,6 +269,13 @@ owner IDs drive the prepared child batches. An empty IN predicate qualifies
 no owners on its own, so the executor issues no child SELECT. An empty NOT IN
 predicate allows all otherwise qualifying owners.
 
+A list on a collection's mapped identity filters its returned members:
+`Invoices.{Items.{Id WHERE Id IN ($itemIds)} WHERE Id IN ($invoiceIds)}`.
+Each SELECT with a captured list uses direct SQL. A child-only list leaves the
+root eligible for prepared execution. An empty child IN gives each qualifying
+parent an empty collection. Empty NOT IN admits all otherwise matching items.
+Both mark the selected collection as filtered.
+
 Flat compiled reads also accept explicit rows, for example
 `(CustomerName, Number) IN (('Acme', $number), ($customer, 'B'))`.
 Each row has one non-null literal or scalar capture per mapped column, in

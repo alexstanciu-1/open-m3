@@ -1,8 +1,15 @@
 /** Execution-local row consumer implemented by the generated model adapter. */
 abstract class OpenM3GraphExecution {
+	public hash<string,int> $direct_suffixes;
+
+	public virtual function consume_text(int $index, OpenM3GraphStep $step, dynamic $row): void
+	{
+		throw new Exception("Missing direct graph decoder");
+	}
+
 	public virtual function consume_root(OpenM3GraphStep $step, dynamic $row): void
 	{
-		throw new Exception("Missing direct root decoder");
+		$this->consume_text(0, $step, $row);
 	}
 
 	public abstract function consume(int $index, OpenM3GraphStep $step, mysqli_cursor $row): void;
@@ -68,6 +75,7 @@ class OpenM3GraphStep
 	public readonly string $prefix;
 	public readonly string $suffix;
 	public readonly string $types;
+	public readonly bool $direct;
 	public readonly vector<int> $captures;
 	public readonly int $owner;
 	public readonly int $producer;
@@ -87,6 +95,7 @@ class OpenM3GraphStep
 		$this->prefix = $prefix;
 		$this->suffix = $suffix;
 		$this->types = $types;
+		$this->direct = str_contains($types, "L");
 		$this->captures = $captures;
 		$this->owner = $owner;
 		$this->producer = $producer;
@@ -225,7 +234,11 @@ class OpenM3GraphPlan
 			foreach ($this->steps as $index => $step) {
 				$output = hash_get_or_null($keys, $index);
 				if ($index === 0 && $direct_root !== "") {
-					$this->read_root($direct_root, $step, $run, $output);
+					$this->read_text($direct_root, $step, $run, $output, 0);
+					continue;
+				}
+				if ($index > 0 && $step->direct) {
+					$this->direct_children($step, $run, $keys[$step->producer], $output, $index);
 					continue;
 				}
 				$session = $active->graph_step($step->statement_key);
@@ -247,14 +260,41 @@ class OpenM3GraphPlan
 		}
 	}
 
-	/** Buffer the text-protocol root and pass only its returned identities to child steps. */
-	private function read_root(string $sql, OpenM3GraphStep $step, OpenM3GraphExecution $run, ?OpenM3GraphOwners $output): void
+	/** Restrict each direct child query to one batch of the selected parents. */
+	private function direct_children(OpenM3GraphStep $step, OpenM3GraphExecution $run, OpenM3GraphOwners $input,
+		?OpenM3GraphOwners $output, int $index): void
+	{
+		$suffix = $run->direct_suffixes[$index];
+		$count = count($input->ids);
+		for ($start = 0; $start < $count; $start += 500)
+		{
+			$owners = "";
+			$end = $start + 500;
+			if ($end > $count) { $end = $count; }
+			for ($i = $start; $i < $end; $i++) {
+				if ($i > $start) { $owners .= ","; }
+				$owners .= (string)$input->ids[$i];
+			}
+			$this->read_text($step->prefix . "(" . $owners . ")" . $suffix, $step, $run, $output, $index);
+		}
+	}
+
+	/** Decode text-protocol rows and collect distinct owners for dependent collection steps. */
+	private function read_text(string $sql, OpenM3GraphStep $step, OpenM3GraphExecution $run, ?OpenM3GraphOwners $output, int $index): void
 	{
 		$result = openm3_direct_rows($sql);
 		for ($i = 0; $i < $result->num_rows; $i++) {
 			$row = $result->fetch_row();
-			if ($output !== null) { $output->ids[] = (int)$row[0]; }
-			$run->consume_root($step, $row);
+			if ($output !== null) {
+				$id = (int)$row[0];
+				if ($index === 0) { $output->ids[] = $id; }
+				else if (!hash_contains($output->seen, $id)) {
+					$output->seen[$id] = true;
+					$output->ids[] = $id;
+				}
+			}
+			if ($index === 0) { $run->consume_root($step, $row); }
+			else { $run->consume_text($index, $step, $row); }
 		}
 	}
 

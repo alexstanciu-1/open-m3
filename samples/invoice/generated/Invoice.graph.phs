@@ -72,10 +72,18 @@ class OpenM3Read_Invoice extends OpenM3GraphExecution {
       }
     }
   }
-  public override function consume_root(OpenM3GraphStep $step, dynamic $row): void {
+  private function owner_text(int $index, OpenM3GraphStep $step, dynamic $row): Omi\OpenM3\InvoiceProject\Invoice {
+    if ($index !== 0) { return $this->objects[(int)$row[$step->owner]]; }
     $owner = $this->load_text($row, 0, $step->layout);
     $this->roots[] = $owner;
-    foreach ($step->actions as $action) {
+    return $owner;
+  }
+  public override function consume_text(int $index, OpenM3GraphStep $step, dynamic $row): void {
+    $owner = $this->owner_text($index, $step, $row);
+    $this->apply_Invoice_text($owner, $step->actions, $step, $row);
+  }
+  private function apply_Invoice_text(Omi\OpenM3\InvoiceProject\Invoice $owner, const vector<OpenM3GraphAction> &$actions, OpenM3GraphStep $step, dynamic $row): void {
+    foreach ($actions as $action) {
       switch ($action->edge) {
       case 0:
         $owner->orm_load_relation("Customer", "complete");
@@ -98,10 +106,32 @@ class OpenM3Read_Invoice extends OpenM3GraphExecution {
         $owner->DeliveryNote = $read_DeliveryNote->load_text($row, $action->offset, $action->layout);
         break;
       case 5:
-        $owner->orm_load_relation("Items", $action->filtered ? "filtered" : "complete");
+        if ($action->offset < 0) {
+          $state = "complete";
+          if ($action->filtered) { $state = "filtered"; }
+          $owner->orm_load_relation("Items", $state);
+          break;
+        }
+        $read_InvoiceItem = $this->map_InvoiceItem;
+        if ($read_InvoiceItem === null) {
+          $read_InvoiceItem = new OpenM3Read_InvoiceItem();
+          $this->map_InvoiceItem = $read_InvoiceItem;
+        }
+        $owner->Items[] = $read_InvoiceItem->load_text($row, $action->offset, $action->layout);
         break;
       case 7:
-        $owner->orm_load_relation("Recipients", $action->filtered ? "filtered" : "complete");
+        if ($action->offset < 0) {
+          $state = "complete";
+          if ($action->filtered) { $state = "filtered"; }
+          $owner->orm_load_relation("Recipients", $state);
+          break;
+        }
+        $read_Customer = $this->map_Customer;
+        if ($read_Customer === null) {
+          $read_Customer = new OpenM3Read_Customer();
+          $this->map_Customer = $read_Customer;
+        }
+        $owner->Recipients[] = $read_Customer->load_text($row, $action->offset, $action->layout);
         break;
       default: throw new Exception("Invalid graph relationship slot");
       }

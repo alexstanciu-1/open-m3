@@ -171,6 +171,17 @@ if (count($perOwner[0]->Recipients) !== 1 || count($perOwner[1]->Recipients) !==
 	$perOwner[0]->orm_relation_state("Recipients") !== "filtered") {
 	throw new Exception("Per-owner junction limit or shared recipient identity");
 }
+$batchFloor = 1001;
+$batchItems vector<int> = [1001,1501,1501];
+$selectedItems = query { Invoices.{Id,
+	Items.{Id WHERE Id IN ($batchItems) AND UnitPrice>$price ORDER BY Id LIMIT $take PER OWNER}
+	WHERE Id >= $batchFloor ORDER BY Id
+} };
+if (count($selectedItems) !== 501 || count($selectedItems[0]->Items) !== 1 ||
+	$selectedItems[0]->Items[0]->Id !== 1001 || count($selectedItems[1]->Items) !== 0 ||
+	count($selectedItems[500]->Items) !== 1 || $selectedItems[500]->Items[0]->Id !== 1501) {
+	throw new Exception("Collection ID list across owner batches with captured filter and limit");
+}
 $emptyItems = query { Invoices.{Id, Items.{Id LIMIT 0 PER OWNER} WHERE Id=$invoiceId} };
 if (count($emptyItems) !== 1 || count($emptyItems[0]->Items) !== 0 ||
 	$emptyItems[0]->orm_relation_state("Items") !== "filtered") {

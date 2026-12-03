@@ -31,28 +31,39 @@ def execution_members(name, models, qualified):
     targets = {target for relations in owners.values() for _, _, target, _ in relations}
     for target in sorted(targets - {name}):
         code.append(f"  private ?OpenM3Read_{target} $map_{target};")
-    code += [f"  private function owner(int $index, OpenM3GraphStep $step, mysqli_cursor $row): {qualified[name]} {{",
-             "    if ($index !== 0) { return $this->objects[$row->get_int($step->owner)]; }",
-             "    $owner = $this->load($row, 0, $step->layout);", "    $this->roots[] = $owner;",
+    for text in (False, True):
+        code.extend(row_consumer(name, qualified, owners, text))
+    return code
+
+
+def row_consumer(name, qualified, owners, text):
+    """Emit the same attachment operations for typed cursors and text-protocol rows."""
+    suffix = "_text" if text else ""
+    row_type = "dynamic" if text else "mysqli_cursor"
+    owner_id = "(int)$row[$step->owner]" if text else "$row->get_int($step->owner)"
+    missing = "is_null($row[$action->offset])" if text else "$row->is_null($action->offset)"
+    code = [f"  private function owner{suffix}(int $index, OpenM3GraphStep $step, {row_type} $row): {qualified[name]} {{",
+             f"    if ($index !== 0) {{ return $this->objects[{owner_id}]; }}",
+             f"    $owner = $this->load{suffix}($row, 0, $step->layout);", "    $this->roots[] = $owner;",
              "    return $owner;", "  }"]
-    code.append("  public override function consume(int $index, OpenM3GraphStep $step, mysqli_cursor $row): void {")
+    code.append(f"  public override function consume{suffix}(int $index, OpenM3GraphStep $step, {row_type} $row): void {{")
     for parent, relations in owners.items():
         if parent == name or not any(many for _, _, _, many in relations):
             continue
         code += [f'    if ($step->producer > 0 && $step->owner_model === "{parent}") {{',
                  f"      $map = $this->map_{parent};",
                  '      if ($map === null) { throw new Exception("Missing collection owner map"); }',
-                 f"      $this->apply_{parent}($map->objects[$row->get_int($step->owner)], $step->actions, $step, $row);",
+                 f"      $this->apply_{parent}{suffix}($map->objects[{owner_id}], $step->actions, $step, $row);",
                  "      return;", "    }"]
-    code.append("    $owner = $this->owner($index, $step, $row);")
+    code.append(f"    $owner = $this->owner{suffix}($index, $step, $row);")
     if owners[name]:
-        code.append(f"    $this->apply_{name}($owner, $step->actions, $step, $row);")
+        code.append(f"    $this->apply_{name}{suffix}($owner, $step->actions, $step, $row);")
     code.append("  }")
     for parent, relations in owners.items():
         if not relations:
             continue
-        code += [f"  private function apply_{parent}({qualified[parent]} $owner, const vector<OpenM3GraphAction> &$actions,"
-                 " OpenM3GraphStep $step, mysqli_cursor $row): void {",
+        code += [f"  private function apply_{parent}{suffix}({qualified[parent]} $owner, const vector<OpenM3GraphAction> &$actions,"
+                 f" OpenM3GraphStep $step, {row_type} $row): void {{",
                  "    foreach ($actions as $action) {", "      switch ($action->edge) {"]
         for slot, prop, target, many in relations:
             code.append(f"      case {slot}:")
@@ -62,35 +73,18 @@ def execution_members(name, models, qualified):
                          f'          $owner->orm_load_relation("{prop}", $state);', "          break;", "        }"]
             else:
                 code += [f'        $owner->orm_load_relation("{prop}", "complete");',
-                         "        if ($row->is_null($action->offset)) { break; }"]
+                         f"        if ({missing}) {{ break; }}"]
             lines, reader = map_for(name, target, "        ")
             code.extend(lines)
-            load = f"{reader}->load($row, $action->offset, $action->layout)"
+            load = f"{reader}->load{suffix}($row, $action->offset, $action->layout)"
             dest = f"$owner->{prop}" + ("[]" if many else "")
             if many and owners[target]:
                 code += [f"        $child_{prop} = {load};", f"        {dest} = $child_{prop};",
-                         f"        $this->apply_{target}($child_{prop}, $step->references, $step, $row);"]
+                         f"        $this->apply_{target}{suffix}($child_{prop}, $step->references, $step, $row);"]
             else:
                 code.append(f"        {dest} = {load};")
             code.append("        break;")
         code += ['      default: throw new Exception("Invalid graph relationship slot");', "      }", "    }", "  }"]
-    code += ["  public override function consume_root(OpenM3GraphStep $step, dynamic $row): void {",
-             "    $owner = $this->load_text($row, 0, $step->layout);", "    $this->roots[] = $owner;"]
-    if owners[name]:
-        code += ["    foreach ($step->actions as $action) {", "      switch ($action->edge) {"]
-        for slot, prop, target, many in owners[name]:
-            code.append(f"      case {slot}:")
-            if many:
-                code.append(f'        $owner->orm_load_relation("{prop}", $action->filtered ? "filtered" : "complete");')
-            else:
-                code += [f'        $owner->orm_load_relation("{prop}", "complete");',
-                         "        if (is_null($row[$action->offset])) { break; }"]
-                lines, reader = map_for(name, target, "        ")
-                code.extend(lines)
-                code.append(f"        $owner->{prop} = {reader}->load_text($row, $action->offset, $action->layout);")
-            code.append("        break;")
-        code += ['      default: throw new Exception("Invalid graph relationship slot");', "      }", "    }"]
-    code.append("  }")
     return code
 
 
@@ -100,8 +94,6 @@ def graph_models(models, identities):
     roots = {p["type"] for p in entry["properties"].values() if p.get("type.list")}
     by_type = {m["name"]: m for m in models.values()}
     qualified_types = {n: m["namespace"] + "\\" + n for n, m in by_type.items()}
-    direct_models = roots | {target for root in roots for _, _, target, many in model_relations(by_type[root], by_type)
-                             if not many}
     for model in models.values():
         table = model.get("storage", {}).get("table")
         if table not in identities:
@@ -118,7 +110,7 @@ def graph_models(models, identities):
                 '  public function __construct() {', '    $this->objects->reserve(16);', '  }']
         if name in roots:
             code.extend(execution_members(name, by_type, qualified_types))
-        for text in (False, True) if name in direct_models else (False,):
+        for text in (False, True):
             method = "load_text" if text else "load"
             row_type = "dynamic" if text else "mysqli_cursor"
             read_id = "(int)$row[$offset]" if text else "$row->get_int($offset)"

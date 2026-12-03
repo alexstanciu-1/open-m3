@@ -379,8 +379,8 @@ class ProviderPlan {
 			if (string_byte_at($capture, 0) === 36) { $capture = substr($capture, 1); }
 			if ($capture !== request_string($p, "capture") || !provider_identifier($name)) { throw new Exception("Capture signature mismatch"); }
 			$direct_capture = $direct && $this->graph_body === "";
-			if (str_starts_with($expected, "root_")) {
-				$expected = substr($expected, 5);
+			if (str_starts_with($expected, "sql_")) {
+				$expected = substr($expected, 4);
 				$direct_capture = true;
 			}
 			if ($expected === "record_list")

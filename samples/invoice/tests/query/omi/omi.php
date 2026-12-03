@@ -58,6 +58,9 @@ $binds = null;
 if (($argv[2] ?? '') === 'id-list') {
 	$binds = [[11, 7, 7, 999]];
 }
+else if (($argv[2] ?? '') === 'item-id-list') {
+	$binds = [[72, 201, 72, 999]];
+}
 else if (isset($argv[2])) {
 	require __DIR__ . '/../../../bench/qquery/bench.php';
 	bench_qquery($db, $selector, 'Invoices', (int)$argv[2]);

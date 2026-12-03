@@ -13,9 +13,14 @@ class OpenM3Read_Customer extends OpenM3GraphExecution {
   public override function consume(int $index, OpenM3GraphStep $step, mysqli_cursor $row): void {
     $owner = $this->owner($index, $step, $row);
   }
-  public override function consume_root(OpenM3GraphStep $step, dynamic $row): void {
+  private function owner_text(int $index, OpenM3GraphStep $step, dynamic $row): Omi\OpenM3\InvoiceProject\Customer {
+    if ($index !== 0) { return $this->objects[(int)$row[$step->owner]]; }
     $owner = $this->load_text($row, 0, $step->layout);
     $this->roots[] = $owner;
+    return $owner;
+  }
+  public override function consume_text(int $index, OpenM3GraphStep $step, dynamic $row): void {
+    $owner = $this->owner_text($index, $step, $row);
   }
   public function load(mysqli_cursor $row, int $offset, OpenM3GraphLayout $layout): Omi\OpenM3\InvoiceProject\Customer {
     $id = $row->get_int($offset);
