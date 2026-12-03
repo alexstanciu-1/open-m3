@@ -263,6 +263,17 @@ $taxed = query { Invoices.{Id, TaxRate WHERE TaxRate>$taxFilter AND Id IN ($keep
 if (count($taxed) !== 1 || $taxed[0]->TaxRate !== 3.125 || prepared_count($db) !== $beforeLists) {
 	throw new Exception("Direct list read with decimal capture and result");
 }
+$graphIds vector<int> = [7,11,7,999];
+$priceFloor = 10.0;
+$limitRows = 2;
+$withCustomer = query { Invoices.{Number, Customer.{Name}, Recipients.{Name}, Items.{Description WHERE UnitPrice>$priceFloor}
+	WHERE Id IN ($graphIds) AND CustomerName=$labelFilter ORDER BY Id LIMIT $limitRows} };
+if (count($withCustomer) !== 1 || $withCustomer[0]->Id !== 7 || $withCustomer[0]->Number !== "Seven" ||
+	$withCustomer[0]->Customer !== $withCustomer[0]->Recipients[0] || count($withCustomer[0]->Items) !== 1 ||
+	$withCustomer[0]->Items[0]->Description !== "loaded") {
+	throw new Exception("Direct graph root binds, shared customer or filtered child");
+}
+$beforeLists = prepared_count($db);
 if (!$db->begin_transaction()) { throw new Exception($db->error); }
 $db->query("INSERT INTO Billing_Invoices (Id,CustomerName,Number) VALUES (201,'Acme','A'),(202,'Acme','B'),(203,'Other','A'),(204,'Other','B')");
 if ($db->errno !== 0) { throw new Exception($db->error); }

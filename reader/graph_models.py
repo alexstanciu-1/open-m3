@@ -74,6 +74,23 @@ def execution_members(name, models, qualified):
                 code.append(f"        {dest} = {load};")
             code.append("        break;")
         code += ['      default: throw new Exception("Invalid graph relationship slot");', "      }", "    }", "  }"]
+    code += ["  public override function consume_root(OpenM3GraphStep $step, dynamic $row): void {",
+             "    $owner = $this->load_text($row, 0, $step->layout);", "    $this->roots[] = $owner;"]
+    if owners[name]:
+        code += ["    foreach ($step->actions as $action) {", "      switch ($action->edge) {"]
+        for slot, prop, target, many in owners[name]:
+            code.append(f"      case {slot}:")
+            if many:
+                code.append(f'        $owner->orm_load_relation("{prop}", $action->filtered ? "filtered" : "complete");')
+            else:
+                code += [f'        $owner->orm_load_relation("{prop}", "complete");',
+                         "        if (is_null($row[$action->offset])) { break; }"]
+                lines, reader = map_for(name, target, "        ")
+                code.extend(lines)
+                code.append(f"        $owner->{prop} = {reader}->load_text($row, $action->offset, $action->layout);")
+            code.append("        break;")
+        code += ['      default: throw new Exception("Invalid graph relationship slot");', "      }", "    }"]
+    code.append("  }")
     return code
 
 
@@ -83,6 +100,8 @@ def graph_models(models, identities):
     roots = {p["type"] for p in entry["properties"].values() if p.get("type.list")}
     by_type = {m["name"]: m for m in models.values()}
     qualified_types = {n: m["namespace"] + "\\" + n for n, m in by_type.items()}
+    direct_models = roots | {target for root in roots for _, _, target, many in model_relations(by_type[root], by_type)
+                             if not many}
     for model in models.values():
         table = model.get("storage", {}).get("table")
         if table not in identities:
@@ -99,24 +118,31 @@ def graph_models(models, identities):
                 '  public function __construct() {', '    $this->objects->reserve(16);', '  }']
         if name in roots:
             code.extend(execution_members(name, by_type, qualified_types))
-        code += [
-                 f'  public function load(mysqli_cursor $row, int $offset, OpenM3GraphLayout $layout): {qualified} {{',
-                 '    $id = $row->get_int($offset);',
-                 '    $object = hash_get_or_null($this->objects, $id);',
-                 '    if ($object === null) {',
-                 f'      $object = new {qualified}();',
-                 f'      $object->{identity} = $id;',
-                 '      $object->orm_remember_id();',
-                 '      $this->objects[$id] = $object;',
-                 '    }',
-                 '    foreach ($layout->slots as $i => $slot) {', '      $column = $offset + $i + 1;', '      $missing = $row->is_null($column);',
-                 '      if ($slot < 0) {', '        $slot = -1 - $slot;',
-                 '        if ($missing) { throw new Exception("SQL NULL for required graph field"); }', '      }', '      switch ($slot) {']
-        for slot, key, kind, required in fields:
-            code.append(f'      case {slot}:')
-            cast = "(uint32)" if model["properties"][key]["type"] == "uint32" and required else ""
-            null = f'throw new Exception("SQL NULL for {name}.{key}");' if required else f'$object->{key} = null;'
-            code += [f'        if ($missing) {{ {null} }}',
-                     f'        else {{ $object->{key} = {cast}$row->get_{kind}($column); }}', '        break;']
-        code += ['      default: throw new Exception("Invalid graph field slot");', '      }', '    }', '    return $object;', '  }', '}']
+        for text in (False, True) if name in direct_models else (False,):
+            method = "load_text" if text else "load"
+            row_type = "dynamic" if text else "mysqli_cursor"
+            read_id = "(int)$row[$offset]" if text else "$row->get_int($offset)"
+            missing = "is_null($row[$column])" if text else "$row->is_null($column)"
+            code += [
+                     f'  public function {method}({row_type} $row, int $offset, OpenM3GraphLayout $layout): {qualified} {{',
+                     f'    $id = {read_id};',
+                     '    $object = hash_get_or_null($this->objects, $id);',
+                     '    if ($object === null) {',
+                     f'      $object = new {qualified}();',
+                     f'      $object->{identity} = $id;',
+                     '      $object->orm_remember_id();',
+                     '      $this->objects[$id] = $object;',
+                     '    }',
+                     '    foreach ($layout->slots as $i => $slot) {', '      $column = $offset + $i + 1;', f'      $missing = {missing};',
+                     '      if ($slot < 0) {', '        $slot = -1 - $slot;',
+                     '        if ($missing) { throw new Exception("SQL NULL for required graph field"); }', '      }', '      switch ($slot) {']
+            for slot, key, kind, required in fields:
+                code.append(f'      case {slot}:')
+                cast = "(uint32)" if model["properties"][key]["type"] == "uint32" and required else ""
+                null = f'throw new Exception("SQL NULL for {name}.{key}");' if required else f'$object->{key} = null;'
+                read = f"({kind})$row[$column]" if text else f"$row->get_{kind}($column)"
+                code += [f'        if ($missing) {{ {null} }}',
+                         f'        else {{ $object->{key} = {cast}{read}; }}', '        break;']
+            code += ['      default: throw new Exception("Invalid graph field slot");', '      }', '    }', '    return $object;', '  }']
+        code.append("}")
         yield f"{name}.graph.phs", "\n".join(code) + "\n"

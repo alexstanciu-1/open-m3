@@ -1,5 +1,10 @@
 /** Execution-local row consumer implemented by the generated model adapter. */
 abstract class OpenM3GraphExecution {
+	public virtual function consume_root(OpenM3GraphStep $step, dynamic $row): void
+	{
+		throw new Exception("Missing direct root decoder");
+	}
+
 	public abstract function consume(int $index, OpenM3GraphStep $step, mysqli_cursor $row): void;
 }
 
@@ -195,7 +200,7 @@ class OpenM3GraphPlan
 
 	/** METHODS */
 	/** Run all steps against the same snapshot with execution-local owner keys. */
-	public function execute(OpenM3GraphExecution $run, dynamic $values): void
+	public function execute(OpenM3GraphExecution $run, dynamic $values, string $direct_root = ""): void
 	{
 		$active = OpenM3Query::active_session();
 		$db = $active->database();
@@ -218,8 +223,12 @@ class OpenM3GraphPlan
 			foreach ($this->producers as $producer) { $keys[$producer] = new OpenM3GraphOwners(); }
 			$empty = new OpenM3GraphOwners();
 			foreach ($this->steps as $index => $step) {
-				$session = $active->graph_step($step->statement_key);
 				$output = hash_get_or_null($keys, $index);
+				if ($index === 0 && $direct_root !== "") {
+					$this->read_root($direct_root, $step, $run, $output);
+					continue;
+				}
+				$session = $active->graph_step($step->statement_key);
 				if ($index === 0) {
 					openm3_read_batch($step, $session, $run, $index, $values, $empty, $output, 0, 0);
 				} else {
@@ -235,6 +244,17 @@ class OpenM3GraphPlan
 		} catch (Exception $error) {
 			if ($own && !$db->rollback()) { throw new Exception($error->get_message() . "; rollback failed: " . $db->error); }
 			throw $error;
+		}
+	}
+
+	/** Buffer the text-protocol root and pass only its returned identities to child steps. */
+	private function read_root(string $sql, OpenM3GraphStep $step, OpenM3GraphExecution $run, ?OpenM3GraphOwners $output): void
+	{
+		$result = openm3_direct_rows($sql);
+		for ($i = 0; $i < $result->num_rows; $i++) {
+			$row = $result->fetch_row();
+			if ($output !== null) { $output->ids[] = (int)$row[0]; }
+			$run->consume_root($step, $row);
 		}
 	}
 

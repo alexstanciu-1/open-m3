@@ -54,7 +54,11 @@ foreach (['Description', 'UnitPrice'] as $field) {
 $db = new Storage();
 $db->connection = new mysqli('localhost', 'root', '', 'invoice_read', 0, $argv[1]);
 $selector = trim(file_get_contents(__DIR__ . '/selector.qquery'));
-if (isset($argv[2])) {
+$binds = null;
+if (($argv[2] ?? '') === 'id-list') {
+	$binds = [[11, 7, 7, 999]];
+}
+else if (isset($argv[2])) {
 	require __DIR__ . '/../../../bench/qquery/bench.php';
 	bench_qquery($db, $selector, 'Invoices', (int)$argv[2]);
 	return;
@@ -62,7 +66,7 @@ if (isset($argv[2])) {
 $app = new Application();
 $app->setId(1);
 $data = [];
-QQuery($selector, null, $app, $data, true, null, $db);
+QQuery($selector, $binds, $app, $data, true, null, $db);
 foreach ($app->Invoices as $invoice) {
 	echo "invoice $invoice->Id $invoice->Number\n";
 	foreach ($invoice->Items ?? [] as $item) {

@@ -54,3 +54,14 @@ same three invoice rows with both readers. Invoice 20 is paired with invoice
 ```sh
 python3 -B samples/invoice/tests/query/omi/nested_rows.py "$SCPP_ROOT" "$MODEL_READER" "$QUERY_PROVIDER"
 ```
+
+## Graph reads by root ID list
+
+The ID-list regression compares both operators against QQuery using
+`[11, 7, 7, 999]`. It checks invoice and item iteration order and uses the
+temporary server's command log to verify direct root execution and the absence
+of child commands for empty IN.
+
+```sh
+python3 -B samples/invoice/tests/query/omi/graph_id_list.py "$SCPP_ROOT" "$MODEL_READER" "$QUERY_PROVIDER"
+```

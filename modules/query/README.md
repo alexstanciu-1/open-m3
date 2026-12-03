@@ -261,6 +261,14 @@ Duplicate IDs preserve SQL membership semantics. Ordinary scalar-only reads
 remain eligible for prepared execution. Future dynamic SQL blocks should clear
 the same parser flag when their syntax is introduced.
 
+Compiled graph reads also accept an integer vector on the root identity, for
+example `Invoices.{Number, Items.{Description} WHERE Id IN ($ids)}`. The root
+SELECT uses direct SQL within the graph snapshot. Its buffered rows populate
+the same execution-local model maps used by the typed child cursors. Returned
+owner IDs drive the prepared child batches. An empty IN predicate qualifies
+no owners on its own, so the executor issues no child SELECT. An empty NOT IN
+predicate allows all otherwise qualifying owners.
+
 Flat compiled reads also accept explicit rows, for example
 `(CustomerName, Number) IN (('Acme', $number), ($customer, 'B'))`.
 Each row has one non-null literal or scalar capture per mapped column, in

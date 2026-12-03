@@ -369,7 +369,7 @@ class ProviderPlan {
 		if (json_node_size($parameters) !== count($this->capture_types)) { throw new Exception("Capture count mismatch"); }
 		$code = '$values dynamic = [];' . "\n";
 		$direct = !$this->tree->supports_prepared;
-		if ($direct) { $code = ""; }
+		if ($direct && $this->graph_body === "") { $code = ""; }
 		foreach ($this->capture_types as $index => $expected) {
 			$at = $this->tree->captures[$index]->start;
 			$p json_node = json_node_at($parameters, $index);
@@ -378,6 +378,11 @@ class ProviderPlan {
 			$capture = provider_text($this->tree->source, $this->tree->captures[$index]);
 			if (string_byte_at($capture, 0) === 36) { $capture = substr($capture, 1); }
 			if ($capture !== request_string($p, "capture") || !provider_identifier($name)) { throw new Exception("Capture signature mismatch"); }
+			$direct_capture = $direct && $this->graph_body === "";
+			if (str_starts_with($expected, "root_")) {
+				$expected = substr($expected, 5);
+				$direct_capture = true;
+			}
 			if ($expected === "record_list")
 			{
 				if (!str_starts_with($type, "vector<") || $type === "vector<dynamic>" || $type === "vector<mixed>") {
@@ -397,12 +402,15 @@ class ProviderPlan {
 				$code .= $ids . ' = "";' . "\n" . 'foreach ($' . $name . ' as $id' . (string)$index . ') { ' .
 					'if (' . $ids . ' !== "") { ' . $ids . ' .= ","; } ' .
 					$ids . ' .= (string)(int)$id' . (string)$index . "; }\n";
+				if ($this->graph_body !== "") {
+					$code .= '$literal' . (string)$index . ' = ' . $ids . ' === "" ? "SELECT NULL WHERE 0" : ' . $ids . ";\n";
+				}
 				continue;
 			}
 			if ($expected === "i" && $type !== "int64" && $type !== "int" && $type !== "uint32") { throw new Exception("Expected integer capture for $capture, got $type"); }
 			if ($expected === "s" && $type !== "string") { throw new Exception("Expected string capture for $capture, got $type"); }
 			if ($expected === "d" && $type !== "float64" && $type !== "float") { throw new Exception("Expected float capture for $capture, got $type"); }
-			if ($direct) {
+			if ($direct_capture) {
 				$literal = '(string)(int)$' . $name;
 				if ($expected === "s") { $literal = 'openm3_sql_text($' . $name . ')'; }
 				if ($expected === "d") { $literal = 'json_encode($' . $name . ')'; }
@@ -411,8 +419,10 @@ class ProviderPlan {
 			}
 			$cast = "";
 			if ($type === "uint32") { $cast = "(int)"; }
-			$code .= '$values[] = ' . $cast . '$' . $name . ";\n";
+			$slot = $direct ? (string)$index : "";
+			$code .= '$values[' . $slot . '] = ' . $cast . '$' . $name . ";\n";
 		}
+		if ($this->graph_body !== "") { return $code . $this->graph_body; }
 		if ($direct) {
 			return $code . '$root = new ' . $this->root_type . "();\n" .
 				'$result = openm3_direct_rows(' . $this->direct_sql_expression . provider_literal($this->sql) . ");\n" .
@@ -420,7 +430,6 @@ class ProviderPlan {
 				'$row = $result->fetch_row();' . "\n" . '$item = new ' . $this->item_type . "();\n" .
 				$this->hydrate . '$root->' . $this->property . '[] = $item;' . "\n}\n" . 'return $root;';
 		}
-		if ($this->graph_body !== "") { return $code . $this->graph_body; }
 		if ($this->projected) {
 			return $code . 'return openm3_project(' . provider_literal($this->sql) . ", " . provider_literal($this->bindings) .
 				', $values, ' . provider_literal(implode(",", $this->labels)) . ", " . provider_literal($this->kinds) . ');';

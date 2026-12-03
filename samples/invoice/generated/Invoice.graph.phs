@@ -72,6 +72,41 @@ class OpenM3Read_Invoice extends OpenM3GraphExecution {
       }
     }
   }
+  public override function consume_root(OpenM3GraphStep $step, dynamic $row): void {
+    $owner = $this->load_text($row, 0, $step->layout);
+    $this->roots[] = $owner;
+    foreach ($step->actions as $action) {
+      switch ($action->edge) {
+      case 0:
+        $owner->orm_load_relation("Customer", "complete");
+        if (is_null($row[$action->offset])) { break; }
+        $read_Customer = $this->map_Customer;
+        if ($read_Customer === null) {
+          $read_Customer = new OpenM3Read_Customer();
+          $this->map_Customer = $read_Customer;
+        }
+        $owner->Customer = $read_Customer->load_text($row, $action->offset, $action->layout);
+        break;
+      case 2:
+        $owner->orm_load_relation("DeliveryNote", "complete");
+        if (is_null($row[$action->offset])) { break; }
+        $read_DeliveryNote = $this->map_DeliveryNote;
+        if ($read_DeliveryNote === null) {
+          $read_DeliveryNote = new OpenM3Read_DeliveryNote();
+          $this->map_DeliveryNote = $read_DeliveryNote;
+        }
+        $owner->DeliveryNote = $read_DeliveryNote->load_text($row, $action->offset, $action->layout);
+        break;
+      case 5:
+        $owner->orm_load_relation("Items", $action->filtered ? "filtered" : "complete");
+        break;
+      case 7:
+        $owner->orm_load_relation("Recipients", $action->filtered ? "filtered" : "complete");
+        break;
+      default: throw new Exception("Invalid graph relationship slot");
+      }
+    }
+  }
   public function load(mysqli_cursor $row, int $offset, OpenM3GraphLayout $layout): Omi\OpenM3\InvoiceProject\Invoice {
     $id = $row->get_int($offset);
     $object = hash_get_or_null($this->objects, $id);
@@ -108,6 +143,48 @@ class OpenM3Read_Invoice extends OpenM3GraphExecution {
       case 8:
         if ($missing) { $object->TaxRate = null; }
         else { $object->TaxRate = $row->get_float($column); }
+        break;
+      default: throw new Exception("Invalid graph field slot");
+      }
+    }
+    return $object;
+  }
+  public function load_text(dynamic $row, int $offset, OpenM3GraphLayout $layout): Omi\OpenM3\InvoiceProject\Invoice {
+    $id = (int)$row[$offset];
+    $object = hash_get_or_null($this->objects, $id);
+    if ($object === null) {
+      $object = new Omi\OpenM3\InvoiceProject\Invoice();
+      $object->Id = $id;
+      $object->orm_remember_id();
+      $this->objects[$id] = $object;
+    }
+    foreach ($layout->slots as $i => $slot) {
+      $column = $offset + $i + 1;
+      $missing = is_null($row[$column]);
+      if ($slot < 0) {
+        $slot = -1 - $slot;
+        if ($missing) { throw new Exception("SQL NULL for required graph field"); }
+      }
+      switch ($slot) {
+      case 1:
+        if ($missing) { throw new Exception("SQL NULL for Invoice.CustomerName"); }
+        else { $object->CustomerName = (string)$row[$column]; }
+        break;
+      case 3:
+        if ($missing) { $object->DueDate = null; }
+        else { $object->DueDate = (string)$row[$column]; }
+        break;
+      case 4:
+        if ($missing) { $object->IssueDate = null; }
+        else { $object->IssueDate = (string)$row[$column]; }
+        break;
+      case 6:
+        if ($missing) { throw new Exception("SQL NULL for Invoice.Number"); }
+        else { $object->Number = (string)$row[$column]; }
+        break;
+      case 8:
+        if ($missing) { $object->TaxRate = null; }
+        else { $object->TaxRate = (float)$row[$column]; }
         break;
       default: throw new Exception("Invalid graph field slot");
       }

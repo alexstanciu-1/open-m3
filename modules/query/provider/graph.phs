@@ -163,11 +163,18 @@ class ProviderGraph {
 			$sql = $table . "." . $column->sql;
 			if ($term->op === QueryOperator::is_null) { $sql .= " IS NULL"; }
 			else if ($term->op === QueryOperator::is_not_null) { $sql .= " IS NOT NULL"; }
+			else if ($term->op === QueryOperator::in_list || $term->op === QueryOperator::not_in)
+			{
+				if ($alias !== "r" || $count !== 1 || count($term->row_columns) > 0 ||
+					$field !== $base->identity || $column->kind !== "i") {
+					throw new Exception("Graph IN requires the root integer identity");
+				}
+				$sql .= $term->op === QueryOperator::in_list ? " IN (?)" : " NOT IN (?)";
+				$out->indexes[] = (string)$term->bind_index;
+				$this->captures[$term->bind_index] = "id_list";
+			}
 			else {
 				$at = $term->operand->start;
-				if ($term->op === QueryOperator::in_list || $term->op === QueryOperator::not_in) {
-					throw new Exception("List graph predicates are unsupported");
-				}
 				$op = provider_text($this->tree->source, $term->operator_span);
 				if ($term->op === QueryOperator::not_like) { $op = "NOT LIKE"; }
 				if ($term->bind_index >= 0) {
@@ -336,6 +343,27 @@ class ProviderGraph {
 		return $actions;
 	}
 
+	/** Substitute compiler-owned capture expressions only at unquoted root SQL placeholders. */
+	private function direct_root(string $sql, GraphFilter $filter): string
+	{
+		$expression = "";
+		$quoted = false;
+		$start = 0;
+		$slot = 0;
+		for ($i = 0; $i < strlen($sql); $i++)
+		{
+			$byte = string_byte_at($sql, $i);
+			if ($byte === 96) { $quoted = !$quoted; }
+			if ($byte !== 63 || $quoted) { continue; }
+			$capture = $filter->indexes[$slot];
+			$expression .= provider_literal(string_byte_slice($sql, $start, $i - $start)) .
+				' . $literal' . $capture . ' . ';
+			$slot++;
+			$start = $i + 1;
+		}
+		return $expression . provider_literal(substr($sql, $start));
+	}
+
 	/** Join singular edges to the root and batch independent collection edges by owner. */
 	public function prepare(StorageOccurrence $base, string $property, string $root_type, int &$at): void
 	{
@@ -352,10 +380,19 @@ class ProviderGraph {
 		$sql = "SELECT " . implode(", ", $root->columns) . " FROM " . $this->source($base, "r") . $joins;
 		if ($filter->sql !== "") { $sql .= " WHERE " . $filter->sql; }
 		$sql .= $this->page($node, $base, $filter, $at);
+		$root_argument = "";
+		if (!$this->tree->supports_prepared)
+		{
+			$root_argument = ", " . $this->direct_root($sql, $filter);
+			foreach ($filter->indexes as $capture) {
+				$index = (int)$capture;
+				if ($this->captures[$index] !== "id_list") { $this->captures[$index] = "root_" . $this->captures[$index]; }
+			}
+		}
 		$steps[0] = $this->step($sql, "", $filter, -1, $root->fields, $actions, [], $root->output_types, -1, "");
 		$shape = "[" . json_encode($root_type . "." . $property) . ",[" . implode(",", $steps) . "]]";
 		$this->code = '$run = new OpenM3Read_' . $base->model->name . "();\n" .
-			'OpenM3GraphPlan::get(' . provider_literal($shape) . ')->execute($run, $values);' . "\n" .
+			'OpenM3GraphPlan::get(' . provider_literal($shape) . ')->execute($run, $values' . $root_argument . ');' . "\n" .
 			'$root = new ' . $root_type . "();\n" . '$root->' . $property . ' = $run->roots;' . "\n" . 'return $root;';
 	}
 }
