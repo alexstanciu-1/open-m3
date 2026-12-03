@@ -285,10 +285,12 @@ class InvoiceSaveSelectors {
     public readonly InvoiceSaveSelection $all;
     public readonly InvoiceSaveSelection $customer_email;
     public readonly InvoiceSaveSelection $customer_id;
+    public readonly InvoiceSaveSelection $customer_id_email;
     public readonly InvoiceSaveSelection $delivery_note_text;
     public readonly InvoiceSaveSelection $invoice_items;
     public readonly InvoiceSaveSelection $item_description_quantity;
     public readonly InvoiceSaveSelection $item_quantity;
+    public readonly InvoiceSaveSelection $number_customer_email;
     public readonly InvoiceSaveSelection $number_customer_id;
     public readonly InvoiceSaveSelection $number_items;
     public readonly InvoiceSaveSelection $number_recipients_email;
@@ -299,10 +301,12 @@ class InvoiceSaveSelectors {
         $this->all = new InvoiceSaveSelection(true, [], [], [], [], true, true);
         $this->customer_email = new InvoiceSaveSelection(false, [0], [0], [1], [], false, false, false, false);
         $this->customer_id = new InvoiceSaveSelection(false, [0], [0], [], [], false, false, true, false);
+        $this->customer_id_email = new InvoiceSaveSelection(false, [0], [0], [1], [], false, false, true, false);
         $this->delivery_note_text = new InvoiceSaveSelection(false, [0], [0], [], [], false, true, false, false);
         $this->invoice_items = new InvoiceSaveSelection(false, [66], [13], [], [], true, false, false, false);
         $this->item_description_quantity = new InvoiceSaveSelection(false, [0], [5], [], [], true, false, false, false);
         $this->item_quantity = new InvoiceSaveSelection(false, [0], [4], [], [], true, false, false, false);
+        $this->number_customer_email = new InvoiceSaveSelection(false, [64], [0], [1], [], false, false, false, false);
         $this->number_customer_id = new InvoiceSaveSelection(false, [64], [0], [], [], false, false, true, false);
         $this->number_items = new InvoiceSaveSelection(false, [64], [13], [], [], true, false, false, false);
         $this->number_recipients_email = new InvoiceSaveSelection(false, [64], [0], [], [1], false, false, false, false);

@@ -208,12 +208,13 @@ class PendingCustomers
 	/** METHODS */
 	/** Validate at each occurrence before coalescing equal assignments to a stored row. */
 	public function merge_fields(AuthoredCustomer $customer, WriterOccurrence $route, InvoiceSaveSelection $selection,
-		bool $recipient = false): void
+		bool $recipient = false): bool
 	{
 		$customer->orm_check_id($route->path . "." . $route->identity);
 		$id int = $customer->Id;
 		if ($id < 1 || $id > OrmIdentity::MAX_ID) { throw new Exception("Invalid Id at " . $route->path); }
-		foreach (CustomerWriteFields::supplied($customer, $selection, $recipient) as $field => $entry)
+		$fields = CustomerWriteFields::supplied($customer, $selection, $recipient);
+		foreach ($fields as $field => $entry)
 		{
 			$rule = $route->fields[$field];
 			resolved_text_binding($rule, $entry->value);
@@ -225,6 +226,7 @@ class PendingCustomers
 			$group->rows[$id] = $entry;
 			if (!hash_contains($this->root_ids, $id)) { $this->lock_ids[$id] = true; }
 		}
+		return count($fields) > 0;
 	}
 
 	/** Keep one membership check per owner and target, independently of target-row deduplication. */
@@ -592,12 +594,21 @@ function remove_recipient_links(mysqli $db, vector<string> $pairs): void
 	if ($db->errno !== 0) { throw new Exception("Remove invoice recipients: " . $db->error); }
 }
 
-function lock_edit_invoices(mysqli $db, vector<string> $owners, string $operation): void
+/** Lock the batch and optionally read the stored reference alongside each invoice identity. */
+function lock_edit_invoices(mysqli $db, vector<string> $owners, string $operation, bool $with_customer = false): mysqli_result
 {
-	$query = $db->query("SELECT Id FROM " . mysql_identifier(InvoiceWriteModel::get()->invoice->table) . " WHERE Id IN (" . implode(",", $owners) . ") ORDER BY Id FOR UPDATE");
+	$model = InvoiceWriteModel::get();
+	$key = mysql_identifier($model->invoice->identity);
+	$table = mysql_identifier($model->invoice->table);
+	$columns = $key;
+	if ($with_customer) {
+		$columns .= "," . mysql_identifier($model->customer_reference->reference_column);
+	}
+	$query = $db->query("SELECT $columns FROM $table WHERE $key IN (" . implode(",", $owners) . ") ORDER BY $key FOR UPDATE");
 	if ($db->errno !== 0) { throw new Exception($db->error); }
 	$locked mysqli_result = $query;
 	if ($locked->num_rows !== count($owners)) { throw new Exception("Unknown invoice in $operation"); }
+	return $locked;
 }
 
 /** Remove only stored members absent from explicitly replaced owned collections. */
@@ -701,7 +712,7 @@ function reconcile_recipients(mysqli $db, WriterOccurrence $relation, hash<Recip
 
 /** Merge supplied fields and reconcile the requested collection memberships. */
 function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice> $records, AppData $edits,
-	bool $replace_items, bool $replace_recipients, InvoiceSaveSelection $selection): void
+	bool $replace_items, bool $replace_recipients, InvoiceSaveSelection $selection, hash<int,int> &$expected_customers): void
 {
 	$db = $statements->db();
 	$model = InvoiceWriteModel::get();
@@ -710,7 +721,20 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 		$id int = $record->Id;
 		$owners[] = (string)$id;
 	}
-	lock_edit_invoices($db, $owners, "App.Invoices merge");
+	$check_customers = count($expected_customers) > 0;
+	$locked = lock_edit_invoices($db, $owners, "App.Invoices merge", $check_customers);
+	if ($check_customers)
+	{
+		for ($i = 0; $i < $locked->num_rows; $i += 1)
+		{
+			$row = $locked->fetch_row();
+			$owner int = $row[0];
+			if (hash_contains($expected_customers, $owner)
+				&& ($row[1] === null || (int)$row[1] !== $expected_customers[$owner])) {
+				throw new Exception("Stored reference mismatch at " . $model->customer_reference->path);
+			}
+		}
+	}
 	$replace_owners vector<string> = [];
 	$membership hash<RecipientMembership,int> = [];
 	$kept hash<int,int> = [];
@@ -1158,6 +1182,7 @@ class OrmTransaction {
 			$invoices = $data->Invoices;
 			$graph = $data->graph;
 			$existing vector<AuthoredInvoice> = [];
+			$expected_customers hash<int,int> = [];
 			$seen hash<bool,int> = [];
 			$customers ?PendingCustomers = null;
 			if ($graph !== null) {
@@ -1184,7 +1209,10 @@ class OrmTransaction {
 					if ($selection->customer_scalars && $reference !== null && $reference->Id !== null)
 					{
 						if ($customers === null) { $customers = PendingCustomers::begin($tx); }
-						$customers->merge_fields($reference, InvoiceWriteModel::get()->customer_reference, $selection);
+						$has_fields = $customers->merge_fields($reference, InvoiceWriteModel::get()->customer_reference, $selection);
+						if ($has_fields && $id !== null && !($selection->customer_id && $record->orm_has("Customer"))) {
+							$expected_customers[(int)$id] = (int)$reference->Id;
+						}
 					}
 					if ($id === null)
 					{
@@ -1213,11 +1241,15 @@ class OrmTransaction {
 			foreach ($existing as $record) {
 				$batch_records[] = $record;
 				if (count($batch_records) === 500) {
-					merge_invoice_batch($statements, $batch_records, $merge, $replace_items, $replace_recipients, $selection);
+					merge_invoice_batch($statements, $batch_records, $merge, $replace_items, $replace_recipients,
+						$selection, $expected_customers);
 					$batch_records = [];
 				}
 			}
-			if (count($batch_records) > 0) { merge_invoice_batch($statements, $batch_records, $merge, $replace_items, $replace_recipients, $selection); }
+			if (count($batch_records) > 0) {
+				merge_invoice_batch($statements, $batch_records, $merge, $replace_items, $replace_recipients,
+					$selection, $expected_customers);
+			}
 			if ($customers !== null) {
 				$customers->write($statements, $invoices, $merge, $data);
 			}

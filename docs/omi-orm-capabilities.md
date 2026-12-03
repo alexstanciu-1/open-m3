@@ -22,7 +22,7 @@ Source audit, 2 December 2026. The baseline is the ordinary PHP Omi-frame writer
 | 🟢 | Group saves and deletes on a connection | [`q_transaction`][qt] wraps a callback in database transaction management. | Grouped operations commit together. A failed operation poisons the same-connection group even if caught. Separate connections have independent outcomes. [Transaction registry][tx] · [DB tests][tests] |
 | 🟡 | Nested transaction modes | [MySQL storage][nest] tracks parent transactions and optionally emits a savepoint. | Same-connection nesting joins the outer transaction by design. There is no inner savepoint recovery mode. [Transaction registry][tx] |
 
-An existing invoice keeps its singular customer reference when the caller omits it. A supplied customer ID is validated and locked in the transaction. Explicit null clears the reference. The MariaDB regression exercises both `Invoices.CustomerId` and the regenerated `Bills.BuyerKey` mapping. [Save dispatch][mw] · [DB regression fixtures][tests]
+An existing invoice keeps its singular customer reference when the caller omits it. When a save edits a customer scalar through an existing invoice, the invoice lock verifies the stored reference. A mismatch fails the transaction. Selecting both `Customer.Id` and `Customer.Email` and calling `set_Customer(B)` reassigns the invoice and edits B in one save. A supplied customer ID is validated and locked in the transaction. Explicit null clears the reference. The MariaDB regression exercises both `Invoices.CustomerId` and the regenerated `Bills.BuyerKey` mapping. [Save dispatch][mw] · [DB regression fixtures][tests]
 
 ## Model mapping and schema
 

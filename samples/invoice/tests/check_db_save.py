@@ -657,6 +657,36 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
                 assert query("SELECT COUNT(*) FROM Invoices WHERE CustomerName='identity guard batch' "
                              "AND Number='original'") == ["499"]
                 query("DELETE FROM Invoices WHERE CustomerName='identity guard batch'")
+            command = [work / "native/program", socket, "--customer-target", str(first), other]
+            query(f"INSERT INTO {invoices} (Number,CustomerName) "
+                  "SELECT 'original','scalar reference batch' FROM seq_1_to_500")
+            fixture = f"FROM {invoices} WHERE CustomerName='scalar reference batch'"
+            prior_ids = query(f"SELECT Id {fixture} ORDER BY Id")
+            assert len(prior_ids) == 500
+            for mode in ("mismatch", "implicit"):
+                result = subprocess.run([*command, mode, ",".join(prior_ids) if mode == "mismatch" else ""],
+                                        text=True, capture_output=True)
+                assert result.returncode and "Stored reference mismatch at App.Invoices.Customer" in result.stdout, result
+                assert query(f"SELECT COUNT(*) {fixture} AND Number='original'") == ["500"]
+                assert set(query(pair)) == {f"{first}\tShared first\t{customer}", f"{second}\tShared second\t{customer}"}
+                assert query(f"SELECT * FROM {customers} ORDER BY Id") == saved_customers
+            null_target = [work / "native/program", socket, "--customer-target", prior_ids[0], other]
+            failed = subprocess.run([*null_target, "mismatch", ""], text=True, capture_output=True)
+            assert failed.returncode and "Stored reference mismatch at App.Invoices.Customer" in failed.stdout, failed
+            assert query(f"SELECT COUNT(*) {fixture} AND Number='original' AND {reference} IS NULL") == ["500"]
+            query(f"DELETE {fixture}")
+
+            unaffected = f"SELECT * FROM {customers} WHERE Id<>{other} ORDER BY Id"
+            before_others = query(unaffected)
+            other_fields = f"SELECT Id,Name,TaxId FROM {customers} WHERE Id={other}"
+            before_fields = query(other_fields)
+            subprocess.run([*command, "assign", ""], check=True)
+            assert query(f"SELECT Email FROM {customers} WHERE Id={other}") == ["reassigned@example.test"]
+            assert query(other_fields) == before_fields and query(unaffected) == before_others
+            assert set(query(pair)) == {f"{first}\tShared first\t{other}", f"{second}\tShared second\t{customer}"}
+            assert query(links) == before_links
+            saved_customers = query(f"SELECT * FROM {customers} ORDER BY Id")
+            print(f"Verified stored {reference}, rollback across invoice batches and explicit reassignment with Email.")
             selected("assign", other, other)
             selected("omit", customer, other)
             selected("unsaved", customer, other, "Expected an existing Id at App.Invoices.Customer.Id")

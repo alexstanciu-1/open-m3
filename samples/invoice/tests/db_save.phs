@@ -757,6 +757,38 @@ function save_recipient_email(mysqli $db, int $first, int $second, int $target, 
 	}
 }
 
+/** Save related scalars with an optional explicit reassignment after any preceding invoice edits. */
+function save_customer_target(mysqli $db, int $owner, int $target, string $mode, string $prior_ids): void
+{
+	$app = new AuthoredApp();
+	if ($prior_ids !== "")
+	{
+		foreach (explode(",", $prior_ids) as $key) {
+			$prior = new AuthoredInvoice();
+			$prior->Id = (int)$key;
+			$prior->set_Number("rollback batch");
+			$app->Invoices[] = $prior;
+		}
+	}
+	$invoice = new AuthoredInvoice();
+	$invoice->Id = $owner;
+	$invoice->set_Number("excluded on reassignment");
+	$customer = new AuthoredCustomer();
+	$customer->Id = $target;
+	$customer->set_Email("reassigned@example.test");
+	$customer->set_Name("excluded");
+	if ($mode === "implicit") {
+		$invoice->Customer = $customer;
+	}
+	else {
+		$invoice->set_Customer($customer);
+	}
+	$app->Invoices[] = $invoice;
+	$selectors = InvoiceWriteModel::get()->selectors;
+	$selection = $mode === "mismatch" ? $selectors->number_customer_email : $selectors->customer_id_email;
+	Orm::db_save($db, $app, Orm::MERGE, $selection);
+}
+
 /** Reassign a reference or reject a changed customer identity after the first invoice batch. */
 function selected_customer_save(mysqli $db, int $owner, int $sibling, int $target, string $mode): void
 {
@@ -993,6 +1025,10 @@ try {
 	}
 	if (count($args) === 7 && $args[2] === "--recipient-email") {
 		save_recipient_email($db, (int)$args[3], (int)$args[4], (int)$args[5], $args[6] === "missing");
+		return 0;
+	}
+	if (count($args) === 7 && $args[2] === "--customer-target") {
+		save_customer_target($db, (int)$args[3], (int)$args[4], $args[5], $args[6]);
 		return 0;
 	}
 	if (count($args) === 6 && $args[2] === "--selected-customer-email") {
