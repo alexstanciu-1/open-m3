@@ -97,6 +97,7 @@ class PendingAuthoredItems {
 class AuthoredItemInserts {
 	/** PROPERTIES */
 	private InvoiceSaveSelection $selection;
+	private ?InvoiceSaveSelection $create_selection;
 	private vector<string> $selected_columns;
 	private DatabaseTransaction $transaction;
 	private PendingAuthoredItems $pending;
@@ -116,8 +117,16 @@ class AuthoredItemInserts {
 	}
 
 	/** METHODS */
+	/** Prepare the insert mask once and validate extra required inputs before claiming the item. */
 	public function add(SaveStatements $statements, int $owner, AuthoredInvoiceItem $record): void
 	{
+		if (!$this->selection->unrestricted && count($this->pending->records) === 0) {
+			$this->create_selection = InvoiceItemWriteFields::expanded_insert_selection(
+				$this->selection, InvoiceWriteModel::get()->item_scalars);
+		}
+		if ($this->create_selection !== null) {
+			InvoiceItemWriteFields::check_create_inputs($record, $this->selection, $this->create_selection);
+		}
 		if (!$record->orm_claim_insert()) { throw new Exception("Expected distinct new items at App.Invoices.Items"); }
 		$pending = $this->pending;
 		if (count($pending->records) === 0) {
@@ -134,10 +143,14 @@ class AuthoredItemInserts {
 		if ($rows === 0) { return; }
 		$model = InvoiceWriteModel::get();
 		$columns = $model->item_columns;
-		if (!$this->selection->unrestricted)
+		$selection = $this->selection;
+		if ($this->create_selection !== null) {
+			$selection = $this->create_selection;
+		}
+		if (!$selection->unrestricted)
 		{
 			if (count($this->selected_columns) === 0) {
-				$this->selected_columns = InvoiceItemWriteFields::insert_columns($model->item, $this->selection);
+				$this->selected_columns = InvoiceItemWriteFields::insert_columns($model->item, $selection);
 			}
 			$columns = $this->selected_columns;
 		}
@@ -148,14 +161,14 @@ class AuthoredItemInserts {
 		{
 			$record = $this->pending->records[count($this->pending->records) - 1];
 			$this->batch->values[] = $this->owners[0];
-			InvoiceItemWriteFields::bind_authored($record, $model->item_scalars, $this->batch, $this->selection);
+			InvoiceItemWriteFields::bind_authored($record, $model->item_scalars, $this->batch, $selection);
 			$types = "i" . str_repeat("s", count($columns) - 1);
 			if (!db_execute($stmt, $types, $this->batch->values)) {
 				throw new Exception("Insert authored items: " . $stmt->error);
 			}
 		}
 		else {
-			$batch = InvoiceItemWriteFields::bulk($this->pending, $this->owners, $model->item_scalars, $this->selection);
+			$batch = InvoiceItemWriteFields::bulk($this->pending, $this->owners, $model->item_scalars, $selection);
 			if (!$stmt->execute_batch($batch)) {
 				throw new Exception("Insert authored items: " . $stmt->error);
 			}
@@ -663,7 +676,7 @@ function insert_invoice_graph(SaveStatements $statements, vector<InvoiceData> $i
 		$source = $invoice->source;
 		if ($source !== null) {
 			foreach ($source->Items as $line) {
-				$line->orm_check_id("App.Invoices.Items.Id");
+				$line->orm_check_write_id("App.Invoices.Items.Id");
 				if ($line->Id !== null) { throw new Exception("Expected a new item at App.Invoices.Items"); }
 				$authored_items->add($statements, $id, $line);
 			}
@@ -947,7 +960,7 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 				}
 			}
 			foreach ($record->Items as $line) {
-				$line->orm_check_id("App.Invoices.Items.Id");
+				$line->orm_check_write_id("App.Invoices.Items.Id");
 				$line_id = $line->Id;
 				if ($line_id !== null) {
 					InvoiceItemWriteFields::check_owner($line, $id);
@@ -1186,6 +1199,18 @@ function invoice_save_command(AppRoot $input): AppData
 class Orm {
 	public const string MERGE = "merge";
 	public const string REPLACE = "replace";
+
+	/** Require an unsaved item whenever this object participates in a save. */
+	public static function create_only(AuthoredInvoiceItem $item): void
+	{
+		$item->orm_set_expected_identity(false);
+	}
+
+	/** Require an existing item owned by the invoice. */
+	public static function update_only(AuthoredInvoiceItem $item): void
+	{
+		$item->orm_set_expected_identity(true);
+	}
 
 	public static function db_delete(mysqli $connection, Schema $schema, string $collection, vector<int> $ids): void
 	{

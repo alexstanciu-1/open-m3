@@ -120,6 +120,25 @@ class InvoiceItemWriteFields {
         }
         return $columns;
     }
+    public static function expanded_insert_selection(InvoiceSaveSelection $selection, InvoiceItemResolvedScalars $fields): ?InvoiceSaveSelection {
+        $words vector<int> = [];
+        $changed = false;
+        $bits = $selection->word(true, 0);
+        if ($fields->Description->required) { $bits = $bits | 1; }
+        if ($fields->Quantity->required) { $bits = $bits | 4; }
+        if ($fields->UnitPrice->required) { $bits = $bits | 8; }
+        if ($bits !== $selection->word(true, 0)) { $changed = true; }
+        $words[] = $bits;
+        if (!$changed) { return null; }
+        return new InvoiceSaveSelection(false, [], $words, [], [], true);
+    }
+    public static function check_create_inputs(AuthoredInvoiceItem $source, InvoiceSaveSelection $selection, InvoiceSaveSelection $expanded): void {
+        $supplied = $source->orm_create_requested() ? $source->orm_bits(0) : 0;
+        $missing = $expanded->word(true, 0) & ~($selection->word(true, 0) | $supplied);
+        if (($missing & 1) !== 0) { throw new Exception('Missing App.Invoices.Items.Description'); }
+        if (($missing & 4) !== 0) { throw new Exception('Missing App.Invoices.Items.Quantity'); }
+        if (($missing & 8) !== 0) { throw new Exception('Missing App.Invoices.Items.UnitPrice'); }
+    }
     public static function check_owner(AuthoredInvoiceItem $source, int $owner): void {
         if ((int)$source->InvoiceId !== 0 && (int)$source->InvoiceId !== $owner) { throw new Exception('Incorrect owner at App.Invoices.Items.InvoiceId'); }
     }
@@ -309,6 +328,7 @@ class InvoiceSaveSelectors {
     public readonly InvoiceSaveSelection $delivery_note_text;
     public readonly InvoiceSaveSelection $invoice_items;
     public readonly InvoiceSaveSelection $item_description_quantity;
+    public readonly InvoiceSaveSelection $item_id_quantity;
     public readonly InvoiceSaveSelection $item_quantity;
     public readonly InvoiceSaveSelection $number_customer_email;
     public readonly InvoiceSaveSelection $number_customer_id;
@@ -327,6 +347,7 @@ class InvoiceSaveSelectors {
         $this->delivery_note_text = new InvoiceSaveSelection(false, [0], [0], [], [], false, true, false, false);
         $this->invoice_items = new InvoiceSaveSelection(false, [66], [13], [], [], true, false, false, false);
         $this->item_description_quantity = new InvoiceSaveSelection(false, [0], [5], [], [], true, false, false, false);
+        $this->item_id_quantity = new InvoiceSaveSelection(false, [0], [4], [], [], true, false, false, false);
         $this->item_quantity = new InvoiceSaveSelection(false, [0], [4], [], [], true, false, false, false);
         $this->number_customer_email = new InvoiceSaveSelection(false, [64], [0], [1], [], false, false, false, false);
         $this->number_customer_id = new InvoiceSaveSelection(false, [64], [0], [], [], false, false, true, false);

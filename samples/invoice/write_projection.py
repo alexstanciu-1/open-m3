@@ -125,6 +125,26 @@ def binders(namespace, invoice, models):
                              f"            resolved_text_binding($occurrence->fields[{literal(key)}], null);", "        }"])
             code.extend(["        return $columns;", "    }"])
         if owner_key:
+            code.extend([f"    public static function expanded_insert_selection(InvoiceSaveSelection $selection, {name}ResolvedScalars $fields): ?InvoiceSaveSelection {{",
+                         "        $words vector<int> = [];", "        $changed = false;"])
+            for word in range((len(slots) + 15) // 16):
+                code.append(f"        $bits = $selection->word(true, {word});")
+                for key in fields:
+                    slot_word, bit = divmod(slots[key], 16)
+                    if slot_word == word:
+                        code.append(f"        if ($fields->{key}->required) {{ $bits = $bits | {1 << bit}; }}")
+                code.append(f"        if ($bits !== $selection->word(true, {word})) {{ $changed = true; }}")
+                code.append("        $words[] = $bits;")
+            code.extend(["        if (!$changed) { return null; }", "        return new InvoiceSaveSelection(false, [], $words, [], [], true);", "    }",
+                         f"    public static function check_create_inputs(Authored{name} $source, InvoiceSaveSelection $selection, InvoiceSaveSelection $expanded): void {{"])
+            for word in sorted({slots[key] // 16 for key in fields}):
+                code.append(f"        $supplied = $source->orm_create_requested() ? $source->orm_bits({word}) : 0;")
+                code.append(f"        $missing = $expanded->word(true, {word}) & ~($selection->word(true, {word}) | $supplied);")
+                for key in fields:
+                    slot_word, bit = divmod(slots[key], 16)
+                    if slot_word == word:
+                        code.append(f"        if (($missing & {1 << bit}) !== 0) {{ throw new Exception('Missing App.Invoices.Items.{key}'); }}")
+            code.append("    }")
             location = "App.Invoices.Items." + owner_key
             guard = f"        if ((int)$source->{owner_key} !== 0) {{ throw new Exception('Expected an unassigned owner at {location}'); }}"
             code.extend([f"    public static function check_owner(Authored{name} $source, int $owner): void {{",

@@ -457,6 +457,25 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         query(f"DELETE FROM InvoiceItems WHERE InvoiceId={mixed_id}")
         query(f"DELETE FROM Invoices WHERE Id={mixed_id}")
         print("Verified selected item update and inserts, sibling preservation, storage default, IDs and rollback.")
+        for mode in ("commit", "retry"):
+            root, = query("INSERT INTO Invoices (Number) VALUES ('Item intent') RETURNING Id")
+            edit, sibling = query(f"INSERT INTO InvoiceItems (InvoiceId,Description,Quantity) VALUES "
+                                  f"({root},'Original',1),({root},'Sibling',2) RETURNING Id")
+            command = [work / "native/program", socket, "--item-intent", root, edit]
+            before = invoice_rows()
+            for invalid, message in [("identified-create", "Create-only requires a missing Id at App.Invoices.Items.Id"),
+                                     ("missing-description", "Missing App.Invoices.Items.Description")]:
+                failed = subprocess.run([*command, invalid], cwd=work, capture_output=True, text=True)
+                assert failed.returncode and message in failed.stdout, failed
+                assert invoice_rows() == before
+            saved = subprocess.run([*command, mode], cwd=work, capture_output=True, text=True)
+            assert saved.returncode == 0, saved
+            created = saved.stdout.strip()
+            assert query(f"SELECT Id,Description,Quantity,UnitPrice FROM InvoiceItems WHERE InvoiceId={root} ORDER BY Id") == [
+                f"{edit}\tOriginal\t7.0000\tNULL", f"{sibling}\tSibling\t2.0000\tNULL", f"{created}\tCreated item\t4.0000\tNULL"]
+            query(f"DELETE FROM InvoiceItems WHERE InvoiceId={root}")
+            query(f"DELETE FROM Invoices WHERE Id={root}")
+        print("Verified selected create-only and update-only items, rollback, null Id and same-object retry.")
         for mode, count in [("commit", 2), ("retry", 500)]:
             root, = query("INSERT INTO Invoices (Number,CustomerName) VALUES ('Root original','Existing') RETURNING Id")
             edit, sibling = query(f"INSERT INTO InvoiceItems (InvoiceId,Description,Quantity) VALUES "

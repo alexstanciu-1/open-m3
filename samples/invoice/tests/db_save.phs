@@ -477,6 +477,59 @@ function save_selected_roots(mysqli $db, int $id, int $item_id, string $mode): v
 	}
 }
 
+/** Save explicitly marked items and retry the same graph after a missing update identity. */
+function save_item_intents(mysqli $db, int $id, int $item_id, string $test): void
+{
+	$app = new AuthoredApp();
+	$invoice = new AuthoredInvoice();
+	$invoice->Id = $id;
+	$app->Invoices[] = $invoice;
+	$new = new AuthoredInvoiceItem();
+	Orm::create_only($new);
+	if ($test !== "missing-description") {
+		$new->set_Description("Created item");
+	}
+	$new->set_Quantity(4.0);
+	$new->set_UnitPrice(99.0);
+	$edit = new AuthoredInvoiceItem();
+	Orm::update_only($edit);
+	$edit->set_Description("Unselected edit");
+	$edit->set_Quantity(7.0);
+	$invoice->Items = [$new, $edit];
+	$selection = InvoiceWriteModel::get()->selectors->item_id_quantity;
+	if ($test === "retry")
+	{
+		try
+		{
+			q_transaction($db, function(OrmTransaction $tx) use ($id, $app, $selection): void {
+				$prior = new AppData();
+				$prior->set_invoice_number($id, "Should roll back");
+				$tx->db_save($prior);
+				$tx->db_save($app, Orm::MERGE, $selection);
+			});
+			throw new Exception("Expected a missing update-only Id");
+		}
+		catch (Exception $error) {
+			if ($error->get_message() !== "Missing App.Invoices.Items.Id") { throw $error; }
+		}
+		if ($new->Id !== null) {
+			throw new Exception("Published rolled-back item Id");
+		}
+		$result mysqli_result = $db->query("SELECT COUNT(*) FROM Invoices WHERE Id=$id AND Number='Item intent'"
+			. " AND (SELECT COUNT(*) FROM InvoiceItems WHERE InvoiceId=$id)=2"
+			. " AND EXISTS (SELECT Id FROM InvoiceItems WHERE Id=$item_id AND InvoiceId=$id AND Quantity=1)");
+		if ((int)$result->fetch_row()[0] !== 1) {
+			throw new Exception("Invoice or items changed after rollback");
+		}
+	}
+	$edit->Id = $item_id;
+	if ($test === "identified-create") {
+		$new->Id = $item_id;
+	}
+	Orm::db_save($db, $app, Orm::MERGE, $selection);
+	echo (string)$new->Id, "\n";
+}
+
 /** Merge an identified item and unsaved siblings using one prepared selection. */
 function save_selected_mixed(mysqli $db, int $id, int $item_id, string $test): void
 {
@@ -1111,6 +1164,10 @@ try {
 	}
 	if (count($args) === 6 && $args[2] === "--selected-roots") {
 		save_selected_roots($db, (int)$args[3], (int)$args[4], $args[5]);
+		return 0;
+	}
+	if (count($args) === 6 && $args[2] === "--item-intent") {
+		save_item_intents($db, (int)$args[3], (int)$args[4], $args[5]);
 		return 0;
 	}
 	if (count($args) === 6 && $args[2] === "--selected-mixed") {
