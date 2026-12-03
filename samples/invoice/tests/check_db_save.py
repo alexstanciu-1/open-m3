@@ -41,6 +41,22 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         rejected = subprocess.run([sys.executable, sample / "refresh_writer.py", Path(sys.argv[4]).resolve(), compiler,
                                    "--selectors", invalid, "--output", invalid_output], capture_output=True, text=True)
         assert rejected.returncode and "App.Invoices.Items.Quanity" in rejected.stderr and not invalid_output.exists()
+        # Both selectors must use the same prepared invoice occurrence, including the nested item mask.
+        sys.path.insert(0, str(sample))
+        from save_selectors import compile_selection
+        definitions = [json.loads(path.read_text()) for path in (sample / "model").glob("*.json")]
+        types = {model["name"]: model for model in definitions}
+        probe = work / "app-selector.phs"
+        probe.write_text("return App::{Invoices.{Id,Number,Items.{*}}};")
+        assert compile_selection(compiler, probe, types["App"], types) == compile_selection(
+            compiler, sample / "src/selectors/number_items.phs", types["App"], types)
+        probe.write_text("return App::{Customers.{Eamil}};")
+        try:
+            compile_selection(compiler, probe, types["App"], types)
+        except ValueError as error:
+            assert "App.Customers.Eamil" in str(error), error
+        else:
+            raise AssertionError("Accepted a misspelled field on the root customer occurrence")
         route_models = work / "route-models"
         shutil.copytree(sample / "src/model", route_models)
         root = route_models / "app.model"
@@ -1085,6 +1101,25 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
                 else:
                     assert query(f"SELECT * FROM {customers} ORDER BY Id") == before
             print(f"Verified shared Customer write intents, one insert, batched {reference} assignment and missing-Id retry.")
+            root_a, root_b = query(f"INSERT INTO {customers} (Name,Email) VALUES ('Root A','original'),"
+                                   "('Root B','original') RETURNING Id")
+            original_parents = query(f"SELECT * FROM {invoices} ORDER BY Id")
+            for mode in ("commit", "retry"):
+                query(f"UPDATE {customers} SET Email='original' WHERE Id IN ({root_a},{root_b})")
+                run = subprocess.run([work / "native/program", socket, "--root-emails", root_a, root_b, owners[0], mode],
+                                     capture_output=True, text=True)
+                assert run.returncode == 0, run
+                statements = query(f"SELECT argument FROM mysql.general_log WHERE thread_id={int(run.stdout)} "
+                                   "AND command_type IN ('Query','Execute') ORDER BY event_time")
+                assert sum(sql.upper() == "ROLLBACK" for sql in statements) == int(mode == "retry"), statements
+                writes = [sql for sql in statements if sql.startswith(("INSERT ", "UPDATE ", "DELETE "))]
+                assert len(writes) == (2 if mode == "retry" else 1), writes
+                assert all(sql.startswith(f"UPDATE `{customers}` SET `Email` = CASE") for sql in writes), writes
+                assert writes[-1].count("WHEN ") == 2, writes
+                assert query(f"SELECT Name,Email FROM {customers} WHERE Id IN ({root_a},{root_b}) ORDER BY Id") == [
+                    "Root A\tfirst@example.test", "Root B\tsecond@example.test"]
+                assert query(f"SELECT * FROM {invoices} ORDER BY Id") == original_parents
+            print(f"Verified App.Customers email mask, one batched UPDATE on {customers}, invoice exclusion and same-graph retry.")
             query("SET GLOBAL general_log=OFF")
             print(f"Verified A-to-C replacement on {junction}, untouched B links, rollback and same-object retry.")
 

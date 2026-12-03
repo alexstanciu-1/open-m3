@@ -106,11 +106,11 @@ def binders(namespace, invoice, models):
             code.append("        " + bind)
         code.append("    }")
         if name == scalar_type(invoice["properties"]["Customer"]):
-            code.extend(["    public static function create_fields(WriterOccurrence $route, InvoiceSaveSelection $selection, bool $recipient): vector<string> {",
+            code.extend(["    public static function create_fields(WriterOccurrence $route, SaveFieldMask $mask): vector<string> {",
                          "        $names vector<string> = [];"])
             for key in fields:
                 word, bit = divmod(slots[key], 16)
-                code.extend([f"        if (($selection->customer_word({word}, $recipient) & {1 << bit}) !== 0) {{",
+                code.extend([f"        if (($mask->word({word}) & {1 << bit}) !== 0) {{",
                              f"            $names[] = {literal(key)};", "        } else {",
                              f"            resolved_text_binding($route->fields[{literal(key)}], null);", "        }"])
             code.extend(["        return $names;", "    }"])
@@ -167,11 +167,11 @@ def binders(namespace, invoice, models):
             code.append(guard)
         code.extend(f"        $this->{k} = {source_value(k, p)};" for k, p in fields.items())
         customer = name == scalar_type(invoice["properties"]["Customer"])
-        mask_args = ", InvoiceSaveSelection $selection" + (", bool $recipient" if customer else ", bool $item")
+        mask_args = ", SaveFieldMask $mask" if customer else ", InvoiceSaveSelection $selection, bool $item"
         code.extend(["    }", f"    public static function supplied(Authored{name} $source{mask_args}): hash<ItemFieldValue,string> {{",
                      "        $fields hash<ItemFieldValue,string> = [];"])
         for word in sorted({slots[key] // 16 for key in fields}):
-            mask = f"$selection->customer_word({word}, $recipient)" if customer else f"$selection->word($item, {word})"
+            mask = f"$mask->word({word})" if customer else f"$selection->word($item, {word})"
             code.append(f"        $bits{word} = $source->orm_bits({word}) & {mask};")
         for k, prop in fields.items():
             word, bit = divmod(slots[k], 16)

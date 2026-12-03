@@ -231,13 +231,12 @@ class PendingCustomers
 
 	/** METHODS */
 	/** Validate at each occurrence before coalescing equal assignments to a stored row. */
-	public function merge_fields(AuthoredCustomer $customer, WriterOccurrence $route, InvoiceSaveSelection $selection,
-		bool $recipient = false): bool
+	public function merge_fields(AuthoredCustomer $customer, WriterOccurrence $route, SaveFieldMask $mask): bool
 	{
 		$customer->orm_check_write_id($route->path . "." . $route->identity);
 		$id int = $customer->Id;
 		if ($id < 1 || $id > OrmIdentity::MAX_ID) { throw new Exception("Invalid Id at " . $route->path); }
-		$fields = CustomerWriteFields::supplied($customer, $selection, $recipient);
+		$fields = CustomerWriteFields::supplied($customer, $mask);
 		foreach ($fields as $field => $entry)
 		{
 			$rule = $route->fields[$field];
@@ -265,7 +264,7 @@ class PendingCustomers
 				if ($selection->recipients_id) { continue; }
 				throw new Exception("Missing " . $route->path . "." . $route->identity);
 			}
-			$this->merge_fields($customer, $route, $selection, true);
+			$this->merge_fields($customer, $route, $selection->recipient_fields);
 			$id int = $customer->Id;
 			if (!$selection->recipients_id && !hash_contains($seen, $id)) {
 				$this->recipient_pairs[] = "(" . (string)$owner . "," . (string)$id . ")";
@@ -427,18 +426,21 @@ class PendingCustomers
 		{
 			$end = $begin + 500;
 			if ($end > $count) { $end = $count; }
+			$root = hash_contains($this->roots, $begin);
 			$reference = hash_contains($this->references, $begin);
 			$recipient = hash_contains($this->recipient_links, $begin);
-			if (!$selection->unrestricted && $selection->customer_scalars && $selection->recipient_scalars)
+			if (!$selection->unrestricted && (($selection->root_fields->selected && $selection->invoices)
+				|| ($selection->customer_scalars && $selection->recipient_scalars)))
 			{
 				for ($slot = $begin + 1; $slot < $end; $slot += 1) {
-					if ($reference !== hash_contains($this->references, $slot) || $recipient !== hash_contains($this->recipient_links, $slot)) {
+					if ($root !== hash_contains($this->roots, $slot) || $reference !== hash_contains($this->references, $slot)
+						|| $recipient !== hash_contains($this->recipient_links, $slot)) {
 						$end = $slot;
 						break;
 					}
 				}
 			}
-			$this->insert_customer_batch($statements, $model, $selection, $begin, $end, $reference, $recipient);
+			$this->insert_customer_batch($statements, $model, $selection, $begin, $end, $root, $reference, $recipient);
 			$begin = $end;
 		}
 		foreach ($this->recipient_links as $customer_slot => $links) {
@@ -457,7 +459,7 @@ class PendingCustomers
 
 	/** Insert one contiguous group with the same selected columns, keeping returned IDs in input order. */
 	private function insert_customer_batch(SaveStatements $statements, InvoiceWriteModel $model,
-		InvoiceSaveSelection $selection, int $begin, int $end, bool $reference, bool $recipient): void
+		InvoiceSaveSelection $selection, int $begin, int $end, bool $root, bool $reference, bool $recipient): void
 	{
 		$rules hash<WriterField,string> = [];
 		$columns vector<string> = [];
@@ -466,21 +468,16 @@ class PendingCustomers
 		}
 		else
 		{
-			$occurrences vector<WriterOccurrence> = [];
-			if ($reference) { $occurrences[] = $model->customer_reference; }
-			if ($recipient) { $occurrences[] = $model->recipients; }
+			if ($root) { self::select_create_rules($model->customers, $selection->root_fields, $rules); }
+			if ($reference) { self::select_create_rules($model->customer_reference, $selection->reference_fields, $rules); }
+			if ($recipient) { self::select_create_rules($model->recipients, $selection->recipient_fields, $rules); }
 			$columns[] = mysql_identifier($model->customers->identity);
-			foreach ($occurrences as $occurrence)
-			{
-				foreach (CustomerWriteFields::create_fields($occurrence, $selection, $occurrence->junction !== "") as $name)
-				{
-					$rule = $occurrence->fields[$name];
-					if (!hash_contains($rules, $name) || $rule->required) { $rules[$name] = $rule; }
-				}
-			}
 			foreach ($rules as $name => $rule) { $columns[] = mysql_identifier($name); }
 		}
-		$input_selection = ($reference && $recipient) ? $model->selectors->all : $selection;
+		$mask = $root ? $selection->root_fields : ($reference ? $selection->reference_fields : $selection->recipient_fields);
+		if (($root && ($reference || $recipient)) || ($reference && $recipient)) {
+			$mask = $model->selectors->all->root_fields;
+		}
 		$batch = new InvoiceInsertBatch($model->customers->table, $columns);
 		for ($slot = $begin; $slot < $end; $slot += 1)
 		{
@@ -502,7 +499,7 @@ class PendingCustomers
 			}
 			else
 			{
-				$supplied = CustomerWriteFields::supplied($customer, $input_selection, $recipient);
+				$supplied = CustomerWriteFields::supplied($customer, $mask);
 				foreach ($rules as $field => $rule) {
 					$value ?string = null;
 					if (hash_contains($supplied, $field)) { $value = $supplied[$field]->value; }
@@ -595,6 +592,15 @@ class PendingCustomers
 	}
 
 	/** STATIC METHODS */
+	/** Combine selected insert columns while retaining each occurrence's required rules. */
+	private static function select_create_rules(WriterOccurrence $route, SaveFieldMask $mask, hash<WriterField,string> &$rules): void
+	{
+		foreach (CustomerWriteFields::create_fields($route, $mask) as $name) {
+			$rule = $route->fields[$name];
+			if (!hash_contains($rules, $name) || $rule->required) { $rules[$name] = $rule; }
+		}
+	}
+
 	/** Lock distinct supplied IDs in bounded queries. */
 	public static function lock_targets(mysqli $db, WriterOccurrence $reference, hash<bool,int> $ids, bool $updating = false): void
 	{
@@ -1440,16 +1446,16 @@ class OrmTransaction {
 			$expected_customers hash<int,int> = [];
 			$seen hash<bool,int> = [];
 			$customers ?PendingCustomers = null;
-			if ($graph !== null) {
-				if ($selection->unrestricted && count($graph->Customers) > 0) {
-					$customers = PendingCustomers::begin($tx);
-				}
-				if ($customers !== null) {
-					foreach ($graph->Customers as $customer) {
-						$customers->collect($customer, 0);
-						if ($customer->Id !== null) { $customers->merge_fields($customer, InvoiceWriteModel::get()->customers, $selection); }
+			if ($graph !== null && $selection->root_fields->selected && count($graph->Customers) > 0) {
+				$customers = PendingCustomers::begin($tx);
+				foreach ($graph->Customers as $customer) {
+					$customers->collect($customer, 0);
+					if ($customer->Id !== null) {
+						$customers->merge_fields($customer, InvoiceWriteModel::get()->customers, $selection->root_fields);
 					}
 				}
+			}
+			if ($graph !== null && $selection->invoices) {
 				foreach ($graph->Invoices as $record) {
 					$record->orm_check_write_id("App.Invoices.Id");
 					$id = $record->Id;
@@ -1468,7 +1474,7 @@ class OrmTransaction {
 					if ($selection->customer_scalars && $reference !== null && $reference->Id !== null)
 					{
 						if ($customers === null) { $customers = PendingCustomers::begin($tx); }
-						$has_fields = $customers->merge_fields($reference, InvoiceWriteModel::get()->customer_reference, $selection);
+						$has_fields = $customers->merge_fields($reference, InvoiceWriteModel::get()->customer_reference, $selection->reference_fields);
 						if ($has_fields && $id !== null && !($selection->customer_id && $record->orm_has("Customer"))) {
 							$expected_customers[(int)$id] = (int)$reference->Id;
 						}

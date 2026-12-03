@@ -68,6 +68,27 @@ class WriterOccurrence {
 	}
 }
 
+/** Prepared scalar slots for one occurrence of a model in the graph. */
+class SaveFieldMask
+{
+	private bool $all;
+	private vector<int> $words;
+	public readonly bool $selected;
+
+	public function __construct(bool $all, vector<int> $words)
+	{
+		$this->all = $all;
+		$this->words = $words;
+		$this->selected = $all || count($words) > 0;
+	}
+
+	public function word(int $index): int
+	{
+		if ($this->all) { return 65535; }
+		return $index < count($this->words) ? $this->words[$index] : 0;
+	}
+}
+
 /** Prepared selection for invoice scalar fields and writable relationships. */
 class InvoiceSaveSelection
 {
@@ -75,8 +96,10 @@ class InvoiceSaveSelection
 	public readonly bool $unrestricted;
 	private vector<int> $invoice_words;
 	private vector<int> $item_words;
-	private vector<int> $customer_words;
-	private vector<int> $recipient_words;
+	public readonly SaveFieldMask $root_fields;
+	public readonly SaveFieldMask $reference_fields;
+	public readonly SaveFieldMask $recipient_fields;
+	public readonly bool $invoices;
 	public readonly bool $recipient_scalars;
 	public readonly bool $customer_scalars;
 	public readonly bool $items;
@@ -87,13 +110,19 @@ class InvoiceSaveSelection
 	/** CONSTRUCTOR */
 	/** Retain the model-derived masks and relationship operations for this selector. */
 	public function __construct(bool $unrestricted, vector<int> $invoice_words, vector<int> $item_words,
-		vector<int> $customer_words, vector<int> $recipient_words, bool $items, bool $note_text = false, bool $customer_id = false, bool $recipients_id = false)
+		vector<int> $customer_words, vector<int> $recipient_words, bool $items, bool $note_text = false, bool $customer_id = false, bool $recipients_id = false,
+		bool $invoices = true, ?SaveFieldMask $root_fields = null)
 	{
 		$this->unrestricted = $unrestricted;
 		$this->invoice_words = $invoice_words;
 		$this->item_words = $item_words;
-		$this->customer_words = $customer_words;
-		$this->recipient_words = $recipient_words;
+		$this->invoices = $invoices;
+		if ($root_fields === null) {
+			$root_fields = new SaveFieldMask($unrestricted, []);
+		}
+		$this->root_fields = $root_fields;
+		$this->reference_fields = new SaveFieldMask($unrestricted, $customer_words);
+		$this->recipient_fields = new SaveFieldMask($unrestricted, $recipient_words);
 		$this->recipient_scalars = count($recipient_words) > 0;
 		$this->customer_scalars = $unrestricted || count($customer_words) > 0;
 		$this->items = $items;
@@ -103,15 +132,6 @@ class InvoiceSaveSelection
 	}
 
 	/** METHODS */
-	public function customer_word(int $index, bool $recipient): int
-	{
-		if ($this->unrestricted) { return 65535; }
-		if ($recipient) {
-			return $index < count($this->recipient_words) ? $this->recipient_words[$index] : 0;
-		}
-		return $index < count($this->customer_words) ? $this->customer_words[$index] : 0;
-	}
-
 	/** Return a prepared field mask for a group of sixteen alphabetical property slots. */
 	public function word(bool $item, int $index): int
 	{

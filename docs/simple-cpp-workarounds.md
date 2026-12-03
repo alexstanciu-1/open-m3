@@ -264,6 +264,15 @@ null check. Retest the original expression on the next compiler update and
 restore it when both omitted and explicit selectors pass the writer suite.
 [Save entry point](../samples/invoice/app/invoice_writes.phs)
 
+On `3f6c46ad9`, `InvoiceSaveSelection::__construct` in
+[load_models.phs](../samples/invoice/app/load_models.phs) also rejects
+`$root_fields ?? new SaveFieldMask($unrestricted, [])` with that diagnostic.
+The optional mask and fallback refer to the same class. An empty vector
+parameter default (`vector<int> $root_words = []`) also fails with “Parameter
+defaults require literals”. The constructor uses a null check before storing
+the mask. Retest the coalescing expression with both an omitted and a supplied
+mask, then restore it when both compile and the root selector tests pass.
+
 ### Nullable uint32 identities
 
 On Simple C++ `7fc9accb5`, a model with `public ?uint32 $Id;` and the

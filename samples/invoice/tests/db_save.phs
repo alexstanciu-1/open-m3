@@ -1076,6 +1076,50 @@ function selected_customer_save(mysqli $db, int $owner, int $sibling, int $targe
 	Orm::db_save($db, $app, Orm::MERGE, $selectors->customer_id);
 }
 
+/** Update two root customers with a prepared App selector and retry the same graph after rollback. */
+function save_root_emails(mysqli $db, int $first, int $second, int $owner, bool $retry): void
+{
+	$model = InvoiceWriteModel::get();
+	$selection = $model->selectors->app_customers_email;
+	$graph = new AuthoredApp();
+	$a = new AuthoredCustomer();
+	$a->Id = $first;
+	$a->set_Name("Excluded A");
+	$a->set_Email("first@example.test");
+	$b = new AuthoredCustomer();
+	$b->set_Name("Excluded B");
+	$b->set_Email("second@example.test");
+	Orm::update_only($b);
+	$graph->Customers = [$a, $b];
+	$invoice = new AuthoredInvoice();
+	$invoice->Id = $owner;
+	$invoice->set_Number("Excluded invoice");
+	$graph->Invoices[] = $invoice;
+	if ($retry)
+	{
+		try
+		{
+			q_transaction($db, function(OrmTransaction $tx) use ($a, $graph, $selection): void {
+				$prior = new AuthoredApp();
+				$prior->Customers[] = $a;
+				$tx->db_save($prior, Orm::MERGE, $selection);
+				$tx->db_save($graph, Orm::MERGE, $selection);
+			});
+			throw new Exception("Expected update-only customer to require an Id");
+		}
+		catch (Exception $error) {
+			if ($error->get_message() !== "Missing App.Customers.Id") { throw $error; }
+		}
+		$table = mysql_identifier($model->customers->table);
+		$before mysqli_result = $db->query("SELECT COUNT(*) FROM $table WHERE Id IN ($first,$second) AND Email='original'");
+		if ((int)$before->fetch_row()[0] !== 2 || $b->Id !== null) { throw new Exception("Root email rollback failed"); }
+	}
+	$b->Id = $second;
+	Orm::db_save($db, $graph, Orm::MERGE, $selection);
+	$result mysqli_result = $db->query("SELECT CONNECTION_ID()");
+	echo (string)$result->fetch_row()[0], "\n";
+}
+
 /** Save a single shared Customer under an explicit operation, retrying the same graph after a missing Id. */
 function save_customer_intent(mysqli $db, int $first, int $second, int $target, string $mode): void
 {
@@ -1439,6 +1483,10 @@ try {
 	}
 	if (count($args) === 7 && $args[2] === "--recipient-email") {
 		save_recipient_email($db, (int)$args[3], (int)$args[4], (int)$args[5], $args[6] === "missing");
+		return 0;
+	}
+	if (count($args) === 7 && $args[2] === "--root-emails") {
+		save_root_emails($db, (int)$args[3], (int)$args[4], (int)$args[5], $args[6] === "retry");
 		return 0;
 	}
 	if (count($args) === 7 && $args[2] === "--customer-intent") {
