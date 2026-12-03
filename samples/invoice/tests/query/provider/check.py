@@ -164,6 +164,11 @@ def main():
             result = project()
             assert result.returncode and f":2:{line.index('$numbers') + 1}:" in result.stderr, result
             assert "Expected string vector" in result.stderr, result
+        line = "$rows = query { Invoices.{Id, Items.{Id WHERE Description NOT IN ($labels)}} };"
+        entry.write_text('$labels vector<int> = [72];\n' + line + "\nreturn 0;\n")
+        result = project()
+        assert result.returncode and f":2:{line.index('$labels') + 1}:" in result.stderr, result
+        assert "Expected string vector" in result.stderr, result
         line = "$rows = query { Invoices.{Id WHERE (Id,Number) IN ((7,$wrong))} };"
         entry.write_text("$wrong = 11;\n" + line + "\nreturn 0;\n")
         result = project()

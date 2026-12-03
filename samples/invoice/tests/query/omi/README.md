@@ -63,7 +63,9 @@ temporary server's command log to verify direct root execution and the absence
 of child commands for empty root IN. The child cases select invoices through
 ID 11 and filter Items by `[72, 201, 72, 999]`. They compare the nonempty list
 with QQuery and check both empty-list cases and the filtered relationship
-state in OpenM3. The server log verifies prepared root and direct child reads.
+state in OpenM3. The description cases use a quoted value, a duplicate, a missing value and
+empty vectors, and keep an invoice with no items in the result. The server
+log verifies prepared root and direct child reads.
 
 ```sh
 python3 -B samples/invoice/tests/query/omi/graph_id_list.py "$SCPP_ROOT" "$MODEL_READER" "$QUERY_PROVIDER"

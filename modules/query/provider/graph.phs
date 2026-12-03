@@ -166,13 +166,15 @@ class ProviderGraph {
 			else if ($term->op === QueryOperator::is_not_null) { $sql .= " IS NOT NULL"; }
 			else if ($term->op === QueryOperator::in_list || $term->op === QueryOperator::not_in)
 			{
-				if (count($term->row_columns) > 0 || $field !== $occ->identity || $column->kind !== "i") {
-					throw new Exception("Graph IN requires a mapped integer identity");
+				$is_id = $field === $occ->identity && $column->kind === "i";
+				$is_string = $count === 1 && $node !== $this->tree->root && provider_string_field($occ, $field, $column);
+				if (count($term->row_columns) > 0 || (!$is_id && !$is_string)) {
+					throw new Exception("Graph IN requires a mapped integer identity or a local collection string field");
 				}
 				$sql .= $term->op === QueryOperator::in_list ? " IN (?)" : " NOT IN (?)";
 				$out->indexes[] = (string)$term->bind_index;
 				$out->types .= "L";
-				$this->captures[$term->bind_index] = "id_list";
+				$this->captures[$term->bind_index] = $is_string ? "string_list" : "id_list";
 			}
 			else {
 				$at = $term->operand->start;
@@ -353,7 +355,7 @@ class ProviderGraph {
 	{
 		foreach ($filter->indexes as $capture) {
 			$index = (int)$capture;
-			if ($this->captures[$index] !== "id_list") { $this->captures[$index] = "sql_" . $this->captures[$index]; }
+			$this->captures[$index] = "sql_" . $this->captures[$index];
 		}
 		$expression = "";
 		$quoted = false;

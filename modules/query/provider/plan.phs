@@ -238,8 +238,7 @@ class ProviderPlan {
 		$key = provider_text($this->tree->source, $term->path[0]);
 		$column = provider_column($occ, $key);
 		$is_id = $key === $occ->identity && $column->kind === "i";
-		$is_string = $column->kind === "s" && hash_contains($occ->model->properties, $key) &&
-			$occ->model->properties[$key]->type === "string";
+		$is_string = provider_string_field($occ, $key, $column);
 		if ($term->expression !== null || (!$is_id && !$is_string)) {
 			throw new Exception("IN list requires a mapped string field or integer identity");
 		}

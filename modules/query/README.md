@@ -278,7 +278,10 @@ A list on a collection's mapped identity filters its returned members:
 Each SELECT with a captured list uses direct SQL. A child-only list leaves the
 root eligible for prepared execution. An empty child IN gives each qualifying
 parent an empty collection. Empty NOT IN admits all otherwise matching items.
-Both mark the selected collection as filtered.
+Both mark the selected collection as filtered. A local mapped string field
+supports the same child filter, for example
+`Invoices.{Id, Items.{Id WHERE Description IN ($labels)}}` with
+`vector<string>` labels. Only the child SELECT needs direct SQL in this example.
 
 In the parent WHERE, `Items.Id IN ($ids)` and `Items.Id NOT IN ($ids)`
 qualify invoices through a correlated EXISTS before ordering and pagination.

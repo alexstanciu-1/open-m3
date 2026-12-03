@@ -26,6 +26,13 @@ function provider_column(StorageOccurrence $occ, string $key): ProviderOperand
 	return $out;
 }
 
+/** Text-like storage also covers dates, so check the declared model type for string vectors. */
+function provider_string_field(StorageOccurrence $occ, string $key, ProviderOperand $column): bool
+{
+	return $column->kind === "s" && hash_contains($occ->model->properties, $key) &&
+		$occ->model->properties[$key]->type === "string";
+}
+
 /** Hex encoding keeps literal bytes independent of the connection's backslash escape mode. */
 function provider_sql_string(string $quoted): string
 {
