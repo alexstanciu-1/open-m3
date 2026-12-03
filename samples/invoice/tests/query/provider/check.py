@@ -52,6 +52,9 @@ def protocol(provider, app):
             assert err["offset"] == raw.rindex(capture.encode()) and "integer capture" in err["message"], err
         for path, query, captures, call in [
             ("no-bind", "{ Invoices.{Number LIMIT 1} }", [], "$session->unbound_cursor("),
+            ("decimal-literal", "{ Invoices.{Id WHERE TaxRate>=-1.25} }", [], "$session->unbound_cursor("),
+            ("literal-and-bind", "{ Invoices.{Number WHERE Id>0 AND Number=$n} }",
+             [dict(name="arg0", capture="n", type="string")], "$session->typed_cursor("),
             ("one-id", "{ Invoices.{Number WHERE Id=$id} }",
              [dict(name="arg0", capture="id", type="int64")], "$session->typed_cursor("),
         ]:
@@ -87,6 +90,8 @@ def protocol(provider, app):
             ("Id WHERE ((Id,Number),CustomerName) IN (((7),'Acme'))", "),'Acme'", "too few cells"),
             ("Id WHERE (Id,(Number,CustomerName)) IN ($keys)", "$keys", "nested rows require explicit values"),
             ("Id WHERE (Id,(Number,CustomerName)) IN ((7,('Seven',11)))", "11", "Incompatible row literal"),
+            ("Number WHERE Number=7", "7", "Incompatible WHERE literal"),
+            ("Id WHERE Id=2.5", "2.5", "Incompatible WHERE literal"),
             ("MAGIC(Number) AS N", "MAGIC", "Unknown SQL function"),
         ]):
             path = f"invalid-{i}"

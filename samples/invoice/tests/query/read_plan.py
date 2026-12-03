@@ -15,7 +15,7 @@ parser.add_argument("compiler", type=Path)
 parser.add_argument("--db", action="store_true")
 parser.add_argument("--bench", action="store_true")
 parser.add_argument("--profile", action="store_true", help="time complete reads against a seeded temporary MariaDB")
-parser.add_argument("--compare-provider", type=Path, help="compare compiled singular reads with InvoiceReader on the same fixture")
+parser.add_argument("--compare-provider", type=Path, help="compare compiled reads with InvoiceReader on the same fixture")
 args = parser.parse_args()
 if args.compare_provider:
     args.db = True
@@ -98,10 +98,15 @@ with tempfile.TemporaryDirectory(prefix="om3-read-plan-") as directory:
                 from check import build
 
                 compiled = build(compiler, reader, args.compare_provider.resolve(), work / "notes",
-                                 here.parents[1] / "src/model", (here / "delivery_note.phs.in").read_text())
+                                 here.parents[1] / "src/model", (here / "reader_parity.phs.in").read_text())
                 reference = subprocess.check_output([executor, socket, "--notes"], text=True)
-                actual = subprocess.check_output([compiled, socket], text=True)
+                actual = subprocess.check_output([compiled, socket, "--notes"], text=True)
                 assert actual == reference, (actual, reference)
+                subprocess.run([*cli, "sample"], input="UPDATE Invoices SET Number='can''t' WHERE Id=2;", text=True, check=True)
+                pages = subprocess.check_output([compiled, socket, "--literals"], text=True)
+                native_pages = subprocess.check_output([executor, socket, "--literals"], text=True)
+                assert pages == native_pages == "1 A\n--\n2 can't\n", (pages, native_pages)
+                print("Compiled and native flat literal pages agree on IDs and quoted invoice numbers.")
                 print("Compiled and native invoice IDs, note IDs, text lengths and relation states agree.")
             subprocess.run([binary, socket, "3", "--recipients"], check=True)
             subprocess.run([*cli, "sample"], input="""TRUNCATE InvoiceRecipients;

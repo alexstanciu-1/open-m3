@@ -46,6 +46,16 @@ function provider_sql_string(string $quoted): string
 	return "CONVERT(X'" . $hex . "' USING utf8mb4)";
 }
 
+/** Render a parser-validated number or quoted string for its mapped SQL operand. */
+function provider_scalar_literal(string $text, string $kind, string $error): string
+{
+	$quoted = string_byte_at($text, 0) === 39;
+	if (($kind === "s") !== $quoted || ($kind === "i" && str_contains($text, "."))) {
+		throw new Exception($error);
+	}
+	return $quoted ? provider_sql_string($text) : $text;
+}
+
 /** Compile a validated SQL expression and track dependencies outside aggregate calls. */
 function provider_operand(string $source, QueryExpression $expr, StorageOccurrence $occ, int &$at): ProviderOperand
 {

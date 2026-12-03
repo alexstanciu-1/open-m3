@@ -11,6 +11,19 @@ int main(int argc, char** argv) {
     std::unique_ptr<MYSQL, decltype(&mysql_close)> db(mysql_init(nullptr), mysql_close);
     if (!mysql_real_connect(db.get(), nullptr, "root", "", "sample", 0, argv[1], 0))
         throw std::runtime_error(mysql_error(db.get()));
+    if (argc == 3 && std::string_view(argv[2]) == "--literals") {
+        for (auto offset : {0, 1}) {
+            if (offset > 0) std::cout << "--\n";
+            auto query = "Invoices.{Number WHERE Number='A' OR Number='can''t' LIMIT " + std::to_string(offset) + ",1}";
+            auto result = InvoiceReader(db.get(), query).run();
+            for (size_t i = 0; i < result.graph.Invoices.size(); ++i) {
+                auto invoice = result.graph.Invoices.at(i);
+                std::cout << invoice->Id.value() << ' ';
+                std::cout.write(invoice->Number.data(), invoice->Number.size()) << '\n';
+            }
+        }
+        return 0;
+    }
     if (argc == 3 && std::string_view(argv[2]) == "--notes") {
         for (auto selector : {"Invoices.{Id,DeliveryNote.Text ORDER BY Id}",
                               "Invoices.{Id,DeliveryNote.{Text WHERE Id>0} ORDER BY Id}",

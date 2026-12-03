@@ -222,12 +222,7 @@ class ProviderPlan {
 				$this->append_direct_value('$literal' . (string)$cell->bind_index);
 			} else {
 				$text = provider_text($this->tree->source, $cell->value);
-				$quoted = string_byte_at($text, 0) === 39;
-				if (($kind === "s") !== $quoted || ($kind === "i" && str_contains($text, "."))) {
-					throw new Exception("Incompatible row literal for " . $columns[$slot]);
-				}
-				if ($quoted) { $text = provider_sql_string($text); }
-				$this->sql .= $text;
+				$this->sql .= provider_scalar_literal($text, $kind, "Incompatible row literal for " . $columns[$slot]);
 			}
 			$this->sql .= str_repeat(")", $leaf->closes);
 		}
@@ -282,11 +277,16 @@ class ProviderPlan {
 		if ($term->op === QueryOperator::is_null) { return $value->sql . " IS NULL"; }
 		if ($term->op === QueryOperator::is_not_null) { return $value->sql . " IS NOT NULL"; }
 		$at = $term->operand->start;
-		if ($term->bind_index < 0 || $term->op === QueryOperator::in_list || $term->op === QueryOperator::not_in) {
+		if (($having && $term->bind_index < 0) || $term->op === QueryOperator::in_list || $term->op === QueryOperator::not_in) {
 			throw new Exception("Projection comparison requires a scalar capture");
 		}
 		$op = provider_text($this->tree->source, $term->operator_span);
 		if ($term->op === QueryOperator::not_like) { $op = "NOT LIKE"; }
+		if ($term->bind_index < 0) {
+			$text = provider_text($this->tree->source, $term->operand);
+			return $value->sql . " " . $op . " " .
+				provider_scalar_literal($text, $value->kind, "Incompatible WHERE literal for " . $value->sql);
+		}
 		$this->bindings .= $value->kind;
 		$this->capture_types[] = $value->kind;
 		return $value->sql . " " . $op . " ?";

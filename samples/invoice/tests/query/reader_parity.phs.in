@@ -24,6 +24,14 @@ $args = cli_arguments();
 $socket string = $args[1];
 $db = new mysqli("localhost", "root", "", "sample", 0, $socket);
 OpenM3Query::use_connection($db);
+if ($args[2] === "--literals") {
+	$first = query { Invoices.{Number WHERE Number='A' OR Number='can''t' LIMIT 0,1} };
+	$second = query { Invoices.{Number WHERE Number='A' OR Number='can''t' LIMIT 1,1} };
+	foreach ($first as $invoice) { echo $invoice->Id ?? 0, " ", $invoice->Number, "\n"; }
+	echo "--\n";
+	foreach ($second as $invoice) { echo $invoice->Id ?? 0, " ", $invoice->Number, "\n"; }
+	return 0;
+}
 print_notes(query { Invoices.{Id, DeliveryNote.Text ORDER BY Id} });
 print_notes(filtered_notes(0));
 print_notes(filtered_notes(5));
