@@ -250,8 +250,24 @@ the invoice collection. JS uses `Id=id`. Prefix the query with `ROOT` to
 receive the application graph. The provider emits a prepared scalar collection
 read with typed field assignments. It supports mapped root collections,
 scalar projections, captured scalar comparisons, grouped conditions, null
-tests and scalar ordering. Nested projections, list binds, literal operands
-and pagination currently produce build diagnostics.
+tests and scalar ordering. Flat model reads accept `Id IN ($ids)` and
+`Id NOT IN ($ids)` on the mapped integer identity. JS uses `Id IN (ids)`.
+The capture can be a vector of int (int64), int32 or uint32. The parser marks the entire compiled query
+ineligible for prepared statements when it sees either membership operator.
+For supported flat reads the provider emits a direct SELECT, renders integer IDs
+as decimal literals, and decodes the buffered result by column position. Empty
+IN is false and empty NOT IN is true, including inside grouped conditions.
+Duplicate IDs preserve SQL membership semantics. Ordinary scalar-only reads
+remain eligible for prepared execution. Future dynamic SQL blocks should clear
+the same parser flag when their syntax is introduced.
+
+Flat compiled reads also accept explicit rows, for example
+`(CustomerName, Number) IN (('Acme', $number), ($customer, 'B'))`.
+Each row has one non-null literal or scalar capture per mapped column, in
+the same order. The provider checks column names, row widths and cell types.
+Both IN and NOT IN compare whole rows and run as direct SQL. An empty outer
+list follows the scalar membership rules above. Captured records and nested
+row cells are outside the current grammar.
 
 For both host flavors, the provider returns `Omi\OpenM3\InvoiceProject\App`
 as the root type. The compiler projects `Invoices` when `result_property` is

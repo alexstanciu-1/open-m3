@@ -24,6 +24,7 @@ class ProviderPlan {
 	private bool $one_invoice_number;
 	private string $route;
 	private string $graph_body;
+	private string $direct_sql_expression;
 	public string $hydrate;
 	public vector<string> $capture_types;
 
@@ -50,14 +51,16 @@ class ProviderPlan {
 		$this->root_type = $entry->model_namespace . "\\" . $entry->name;
 		$this->item_type = $occ->model->model_namespace . "\\" . $occ->model->name;
 		$use_graph = false;
+		$wildcard = false;
 		foreach ($selection->children as $child) {
 			if ($child->alias !== null) { $this->projected = true; }
-			if (count($child->children) > 0 || provider_text($tree->source, $child->name) === "*") { $use_graph = true; }
+			if (count($child->children) > 0) { $use_graph = true; }
+			if (provider_text($tree->source, $child->name) === "*") { $wildcard = true; }
 		}
 		foreach ($selection->conditions as $term) {
 			if (count($term->path) > 1) { $use_graph = true; }
 		}
-		if ($use_graph) {
+		if ($use_graph || ($wildcard && $tree->supports_prepared)) {
 			$graph = new ProviderGraph($tree, $mapping);
 			$graph->prepare($occ, $this->property, $this->root_type, $at);
 			$this->graph_body = $graph->code;
@@ -73,6 +76,12 @@ class ProviderPlan {
 		foreach ($selection->children as $child) {
 			$at = $child->name->start;
 			$key = provider_text($tree->source, $child->name);
+			if ($key === "*") {
+				foreach ($occ->model->properties as $field => $info) {
+					if ($field !== $occ->identity && hash_contains($occ->storage->columns, $field)) { $fields[] = $field; }
+				}
+				continue;
+			}
 			if (!hash_contains($occ->storage->columns, $key) || ($key !== $occ->identity && !hash_contains($occ->fields, $key))) { throw new Exception("Expected a mapped scalar at $route.$key"); }
 			if (count($child->children) > 0) { throw new Exception("Cannot traverse scalar $route.$key"); }
 			if ($key !== $occ->identity) { $fields[] = $key; }
@@ -94,6 +103,11 @@ class ProviderPlan {
 			$this->kinds .= provider_output_kind($type);
 			$missing = '$cursor->is_null(' . (string)$index . ')';
 			$assign = '$item->' . $key . ' = ' . $cast . '$cursor->get_' . $type . '(' . (string)$index . ');';
+			if (!$tree->supports_prepared) {
+				$cell = '$row[' . (string)$index . ']';
+				$missing = 'is_null(' . $cell . ')';
+				$assign = '$item->' . $key . ' = ' . $cast . '(' . $type . ')' . $cell . ';';
+			}
 			if ($key === $occ->identity) { $assign .= ' $item->orm_remember_id();'; }
 			if ($optional) { $assign = "if (!" . $missing . ") { " . $assign . " }"; }
 			else {
@@ -133,8 +147,95 @@ class ProviderPlan {
 			if ($i === 0) { $this->sql .= " WHERE "; }
 			else if ($term->joins_or) { $this->sql .= " OR "; }
 			else { $this->sql .= " AND "; }
-			$this->sql .= str_repeat("(", $term->opens) . $this->condition_sql($term, $occ, false, $at) . str_repeat(")", $term->closes);
+			$this->sql .= str_repeat("(", $term->opens);
+			if (count($term->row_columns) > 0) {
+				if ($this->projected) { throw new Exception("Row membership requires a flat model read"); }
+				$this->append_rows($term, $occ, $at);
+			} else if (!$this->projected && ($term->op === QueryOperator::in_list || $term->op === QueryOperator::not_in)) {
+				$this->append_id_list($term, $occ, $at);
+			} else {
+				$predicate = $this->condition_sql($term, $occ, false, $at);
+				if (!$this->tree->supports_prepared && $term->bind_index >= 0) {
+					$this->sql .= substr($predicate, 0, strlen($predicate) - 1);
+					$this->append_direct_value('$literal' . (string)$term->bind_index);
+				} else {
+					$this->sql .= $predicate;
+				}
+			}
+			$this->sql .= str_repeat(")", $term->closes);
 		}
+	}
+
+	/** Resolve tuple positions once and keep each RHS row intact in direct SQL. */
+	private function append_rows(QueryComparison $term, StorageOccurrence $occ, int &$at): void
+	{
+		$columns vector<string> = [];
+		$kinds vector<string> = [];
+		foreach ($term->row_columns as $field) {
+			$at = $field->start;
+			$column = provider_column($occ, provider_text($this->tree->source, $field));
+			$columns[] = $column->sql;
+			$kinds[] = $column->kind;
+		}
+		$negated = $term->op === QueryOperator::not_in;
+		if (count($term->row_cells) === 0) {
+			if ($negated) { $this->sql .= "1=1"; }
+			else { $this->sql .= "0=1"; }
+			return;
+		}
+		$this->sql .= "(" . implode(", ", $columns) . ")";
+		if ($negated) { $this->sql .= " NOT"; }
+		$this->sql .= " IN (";
+		$width = count($columns);
+		foreach ($term->row_cells as $index => $cell) {
+			$slot = $index % $width;
+			if ($index > 0) { $this->sql .= ", "; }
+			if ($slot === 0) { $this->sql .= "("; }
+			$at = $cell->value->start;
+			$kind = $kinds[$slot];
+			if ($cell->bind_index >= 0) {
+				$this->capture_types[] = $kind;
+				$this->append_direct_value('$literal' . (string)$cell->bind_index);
+			} else {
+				$text = provider_text($this->tree->source, $cell->value);
+				$quoted = string_byte_at($text, 0) === 39;
+				if (($kind === "s") !== $quoted || ($kind === "i" && str_contains($text, "."))) {
+					throw new Exception("Incompatible row literal for " . $columns[$slot]);
+				}
+				if ($quoted) { $text = provider_sql_string($text); }
+				$this->sql .= $text;
+			}
+			if ($slot + 1 === $width) { $this->sql .= ")"; }
+		}
+		$this->sql .= ")";
+	}
+
+	/** Keep SQL fragments separate so list widths can vary independently of the captured values. */
+	private function append_id_list(QueryComparison $term, StorageOccurrence $occ, int &$at): void
+	{
+		$at = $term->path[0]->start;
+		$key = provider_text($this->tree->source, $term->path[0]);
+		$column = provider_column($occ, $key);
+		if ($term->expression !== null || $key !== $occ->identity || $column->kind !== "i") {
+			throw new Exception("IN list requires the mapped integer identity");
+		}
+		$operator = " IN (";
+		$empty = "0=1";
+		if ($term->op === QueryOperator::not_in) {
+			$operator = " NOT IN (";
+			$empty = "1=1";
+		}
+		$ids = '$ids' . (string)$term->bind_index;
+		$this->append_direct_value("openm3_id_membership(" . $ids . ", " .
+			provider_literal($column->sql . $operator) . ", " . provider_literal($empty) . ")");
+		$this->capture_types[] = "id_list";
+	}
+
+	/** Insert one typed SQL expression between literal pieces at a parser-resolved position. */
+	private function append_direct_value(string $expression): void
+	{
+		$this->direct_sql_expression .= provider_literal($this->sql) . " . " . $expression . " . ";
+		$this->sql = "";
 	}
 
 	/** Resolve the comparison operand in its clause and record its input type. */
@@ -227,7 +328,16 @@ class ProviderPlan {
 	{
 		if ($node->limit === null) { return; }
 		$page = provider_page($this->tree->source, $node);
-		$this->sql .= $page->sql;
+		if ($this->tree->supports_prepared) {
+			$this->sql .= $page->sql;
+		} else {
+			$parts = explode("?", $page->sql);
+			foreach ($page->indexes as $index => $capture) {
+				$this->sql .= $parts[$index];
+				$this->append_direct_value('$literal' . $capture);
+			}
+			$this->sql .= $parts[count($page->indexes)];
+		}
 		$this->bindings .= $page->types;
 		foreach ($page->indexes as $capture) { $this->capture_types[] = "i"; }
 	}
@@ -237,6 +347,8 @@ class ProviderPlan {
 	{
 		if (json_node_size($parameters) !== count($this->capture_types)) { throw new Exception("Capture count mismatch"); }
 		$code = '$values dynamic = [];' . "\n";
+		$direct = !$this->tree->supports_prepared;
+		if ($direct) { $code = ""; }
 		foreach ($this->capture_types as $index => $expected) {
 			$at = $this->tree->captures[$index]->start;
 			$p json_node = json_node_at($parameters, $index);
@@ -245,12 +357,36 @@ class ProviderPlan {
 			$capture = provider_text($this->tree->source, $this->tree->captures[$index]);
 			if (string_byte_at($capture, 0) === 36) { $capture = substr($capture, 1); }
 			if ($capture !== request_string($p, "capture") || !provider_identifier($name)) { throw new Exception("Capture signature mismatch"); }
+			if ($expected === "id_list") {
+				if ($type !== "vector<int64>" && $type !== "vector<int32>" && $type !== "vector<uint32>") {
+					throw new Exception("Expected integer ID vector for $capture, got $type");
+				}
+				$ids = '$ids' . (string)$index;
+				$code .= $ids . ' = "";' . "\n" . 'foreach ($' . $name . ' as $id' . (string)$index . ') { ' .
+					'if (' . $ids . ' !== "") { ' . $ids . ' .= ","; } ' .
+					$ids . ' .= (string)(int)$id' . (string)$index . "; }\n";
+				continue;
+			}
 			if ($expected === "i" && $type !== "int64" && $type !== "int" && $type !== "uint32") { throw new Exception("Expected integer capture for $capture, got $type"); }
 			if ($expected === "s" && $type !== "string") { throw new Exception("Expected string capture for $capture, got $type"); }
 			if ($expected === "d" && $type !== "float64" && $type !== "float") { throw new Exception("Expected float capture for $capture, got $type"); }
+			if ($direct) {
+				$literal = '(string)(int)$' . $name;
+				if ($expected === "s") { $literal = 'openm3_sql_text($' . $name . ')'; }
+				if ($expected === "d") { $literal = 'json_encode($' . $name . ')'; }
+				$code .= '$literal' . (string)$index . ' = ' . $literal . ";\n";
+				continue;
+			}
 			$cast = "";
 			if ($type === "uint32") { $cast = "(int)"; }
 			$code .= '$values[] = ' . $cast . '$' . $name . ";\n";
+		}
+		if ($direct) {
+			return $code . '$root = new ' . $this->root_type . "();\n" .
+				'$result = openm3_direct_rows(' . $this->direct_sql_expression . provider_literal($this->sql) . ");\n" .
+				'for ($i = 0; $i < $result->num_rows; $i++) {' . "\n" .
+				'$row = $result->fetch_row();' . "\n" . '$item = new ' . $this->item_type . "();\n" .
+				$this->hydrate . '$root->' . $this->property . '[] = $item;' . "\n}\n" . 'return $root;';
 		}
 		if ($this->graph_body !== "") { return $code . $this->graph_body; }
 		if ($this->projected) {

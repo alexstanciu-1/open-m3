@@ -39,8 +39,22 @@ class QueryExpression {
 	}
 }
 
+/** One non-null literal or host capture in an explicit membership row. */
+class QueryRowCell {
+	public QuerySpan $value;
+	public int $bind_index;
+
+	public function __construct(QuerySpan $value, int $bind_index)
+	{
+		$this->value = $value;
+		$this->bind_index = $bind_index;
+	}
+}
+
 class QueryComparison {
 	public ?QueryExpression $expression;
+	public vector<QuerySpan> $row_columns;
+	public vector<QueryRowCell> $row_cells;
 	public int $opens;
 	public int $closes;
 	public bool $joins_or;
@@ -109,14 +123,16 @@ class ParsedQuery {
 	public QuerySelection $root;
 	public int $bind_count;
 	public bool $whole_root;
+	public bool $supports_prepared;
 	public int $resume;
 	public vector<QuerySpan> $captures;
 
-	public function __construct(string $source, QuerySelection $root, int $bind_count)
+	public function __construct(string $source, QuerySelection $root, int $bind_count, bool $supports_prepared = true)
 	{
 		$this->source = $source;
 		$this->root = $root;
 		$this->bind_count = $bind_count;
+		$this->supports_prepared = $supports_prepared;
 	}
 }
 
@@ -155,6 +171,7 @@ class QueryParser {
 	private int $end;
 	private QueryToken $token = QueryToken::eof;
 	private int $bind_count;
+	private bool $supports_prepared;
 	private string $host_flavor;
 	private vector<QuerySpan> $captures;
 
@@ -323,10 +340,65 @@ class QueryParser {
 		return $expr;
 	}
 
-	private function comparison(int $start): QueryComparison
+	/** Parse a tuple after its first column and comma distinguish it from a boolean group. */
+	private function row_membership(int $start, vector<QuerySpan> $path): QueryComparison
+	{
+		$columns = $path;
+		while ($this->token === QueryToken::comma) {
+			$this->advance();
+			$columns[] = $this->take_name();
+		}
+		if ($this->token !== QueryToken::right_paren) { $this->fail("expected ')' after row columns"); }
+		$this->advance();
+		$operator = $this->span();
+		$op = QueryOperator::in_list;
+		if ($this->word("not")) {
+			$op = QueryOperator::not_in;
+			$this->advance();
+		}
+		if (!$this->word("in")) { $this->fail("expected IN or NOT IN after row columns"); }
+		$this->supports_prepared = false;
+		$this->advance();
+		if ($this->token !== QueryToken::left_paren) { $this->fail("expected explicit list of rows"); }
+		$part = new QueryComparison($start, $path, $op, $operator, $this->span(), -1);
+		$part->row_columns = $columns;
+		$this->advance();
+		if ($this->token !== QueryToken::right_paren) {
+			while (true) {
+				if ($this->token !== QueryToken::left_paren) { $this->fail("expected explicit row"); }
+				$this->advance();
+				for ($i = 0; $i < count($columns); $i++) {
+					if ($i > 0) {
+						if ($this->token !== QueryToken::comma) { $this->fail("too few cells in membership row"); }
+						$this->advance();
+					}
+					$bind = -1;
+					if ($this->at_bind() && !$this->word("null")) { $bind = $this->record_bind(); }
+					else if ($this->token !== QueryToken::number && $this->token !== QueryToken::string_value) {
+						$this->fail("expected a non-null scalar literal or capture");
+					}
+					$part->row_cells[] = new QueryRowCell($this->span(), $bind);
+					$this->advance();
+				}
+				if ($this->token !== QueryToken::right_paren) { $this->fail("expected end of membership row"); }
+				$this->advance();
+				if ($this->token !== QueryToken::comma) { break; }
+				$this->advance();
+			}
+		}
+		if ($this->token !== QueryToken::right_paren) { $this->fail("expected end of membership list"); }
+		$this->advance();
+		return $part;
+	}
+
+	/** Distinguish a parenthesized row from a grouped scalar comparison at the first comma. */
+	private function comparison(int $start, int $opens = 0): QueryComparison
 	{
 		$path vector<QuerySpan> = [];
 		$path[] = $this->take_name();
+		if ($opens > 0 && $this->host_flavor !== "" && $this->token === QueryToken::comma) {
+			return $this->row_membership($start, $path);
+		}
 		while ($this->token === QueryToken::dot) {
 			$this->advance();
 			$path[] = $this->take_name();
@@ -358,6 +430,7 @@ class QueryParser {
 				if ($negated) { $op = QueryOperator::not_like; }
 				$this->advance();
 			} else if ($this->word("in")) {
+				$this->supports_prepared = false;
 				$op = QueryOperator::in_list;
 				if ($negated) { $op = QueryOperator::not_in; }
 				$this->advance();
@@ -397,7 +470,11 @@ class QueryParser {
 				$depth++;
 				if ($depth > 256) { $this->fail("predicate nesting exceeds 256"); }
 			}
-			$part = $this->comparison($start);
+			$part = $this->comparison($start, $opens);
+			if (count($part->row_columns) > 0) {
+				$opens--;
+				$depth--;
+			}
 			$part->opens = $opens;
 			$part->joins_or = $joins_or;
 			while ($this->token === QueryToken::right_paren && $depth > 0) {
@@ -546,6 +623,7 @@ class QueryParser {
 		$this->host_flavor = $flavor;
 		$this->end = $opening;
 		$this->bind_count = 0;
+		$this->supports_prepared = true;
 		$this->captures = [];
 		$this->advance();
 		if ($this->start !== $opening || $this->token !== QueryToken::open_block) { $this->fail("expected '{'"); }
@@ -554,7 +632,7 @@ class QueryParser {
 		if ($whole) { $this->advance(); }
 		$root = $this->selection(1, true);
 		if ($this->token !== QueryToken::close_block) { $this->fail("expected outer '}'"); }
-		$tree = new ParsedQuery($source, $root, $this->bind_count);
+		$tree = new ParsedQuery($source, $root, $this->bind_count, $this->supports_prepared);
 		$tree->resume = $this->end;
 		$tree->whole_root = $whole;
 		$tree->captures = $this->captures;
@@ -568,10 +646,11 @@ class QueryParser {
 		$this->host_flavor = "";
 		$this->end = 0;
 		$this->bind_count = 0;
+		$this->supports_prepared = true;
 		$this->advance();
 		$root = $this->selection(1, true);
 		if ($this->token !== QueryToken::eof) { $this->fail("unexpected input after query"); }
-		return new ParsedQuery($source, $root, $this->bind_count);
+		return new ParsedQuery($source, $root, $this->bind_count, $this->supports_prepared);
 	}
 }
 

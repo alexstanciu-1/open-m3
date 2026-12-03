@@ -1,5 +1,11 @@
 use Omi\OpenM3\InvoiceProject\Invoice as ReadInvoice;
 
+/** Read a flat model page for one integer vector. */
+function invoices_in(vector<int> $ids): vector<ReadInvoice>
+{
+	return query { Invoices.{Id WHERE Id IN ($ids) ORDER BY Id} };
+}
+
 function compiled_graph(float $price, float $quantity): vector<ReadInvoice>
 {
 	return query { Invoices.{Number, Customer.{Name}, Recipients.{Name, Email}, Items.{* WHERE UnitPrice>$price} WHERE Items.Quantity>$quantity} };
@@ -202,4 +208,72 @@ $flags = $state->fetch_row();
 if (!$failed || (int)$flags[0] !== 0 || count(compiled_graph(10.0, 3.0)) !== 2) {
 	throw new Exception("Cursor cleanup after graph hydration failure");
 }
+$beforeLists = prepared_count($db);
+$ids vector<int> = [11, 7, 7];
+$listed = invoices_in($ids);
+if (count($listed) !== 2 || $listed[0]->Id !== 7 || $listed[1]->Id !== 11) {
+	throw new Exception("IN duplicate IDs or ordering");
+}
+$ids = [16, 15, 999];
+$listed = invoices_in($ids);
+if (count($listed) !== 2 || $listed[0]->Id !== 15 || $listed[1]->Id !== 16 ||
+	prepared_count($db) !== $beforeLists) {
+	throw new Exception("Equal list widths must use direct SQL and fresh IDs");
+}
+$emptyIds vector<int> = [];
+if (count(invoices_in($emptyIds)) !== 0 || count(invoices_in($ids)) !== 2 ||
+	prepared_count($db) !== $beforeLists) {
+	throw new Exception("Empty IN or unexpected prepare on width change");
+}
+$all = query { Invoices.{Id WHERE Id NOT IN ($emptyIds) ORDER BY Id} };
+if (count($all) !== 7 || $all[0]->Id !== 7 || $all[6]->Id !== 16) {
+	throw new Exception("Empty NOT IN must include all IDs");
+}
+$skipIds vector<uint32> = [11, 11];
+$keep vector<int32> = [7, 11, 12, 13];
+$low = 7;
+$limitRows = 2;
+$mixed = query { Invoices.{Id WHERE (Id>$low AND Id IN ($keep)) AND Id NOT IN ($skipIds) ORDER BY Id LIMIT $limitRows} };
+if (count($mixed) !== 2 || $mixed[0]->Id !== 12 || $mixed[1]->Id !== 13) {
+	throw new Exception("Mixed scalar/list bind order or duplicate exclusions");
+}
+$customerIds vector<int> = [2];
+if (jsCustomerName($customerIds) !== "Bob") {
+	throw new Exception("JS wildcard model read with ID list");
+}
+$labelFilter = "Acme";
+$masked = query { Invoices.{Id, Number WHERE Id IN ($keep) AND CustomerName=$labelFilter ORDER BY Id} };
+if (count($masked) !== 3 || $masked[0]->Number !== "Seven" || $masked[1]->Number !== "") {
+	throw new Exception("Mixed ID list and text capture");
+}
+$quotedFilter = "O'Reilly?\\";
+$literalOnly = query { Invoices.{Id WHERE CustomerName=$quotedFilter OR Id IN ($emptyIds)} };
+if (count($literalOnly) !== 0 || prepared_count($db) !== $beforeLists) {
+	throw new Exception("Direct list read changed a literal or prepared a statement");
+}
+$taxFilter = 3.1249;
+$taxed = query { Invoices.{Id, TaxRate WHERE TaxRate>$taxFilter AND Id IN ($keep)} };
+if (count($taxed) !== 1 || $taxed[0]->TaxRate !== 3.125 || prepared_count($db) !== $beforeLists) {
+	throw new Exception("Direct list read with decimal capture and result");
+}
+if (!$db->begin_transaction()) { throw new Exception($db->error); }
+$db->query("INSERT INTO Billing_Invoices (Id,CustomerName,Number) VALUES (201,'Acme','A'),(202,'Acme','B'),(203,'Other','A'),(204,'Other','B')");
+if ($db->errno !== 0) { throw new Exception($db->error); }
+$pairFloor = 201;
+$pairNumber = "A";
+$pairCustomer = "Other";
+$diagonal = query { Invoices.{Id WHERE ((CustomerName, Number) IN (('Acme', $pairNumber), ($pairCustomer, 'B')))
+	AND Id >= $pairFloor ORDER BY Id} };
+if (count($diagonal) !== 2 || $diagonal[0]->Id !== 201 || $diagonal[1]->Id !== 204) {
+	throw new Exception("Composite IN must preserve the two diagonal pairs");
+}
+if (!jsMatchesCrossedPairs($pairFloor, $pairNumber, $pairCustomer)) {
+	throw new Exception("Composite NOT IN must return the two crossed pairs");
+}
+$triple = query { Invoices.{Id WHERE (Id, Number, CustomerName) IN ((201,'A','Acme'),(204,'B','Other'))} };
+$emptyPairs = query { Invoices.{Id WHERE Id >= $pairFloor AND (Number,CustomerName) NOT IN ()} };
+if (count($triple) !== 2 || count($emptyPairs) !== 4 || prepared_count($db) !== $beforeLists) {
+	throw new Exception("Literal triples, empty rows or unexpected prepared statement");
+}
+if (!$db->rollback()) { throw new Exception($db->error); }
 return 0;

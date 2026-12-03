@@ -69,6 +69,12 @@ def protocol(provider, app):
             ("Customer.{Name ORDER BY Id}", "Id", "requires a collection"),
             ("Items.{Description ORDER BY Id LIMIT 2}", "}", "expected PER OWNER"),
             ("Customer.{Name LIMIT 1 PER OWNER}", "1", "requires a collection"),
+            ("Id WHERE (Id,Missing) IN ((7,'Seven'))", "Missing", "Expected a mapped scalar"),
+            ("Id WHERE (Id,Number) IN (('7','Seven'))", "'7'", "Incompatible row literal"),
+            ("Id WHERE (Id,Number) IN ((7))", "))", "too few cells"),
+            ("Id WHERE (Id,Number) IN ((7,'Seven',9))", ",9", "end of membership row"),
+            ("Id WHERE (Id,Number) IN ((7,null))", "null", "non-null scalar"),
+            ("Id WHERE (Id,Number) IN ($rows)", "$rows", "expected explicit row"),
             ("MAGIC(Number) AS N", "MAGIC", "Unknown SQL function"),
         ]):
             path = f"invalid-{i}"
@@ -134,6 +140,17 @@ def main():
             entry.write_text(declaration + "\n" + line + "\nreturn 0;\n")
             result = project()
             assert result.returncode and f":2:{line.index(location) + 1}:" in result.stderr and message in result.stderr, result
+        for declaration in ("$ids = 7;", '$ids vector<string> = ["7"];'):
+            line = "$rows = query { Invoices.{Id WHERE Id NOT IN ($ids)} };"
+            entry.write_text(declaration + "\n" + line + "\nreturn 0;\n")
+            result = project()
+            assert result.returncode and f":2:{line.index('$ids') + 1}:" in result.stderr, result
+            assert "Expected integer ID vector" in result.stderr, result
+        line = "$rows = query { Invoices.{Id WHERE (Id,Number) IN ((7,$wrong))} };"
+        entry.write_text("$wrong = 11;\n" + line + "\nreturn 0;\n")
+        result = project()
+        assert result.returncode and f":2:{line.index('$wrong') + 1}:" in result.stderr, result
+        assert "Expected string capture" in result.stderr, result
         print("PHP/JS framing, UTF-8 capture spans, both projections and compiler source diagnostics passed.", flush=True)
         if args.diagnostics_only:
             return
@@ -183,9 +200,10 @@ def main():
                                  "(7,'Seven'),(11,'Eleven'),(12,''),(13,CONCAT(REPEAT('x',300),CHAR(0),'Z')),"
                                  "(14,NULL),(15,REPEAT('b',128)); INSERT INTO Billing_Invoices VALUES (16,CONVERT(0xC3A9 USING utf8mb4),'Acme'); UPDATE Billing_Invoices SET CustomerName='Other' WHERE Id=11;")
             subprocess.run(["mariadb", "--no-defaults", "-uroot", f"--socket={socket}", "invoice_test"], check=True, text=True,
-                           input="""ALTER TABLE Billing_Invoices ADD BuyerKey INT;
-                           CREATE TABLE Customers (Id INT PRIMARY KEY, Name TEXT, Email TEXT);
-                           INSERT INTO Customers VALUES (1,'Alice','a@example.test'),(2,'Bob',NULL),(3,'Cass',NULL);
+                           input="""ALTER TABLE Billing_Invoices ADD BuyerKey INT, ADD TaxRate DECIMAL(20,4);
+                           UPDATE Billing_Invoices SET TaxRate=3.125 WHERE Id=7;
+                           CREATE TABLE Customers (Id INT PRIMARY KEY, Name TEXT, Email TEXT, TaxId TEXT);
+                           INSERT INTO Customers (Id,Name,Email) VALUES (1,'Alice','a@example.test'),(2,'Bob',NULL),(3,'Cass',NULL);
                            UPDATE Billing_Invoices SET BuyerKey=1 WHERE Id=7;
                            CREATE TABLE Recipient_Links (InvoiceId INT, CustomerId INT, PRIMARY KEY (InvoiceId,CustomerId));
                            INSERT INTO Recipient_Links VALUES (7,1),(7,2),(7,3);

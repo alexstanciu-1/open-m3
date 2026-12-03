@@ -122,6 +122,31 @@ class OpenM3QuerySession
 	}
 }
 
+/** Render the compiled ID predicate from decimal integer literals. */
+function openm3_id_membership(string $ids, string $prefix, string $empty_predicate): string
+{
+	if ($ids === "") {
+		return $empty_predicate;
+	}
+	return $prefix . $ids . ")";
+}
+
+/** Encode a captured string independently of connection quoting and backslash modes. */
+function openm3_sql_text(string $text): string
+{
+	return "CONVERT(X'" . bin2hex($text) . "' USING utf8mb4)";
+}
+
+/** Execute a compiled SELECT whose syntax requires the text protocol. */
+function openm3_direct_rows(string $sql): mysqli_result
+{
+	$db = OpenM3Query::active_session()->database();
+	$result = $db->query($sql);
+	if ($db->errno !== 0) { throw new Exception($db->error); }
+	$rows mysqli_result = $result;
+	return $rows;
+}
+
 /** Return false only for clean exhaustion. */
 function openm3_next_row(mysqli_cursor $cursor, dynamic &$row): bool
 {
