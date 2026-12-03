@@ -272,9 +272,9 @@ class CustomerWriteFields {
         $this->Email = $source->Email;
         $this->TaxId = $source->TaxId;
     }
-    public static function supplied(AuthoredCustomer $source, InvoiceSaveSelection $selection): hash<ItemFieldValue,string> {
+    public static function supplied(AuthoredCustomer $source, InvoiceSaveSelection $selection, bool $recipient): hash<ItemFieldValue,string> {
         $fields hash<ItemFieldValue,string> = [];
-        $bits0 = $source->orm_bits(0) & $selection->customer_word(0);
+        $bits0 = $source->orm_bits(0) & $selection->customer_word(0, $recipient);
         if (($bits0 & 2) !== 0) { $fields['Name'] = new ItemFieldValue($source->Name); }
         if (($bits0 & 1) !== 0) { $fields['Email'] = new ItemFieldValue($source->Email); }
         if (($bits0 & 4) !== 0) { $fields['TaxId'] = new ItemFieldValue($source->TaxId); }
@@ -291,19 +291,23 @@ class InvoiceSaveSelectors {
     public readonly InvoiceSaveSelection $item_quantity;
     public readonly InvoiceSaveSelection $number_customer_id;
     public readonly InvoiceSaveSelection $number_items;
+    public readonly InvoiceSaveSelection $number_recipients_email;
     public readonly InvoiceSaveSelection $number_recipients_id;
+    public readonly InvoiceSaveSelection $recipients_email;
     public readonly InvoiceSaveSelection $recipients_id;
     public function __construct() {
-        $this->all = new InvoiceSaveSelection(true, [], [], [], true, true);
-        $this->customer_email = new InvoiceSaveSelection(false, [0], [0], [1], false, false, false, false);
-        $this->customer_id = new InvoiceSaveSelection(false, [0], [0], [], false, false, true, false);
-        $this->delivery_note_text = new InvoiceSaveSelection(false, [0], [0], [], false, true, false, false);
-        $this->invoice_items = new InvoiceSaveSelection(false, [66], [13], [], true, false, false, false);
-        $this->item_description_quantity = new InvoiceSaveSelection(false, [0], [5], [], true, false, false, false);
-        $this->item_quantity = new InvoiceSaveSelection(false, [0], [4], [], true, false, false, false);
-        $this->number_customer_id = new InvoiceSaveSelection(false, [64], [0], [], false, false, true, false);
-        $this->number_items = new InvoiceSaveSelection(false, [64], [13], [], true, false, false, false);
-        $this->number_recipients_id = new InvoiceSaveSelection(false, [64], [0], [], false, false, false, true);
-        $this->recipients_id = new InvoiceSaveSelection(false, [0], [0], [], false, false, false, true);
+        $this->all = new InvoiceSaveSelection(true, [], [], [], [], true, true);
+        $this->customer_email = new InvoiceSaveSelection(false, [0], [0], [1], [], false, false, false, false);
+        $this->customer_id = new InvoiceSaveSelection(false, [0], [0], [], [], false, false, true, false);
+        $this->delivery_note_text = new InvoiceSaveSelection(false, [0], [0], [], [], false, true, false, false);
+        $this->invoice_items = new InvoiceSaveSelection(false, [66], [13], [], [], true, false, false, false);
+        $this->item_description_quantity = new InvoiceSaveSelection(false, [0], [5], [], [], true, false, false, false);
+        $this->item_quantity = new InvoiceSaveSelection(false, [0], [4], [], [], true, false, false, false);
+        $this->number_customer_id = new InvoiceSaveSelection(false, [64], [0], [], [], false, false, true, false);
+        $this->number_items = new InvoiceSaveSelection(false, [64], [13], [], [], true, false, false, false);
+        $this->number_recipients_email = new InvoiceSaveSelection(false, [64], [0], [], [1], false, false, false, false);
+        $this->number_recipients_id = new InvoiceSaveSelection(false, [64], [0], [], [], false, false, false, true);
+        $this->recipients_email = new InvoiceSaveSelection(false, [0], [0], [], [1], false, false, false, false);
+        $this->recipients_id = new InvoiceSaveSelection(false, [0], [0], [], [], false, false, false, true);
     }
 }

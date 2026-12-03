@@ -138,11 +138,11 @@ def binders(namespace, invoice, models):
             code.append(guard)
         code.extend(f"        $this->{k} = {source_value(k, p)};" for k, p in fields.items())
         customer = name == scalar_type(invoice["properties"]["Customer"])
-        mask_args = ", InvoiceSaveSelection $selection" + ("" if customer else ", bool $item")
+        mask_args = ", InvoiceSaveSelection $selection" + (", bool $recipient" if customer else ", bool $item")
         code.extend(["    }", f"    public static function supplied(Authored{name} $source{mask_args}): hash<ItemFieldValue,string> {{",
                      "        $fields hash<ItemFieldValue,string> = [];"])
         for word in sorted({slots[key] // 16 for key in fields}):
-            mask = f"$selection->customer_word({word})" if customer else f"$selection->word($item, {word})"
+            mask = f"$selection->customer_word({word}, $recipient)" if customer else f"$selection->word($item, {word})"
             code.append(f"        $bits{word} = $source->orm_bits({word}) & {mask};")
         for k, prop in fields.items():
             word, bit = divmod(slots[k], 16)

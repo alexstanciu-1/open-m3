@@ -18,14 +18,16 @@ def compile_selection(compiler, source, invoice, item, note, customer):
         models["DeliveryNote"] = note
     if customer is not None:
         models["Customer"] = customer
+    recipients = invoice["properties"].get("Recipients", {})
+    junction = recipients.get("type.list") and recipients.get("storage", {}).get("manyToMany")
+    if junction and customer is not None and scalar_type(recipients) == customer["name"]:
+        models["Recipients"] = customer
     masks = {path: [0] * ((len(model["properties"]) + 15) // 16) for path, model in models.items()}
     nodes = []
     items = False
     note_text = False
     customer_id = False
     recipients_id = False
-    recipients = invoice["properties"].get("Recipients", {})
-    junction = recipients.get("type.list") and recipients.get("storage", {}).get("manyToMany")
     owner = invoice["properties"]["Items"]["storage"]["oneToMany"]
     for field in expr["fields"]:
         parent = field["parent"]
@@ -61,9 +63,13 @@ def compile_selection(compiler, source, invoice, item, note, customer):
             else:
                 word, bit = divmod(slots.index(key), 16)
                 masks[scope][word] |= 1 << bit
-    customer_words = masks.get("Customer", [])
-    return (f"new InvoiceSaveSelection(false, {masks['']}, {masks['Items']}, {customer_words if any(customer_words) else []}, "
-            f"{str(items).lower()}, {str(note_text).lower()}, {str(customer_id).lower()}, {str(recipients_id).lower()})")
+    words = [masks[""], masks["Items"]]
+    for path in ("Customer", "Recipients"):
+        selected = masks.get(path, [])
+        words.append(selected if any(selected) else [])
+    flags = (items, note_text, customer_id, recipients_id)
+    args = [*(str(mask) for mask in words), *(str(flag).lower() for flag in flags)]
+    return f"new InvoiceSaveSelection(false, {', '.join(args)})"
 
 
 def catalog(compiler, sources, metadata):
@@ -77,7 +83,7 @@ def catalog(compiler, sources, metadata):
     customer = models[scalar_type(reference)] if relation_kind(reference) == "reference" else None
     code = ["class InvoiceSaveSelectors {",
             "    public readonly InvoiceSaveSelection $all;"]
-    init = ["        $this->all = new InvoiceSaveSelection(true, [], [], [], true, true);"]
+    init = ["        $this->all = new InvoiceSaveSelection(true, [], [], [], [], true, true);"]
     for source in sorted(sources.glob("*.phs")):
         name = source.stem
         if not re.fullmatch(r"[a-z][a-z0-9_]*", name) or name == "all":

@@ -203,15 +203,17 @@ class PendingCustomers
 	private hash<bool,int> $lock_ids;
 	private hash<bool,int> $root_ids;
 	private hash<CustomerColumnMerge,string> $updates;
+	private vector<string> $recipient_pairs;
 
 	/** METHODS */
 	/** Validate at each occurrence before coalescing equal assignments to a stored row. */
-	public function merge_fields(AuthoredCustomer $customer, WriterOccurrence $route, InvoiceSaveSelection $selection): void
+	public function merge_fields(AuthoredCustomer $customer, WriterOccurrence $route, InvoiceSaveSelection $selection,
+		bool $recipient = false): void
 	{
 		$customer->orm_check_id($route->path . "." . $route->identity);
 		$id int = $customer->Id;
 		if ($id < 1 || $id > OrmIdentity::MAX_ID) { throw new Exception("Invalid Id at " . $route->path); }
-		foreach (CustomerWriteFields::supplied($customer, $selection) as $field => $entry)
+		foreach (CustomerWriteFields::supplied($customer, $selection, $recipient) as $field => $entry)
 		{
 			$rule = $route->fields[$field];
 			resolved_text_binding($rule, $entry->value);
@@ -223,6 +225,37 @@ class PendingCustomers
 			$group->rows[$id] = $entry;
 			if (!hash_contains($this->root_ids, $id)) { $this->lock_ids[$id] = true; }
 		}
+	}
+
+	/** Keep one membership check per owner and target, independently of target-row deduplication. */
+	public function collect_recipients(AuthoredInvoice $invoice, WriterOccurrence $route, InvoiceSaveSelection $selection): void
+	{
+		$owner = $invoice->Id;
+		if ($owner === null) { throw new Exception("Missing existing invoice at " . $route->path); }
+		$seen hash<bool,int> = [];
+		foreach ($invoice->Recipients as $customer)
+		{
+			if ($customer->Id === null) { throw new Exception("Missing " . $route->path . "." . $route->identity); }
+			$this->merge_fields($customer, $route, $selection, true);
+			$id int = $customer->Id;
+			if (!hash_contains($seen, $id)) {
+				$this->recipient_pairs[] = "(" . (string)$owner . "," . (string)$id . ")";
+				$seen[$id] = true;
+			}
+		}
+	}
+
+	/** Lock the exact selected junction rows before updating their shared targets. */
+	private function check_recipient_pairs(mysqli $db, WriterOccurrence $route, vector<string> $pairs): void
+	{
+		$owner = mysql_identifier($route->owner_column);
+		$target = mysql_identifier($route->target_column);
+		$table = mysql_identifier($route->junction);
+		$keys = implode(",", $pairs);
+		$result = $db->query("SELECT $target FROM $table WHERE ($owner,$target) IN ($keys) FOR UPDATE");
+		if ($db->errno !== 0) { throw new Exception($db->error); }
+		$rows mysqli_result = $result;
+		if ($rows->num_rows !== count($pairs)) { throw new Exception("Missing membership at " . $route->path); }
 	}
 
 	/** Claim each distinct object once and remember every occurrence that must validate its fields. */
@@ -275,6 +308,15 @@ class PendingCustomers
 	public function write(SaveStatements $statements, vector<InvoiceData> $invoices, AppData $merge, AppData $data): void
 	{
 		$model = InvoiceWriteModel::get();
+		$pairs vector<string> = [];
+		foreach ($this->recipient_pairs as $pair) {
+			$pairs[] = $pair;
+			if (count($pairs) === 500) {
+				$this->check_recipient_pairs($statements->db(), $model->recipients, $pairs);
+				$pairs = [];
+			}
+		}
+		if (count($pairs) > 0) { $this->check_recipient_pairs($statements->db(), $model->recipients, $pairs); }
 		$updating = count($this->updates) > 0;
 		self::lock_targets($statements->db(), $model->customers, $this->root_ids, $updating);
 		self::lock_targets($statements->db(), $model->customer_reference, $this->lock_ids, $updating);
@@ -1131,6 +1173,10 @@ class OrmTransaction {
 				foreach ($graph->Invoices as $record) {
 					$record->orm_check_id("App.Invoices.Id");
 					$id = $record->Id;
+					if ($selection->recipient_scalars && count($record->Recipients) > 0) {
+						if ($customers === null) { $customers = PendingCustomers::begin($tx); }
+						$customers->collect_recipients($record, InvoiceWriteModel::get()->recipients, $selection);
+					}
 					$reference = $record->Customer;
 					if ($selection->customer_scalars && !$selection->unrestricted && $reference !== null && $reference->Id === null) {
 						throw new Exception("Expected an existing Id at App.Invoices.Customer.Id");

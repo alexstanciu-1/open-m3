@@ -675,6 +675,24 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             added, = query(f"INSERT INTO {customers} (Name) VALUES ('Recipient C'); SELECT LAST_INSERT_ID()")
             query(f"INSERT INTO {junction} (InvoiceId,CustomerId) VALUES "
                   f"({first},{customer}),({first},{other}),({second},{customer}),({second},{other})")
+            recipient_email = [work / "native/program", socket, "--recipient-email", str(first),
+                               str(second), str(customer)]
+            before_pair = query(pair)
+            before_links = query(links)
+            subprocess.run([*recipient_email, "shared"], check=True)
+            assert query(f"SELECT Name,Email FROM {customers} WHERE Id={customer}") == [
+                "Shared customer fixture\trecipient@example.test"]
+            assert query(pair) == before_pair and query(links) == before_links
+
+            query(f"DELETE FROM {junction} WHERE InvoiceId={second} AND CustomerId={customer}")
+            incomplete_links = query(links)
+            before_customers = query(f"SELECT * FROM {customers} ORDER BY Id")
+            failed = subprocess.run([*recipient_email, "missing"], capture_output=True, text=True)
+            assert failed.returncode and "Missing membership at App.Invoices.Recipients" in failed.stdout, failed
+            assert query(pair) == before_pair and query(links) == incomplete_links
+            assert query(f"SELECT * FROM {customers} ORDER BY Id") == before_customers
+            query(f"INSERT INTO {junction} (InvoiceId,CustomerId) VALUES ({second},{customer})")
+            print(f"Verified one shared recipient update, zero link writes and missing-pair rollback on {junction}.")
             query(f"INSERT INTO {lines} ({owner_column},Description,Quantity) VALUES "
                   f"({first},'scope one',1),({first},'scope two',2)")
             item_sql = f"SELECT Id FROM {lines} WHERE {owner_column}={first} ORDER BY Id"

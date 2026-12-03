@@ -732,6 +732,31 @@ function save_selected_customer_email(mysqli $db, int $first, int $second, int $
 	}
 }
 
+/** Exercise a shared target update and the transactional membership check on each invoice. */
+function save_recipient_email(mysqli $db, int $first, int $second, int $target, bool $missing): void
+{
+	$app = new AuthoredApp();
+	foreach ([$first, $second] as $owner)
+	{
+		$recipient = new AuthoredCustomer();
+		$recipient->Id = $target;
+		$recipient->set_Email($missing ? "rollback@example.test" : "recipient@example.test");
+		$recipient->set_Name("excluded " . (string)$owner);
+		$invoice = new AuthoredInvoice();
+		$invoice->Id = $owner;
+		$invoice->set_Number("should roll back");
+		$invoice->Recipients[] = $recipient;
+		$app->Invoices[] = $invoice;
+	}
+	$selectors = InvoiceWriteModel::get()->selectors;
+	$selection = $missing ? $selectors->number_recipients_email : $selectors->recipients_email;
+	$before = session_write_count($db);
+	Orm::db_save($db, $app, Orm::MERGE, $selection);
+	if (session_write_count($db) - $before !== 1) {
+		throw new Exception("Expected exactly one write for selected Recipients.Email");
+	}
+}
+
 /** Reassign a reference or reject a changed customer identity after the first invoice batch. */
 function selected_customer_save(mysqli $db, int $owner, int $sibling, int $target, string $mode): void
 {
@@ -964,6 +989,10 @@ try {
 	}
 	if (count($args) === 7 && $args[2] === "--selected-customer") {
 		selected_customer_save($db, (int)$args[3], (int)$args[4], (int)$args[5], $args[6]);
+		return 0;
+	}
+	if (count($args) === 7 && $args[2] === "--recipient-email") {
+		save_recipient_email($db, (int)$args[3], (int)$args[4], (int)$args[5], $args[6] === "missing");
 		return 0;
 	}
 	if (count($args) === 6 && $args[2] === "--selected-customer-email") {
