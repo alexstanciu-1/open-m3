@@ -39,28 +39,30 @@ def bind_method(target, models):
 def owned_adapters(app, models):
     """Prepare physical routes once and compile typed graph access for each declared edge."""
     members, init, methods, calls = [], [], [], []
+    parts = {}
     binders = {}
     for index, (collection, parent, field, target) in enumerate(owned_properties(app, models)):
+        parts.setdefault(collection, []).append(field)
         path = f"{app['name']}.{collection}.{field}"
         base = f"{app['name']}.{collection}"
         members.extend([f"    private WriterOccurrence $route_{index};", f"    private WriterOccurrence $parent_{index};"])
         init.extend([f"        $this->route_{index} = writer_occurrence({literal(path)});",
                      f"        $this->parent_{index} = writer_occurrence({literal(base)});"])
-        calls.append(f"        $this->save_{index}($graph, $selection, $statements, $tx);")
+        calls.append(f"        $this->save_{index}($graph, $selection, $statements, $tx, $parents);")
         methods.extend([f"    private function save_{index}({app['namespace']}\\{app['name']} $graph, InvoiceSaveSelection $selection,"
-                        " SaveStatements $statements, DatabaseTransaction $tx): void {",
+                        " SaveStatements $statements, DatabaseTransaction $tx, OwnedParentIds $parents): void {",
                         f"        $route = $this->route_{index};",
                         "        $mask = $selection->owned_mask($route->path);",
                         "        if ($mask === null) { return; }",
                         "        $rows vector<OwnedOneEdit> = [];",
-                        f"        foreach ($graph->{collection} as $parent) {{",
+                        f"        foreach ($graph->{collection} as $position => $parent) {{",
                         f"            $source = $parent->{field};",
                         "            if ($source === null) {",
                         f"                if ($parent->orm_has({literal(field)})) {{ throw new Exception('Explicit removal is unsupported at ' . $route->path); }}",
                         "                continue;", "            }",
                         f"            $parent->orm_check_write_id({literal(base + '.Id')});",
                         "            $owner = $parent->Id;",
-                        "            if ($owner === null) { throw new Exception('Expected existing owner at ' . $route->path); }",
+                        f"            if ($owner === null) {{ $owner = $parents->get($this->parent_{index}->path, $position); }}",
                         f"            $rows[] = $this->bind_{target['name']}($source, $owner, $route, $mask, $tx);",
                         "            if (count($rows) === 500) {",
                         f"                save_owned_one_batch($statements, $this->parent_{index}, $route, $rows);",
@@ -68,8 +70,14 @@ def owned_adapters(app, models):
                         f"        if (count($rows) > 0) {{ save_owned_one_batch($statements, $this->parent_{index}, $route, $rows); }}", "    }"])
         if target["name"] not in binders:
             binders[target["name"]] = bind_method(target, models)
+    for collection, prop in app["properties"].items():
+        if prop.get("type.list") and not prop.get("struct.weakref"):
+            parent = models[scalar_type(prop)]
+            supplied = " || ".join(f"$parent->{field} !== null" for field in parts.get(collection, []))
+            methods.extend([f"    public function has_{collection}({parent['namespace']}\\{parent['name']} $parent): bool {{",
+                            f"        return {supplied or 'false'};", "    }"])
     for code in binders.values():
         methods.extend(code)
     return "\n".join(["class OwnedOneRoutes {", *members, "    public function __construct() {", *init, "    }",
                       f"    public function save({app['namespace']}\\{app['name']} $graph, InvoiceSaveSelection $selection,"
-                      " SaveStatements $statements, DatabaseTransaction $tx): void {", *calls, "    }", *methods, "}", ""])
+                      " SaveStatements $statements, DatabaseTransaction $tx, OwnedParentIds $parents): void {", *calls, "    }", *methods, "}", ""])

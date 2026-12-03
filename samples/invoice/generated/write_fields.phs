@@ -278,8 +278,8 @@ class CustomerWriteFields {
     public string $Name;
     public ?string $Email;
     public ?string $TaxId;
-    public static function columns(string $key): vector<string> {
-        return [mysql_identifier($key), mysql_identifier('Name'), mysql_identifier('Email'), mysql_identifier('TaxId')];
+    public static function columns(): vector<string> {
+        return [mysql_identifier('Name'), mysql_identifier('Email'), mysql_identifier('TaxId')];
     }
     public function bind_fields(CustomerResolvedScalars $fields, InvoiceInsertBatch $batch): void {
         $batch->values[] = resolved_text_binding($fields->Name, $this->Name);

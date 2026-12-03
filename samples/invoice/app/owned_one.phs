@@ -1,4 +1,42 @@
-/** Scalar changes and deferred identity for a single record owned by an existing parent. */
+/** Correlate positions in one root collection with its parent insert batch. */
+class OwnedParentBatch
+{
+	public hash<int,int> $slots;
+	public hash<int,int> $ids;
+}
+
+/** Parent identities visible only to the owned writers of this graph save. */
+class OwnedParentIds
+{
+	private hash<OwnedParentBatch,string> $batches;
+
+	public function track(string $path, int $position, int $slot): void
+	{
+		if (!hash_contains($this->batches, $path)) {
+			$this->batches[$path] = new OwnedParentBatch();
+		}
+		$this->batches[$path]->slots[$position] = $slot;
+	}
+
+	public function resolve(string $path, const vector<int> &$allocated): void
+	{
+		if (!hash_contains($this->batches, $path)) { return; }
+		$batch = $this->batches[$path];
+		foreach ($batch->slots as $position => $slot) {
+			$batch->ids[$position] = $allocated[$slot];
+		}
+	}
+
+	public function get(string $path, int $position): int
+	{
+		if (!hash_contains($this->batches, $path) || !hash_contains($this->batches[$path]->ids, $position)) {
+			throw new Exception("Missing inserted parent at " . $path);
+		}
+		return $this->batches[$path]->ids[$position];
+	}
+}
+
+/** Scalar changes and deferred identity for a single record owned by one parent. */
 class OwnedOneEdit
 {
 	public int $owner;

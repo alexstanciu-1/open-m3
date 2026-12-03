@@ -91,11 +91,15 @@ def binders(namespace, invoice, models, owner):
         for k, prop in fields.items():
             nullable = "" if prop.get("required") else "?"
             code.append(f"    public {nullable}string ${k};")
-        columns = ", ".join(f"mysql_identifier({k})" for k in ["$key", *map(literal, fields)])
+        customer = name == scalar_type(invoice["properties"]["Customer"])
+        names_sql = list(map(literal, fields))
+        if not customer:
+            names_sql.insert(0, "$key")
+        columns = ", ".join(f"mysql_identifier({k})" for k in names_sql)
         slots = {key: i for i, key in enumerate(sorted(models[name]["properties"]))}
         root = name == invoice["name"]
         selection_arg = ", InvoiceSaveSelection $selection" if root else ""
-        code.extend(["    public static function columns(string $key): vector<string> {",
+        code.extend([f"    public static function columns({'' if customer else 'string $key'}): vector<string> {{",
                      f"        return [{columns}];", "    }",
                      f"    public function bind_fields({name}ResolvedScalars $fields, InvoiceInsertBatch $batch{selection_arg}): void {{"])
         for key in fields:
@@ -168,7 +172,6 @@ def binders(namespace, invoice, models, owner):
         if owner_key:
             code.append(guard)
         code.extend(f"        $this->{k} = {source_value(k, p)};" for k, p in fields.items())
-        customer = name == scalar_type(invoice["properties"]["Customer"])
         mask_args = ", SaveFieldMask $mask" if customer else ", InvoiceSaveSelection $selection, bool $item"
         code.extend(["    }", f"    public static function supplied(Authored{name} $source{mask_args}): hash<ItemFieldValue,string> {{",
                      "        $fields hash<ItemFieldValue,string> = [];"])

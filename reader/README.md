@@ -53,7 +53,9 @@ Run `model-reader --table-paths App NAMESPACE MANIFEST.json` with the same JSON 
 of model file paths used by `--storage`. The output contains `by_path` and
 `by_table` JSON objects. This offline preview implements the new naming design.
 The invoice writer uses the entry mapping for supplied App scalars and the owned
-one-to-one mappings for Address on existing Customers and Invoices. Other
+one-to-one mappings for Address on new and existing Customers and Invoices.
+A new parent and its address can be saved together. Their IDs become visible
+on the objects when the outer transaction commits. Other
 relationship writes in the checked-in sample use the existing invoice storage mappings. Run the boundary checks with
 `python3 reader/tests/table_paths.py /tmp/openm3-model-build/model-reader`.
 

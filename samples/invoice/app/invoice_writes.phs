@@ -292,8 +292,8 @@ class PendingCustomers
 		if ($rows->num_rows !== count($pairs)) { throw new Exception("Missing membership at " . $route->path); }
 	}
 
-	/** Claim each distinct object once and remember every occurrence that must validate its fields. */
-	public function collect(AuthoredCustomer $customer, int $invoice_slot): void
+	/** Collect the occurrence and return the shared insert slot, or -1 for a persisted customer. */
+	public function collect(AuthoredCustomer $customer, int $invoice_slot): int
 	{
 		$path = $invoice_slot === 0 ? "App.Customers.Id" : "App.Invoices.Customer.Id";
 		$customer->orm_check_write_id($path);
@@ -309,7 +309,7 @@ class PendingCustomers
 				$this->existing_links[$invoice_slot] = $key;
 				if (!hash_contains($this->root_ids, $key)) { $this->lock_ids[$key] = true; }
 			}
-			return;
+			return -1;
 		}
 
 		$slot = $this->claim_new($customer);
@@ -320,6 +320,7 @@ class PendingCustomers
 			$this->references[$slot] = true;
 			$this->new_links[$invoice_slot] = $slot;
 		}
+		return $slot;
 	}
 
 	/** Record a locked invoice whose new customer will receive its identity later in this save. */
@@ -381,7 +382,7 @@ class PendingCustomers
 
 	/** Check existing references before a new customer can acquire a stale supplied ID. */
 	public function write(SaveStatements $statements, vector<InvoiceData> $invoices, AppData $merge, AppData $data,
-		InvoiceSaveSelection $selection): void
+		InvoiceSaveSelection $selection, OwnedParentIds $parents): void
 	{
 		$model = InvoiceWriteModel::get();
 		$pairs vector<string> = [];
@@ -449,6 +450,7 @@ class PendingCustomers
 			$this->insert_customer_batch($statements, $model, $selection, $begin, $end, $root, $reference, $recipient);
 			$begin = $end;
 		}
+		$parents->resolve($model->customers->path, $this->ids);
 		foreach ($this->recipient_links as $customer_slot => $links) {
 			$generated_id = $this->ids[$customer_slot];
 			foreach ($links->owners as $edit) {
@@ -470,14 +472,13 @@ class PendingCustomers
 		$rules hash<WriterField,string> = [];
 		$columns vector<string> = [];
 		if ($selection->unrestricted) {
-			$columns = CustomerWriteFields::columns($model->customers->identity);
+			$columns = CustomerWriteFields::columns();
 		}
 		else
 		{
 			if ($root) { self::select_create_rules($model->customers, $selection->root_fields, $rules); }
 			if ($reference) { self::select_create_rules($model->customer_reference, $selection->reference_fields, $rules); }
 			if ($recipient) { self::select_create_rules($model->recipients, $selection->recipient_fields, $rules); }
-			$columns[] = mysql_identifier($model->customers->identity);
 			foreach ($rules as $name => $rule) { $columns[] = mysql_identifier($name); }
 		}
 		$mask = $root ? $selection->root_fields : ($reference ? $selection->reference_fields : $selection->recipient_fields);
@@ -488,7 +489,6 @@ class PendingCustomers
 		for ($slot = $begin; $slot < $end; $slot += 1)
 		{
 			$customer = $this->records[$slot];
-			$batch->values[] = null;
 			if ($selection->unrestricted)
 			{
 				$fields = new CustomerWriteFields();
@@ -516,7 +516,7 @@ class PendingCustomers
 		$rows = $end - $begin;
 		$sql = insert_batch_sql($model->customers->table, $columns, $rows,
 			" RETURNING " . mysql_identifier($model->customers->identity));
-		$types = "i" . str_repeat("s", count($columns) - 1);
+		$types = str_repeat("s", count($columns));
 		$stmt = $statements->execute_statement($sql, str_repeat($types, $rows), $batch->values, "Insert customers");
 		$result = $stmt->get_result();
 		if (!$result) {
@@ -1447,7 +1447,8 @@ class OrmTransaction {
 	{
 		$tx = $this->transaction;
 		$tx->execute(function(mysqli $db) use ($tx, $input, $replace_paths, $selector): void {
-			$selection = InvoiceWriteModel::get()->selectors->all;
+			$model = InvoiceWriteModel::get();
+			$selection = $model->selectors->all;
 			if ($selector !== null) { $selection = $selector; }
 			$replace_items = false;
 			$replace_recipients = false;
@@ -1463,7 +1464,6 @@ class OrmTransaction {
 			}
 			else if (is_array($replace_paths))
 			{
-				$model = InvoiceWriteModel::get();
 				foreach ($replace_paths as $entry)
 				{
 					if (!is_string($entry)) {
@@ -1491,6 +1491,7 @@ class OrmTransaction {
 			$data = invoice_save_command($input);
 			$invoices = $data->Invoices;
 			$graph = $data->graph;
+			$parents = new OwnedParentIds();
 			if ($graph !== null && $selection->entry_fields->selected) {
 				merge_entry_scalars($db, $graph, $selection);
 			}
@@ -1500,15 +1501,18 @@ class OrmTransaction {
 			$customers ?PendingCustomers = null;
 			if ($graph !== null && $selection->root_fields->selected && count($graph->Customers) > 0) {
 				$customers = PendingCustomers::begin($tx);
-				foreach ($graph->Customers as $customer) {
-					$customers->collect($customer, 0);
+				foreach ($graph->Customers as $position => $customer) {
+					$slot = $customers->collect($customer, 0);
+					if ($slot >= 0 && $model->owned->has_Customers($customer)) {
+						$parents->track($model->customers->path, $position, $slot);
+					}
 					if ($customer->Id !== null) {
 						$customers->merge_fields($customer, InvoiceWriteModel::get()->customers, $selection->root_fields);
 					}
 				}
 			}
 			if ($graph !== null && $selection->invoices) {
-				foreach ($graph->Invoices as $record) {
+				foreach ($graph->Invoices as $position => $record) {
 					$record->orm_check_write_id("App.Invoices.Id");
 					$id = $record->Id;
 					if ($selection->recipient_scalars && count($record->Recipients) > 0) {
@@ -1538,6 +1542,9 @@ class OrmTransaction {
 						}
 						if ($selection->recipients_id && $record->orm_has_unlinks_Recipients()) {
 							throw new Exception("Unlink requires an existing invoice at App.Invoices.Recipients");
+						}
+						if ($model->owned->has_Invoices($record)) {
+							$parents->track($model->invoice->path, $position, count($invoices));
 						}
 						$invoices[] = invoice_create_input($record, $selection, count($invoices) + 1, $tx, $customers);
 						if ($selection->customer_id && $reference !== null)
@@ -1574,7 +1581,7 @@ class OrmTransaction {
 					$selection, $expected_customers, $tx, $customers);
 			}
 			if ($customers !== null) {
-				$customers->write($statements, $invoices, $merge, $data, $selection);
+				$customers->write($statements, $invoices, $merge, $data, $selection, $parents);
 			}
 			apply_item_edits($statements, $merge->ItemEdits, true, $replace_items);
 			// Validate every supplied identity before a new row could acquire that ID.
@@ -1601,6 +1608,7 @@ class OrmTransaction {
 				if ($customers !== null) { $customers->resolve_recipient_owners($ids, $merge); }
 				if ($selection->recipients_id || $selection->note_text) { insert_invoice_relations($statements, $invoices, $ids); }
 				for ($slot = 1; $slot <= $count; $slot += 1) { $batch->allocated[] = $ids[$slot]; }
+				$parents->resolve($model->invoice->path, $batch->allocated);
 			}
 			$authored_items->flush($statements);
 			apply_recipient_edits($statements, $merge->RecipientEdits, true);
@@ -1610,7 +1618,7 @@ class OrmTransaction {
 			apply_recipient_edits($statements, $data->RecipientEdits);
 			apply_delivery_note_edits($statements, $data->DeliveryNoteEdits);
 			if ($graph !== null) {
-				InvoiceWriteModel::get()->owned->save($graph, $selection, $statements, $tx);
+				$model->owned->save($graph, $selection, $statements, $tx, $parents);
 			}
 			$statements->close();
 		});

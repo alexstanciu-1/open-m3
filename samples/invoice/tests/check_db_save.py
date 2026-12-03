@@ -1088,7 +1088,7 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
                 else:
                     assert selected_id > 0 and len(writes) == 3, writes
                     create, delete, insert = writes
-                    assert create.startswith(f"INSERT INTO `{customers}` (`Id`, `Name`)"), create
+                    assert create.startswith(f"INSERT INTO `{customers}` (`Name`)"), create
                     assert delete.startswith(f"DELETE FROM `{junction}`") and sorted(re.findall(pair_pattern, delete)) == sorted(removed)
                     new_pairs = {(owner, str(selected_id)) for owner in owners}
                     assert insert.startswith(f"INSERT INTO `{junction}`") and sorted(re.findall(pair_pattern, insert)) == sorted(new_pairs)
@@ -1118,7 +1118,7 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
                     assert query(f"SELECT * FROM {customers} ORDER BY Id") == prior_customers
                 else:
                     assert target > 0 and len(writes) == 2, writes
-                    assert writes[0].startswith(f"INSERT INTO `{customers}` (`Id`, `Name`)"), writes
+                    assert writes[0].startswith(f"INSERT INTO `{customers}` (`Name`)"), writes
                     assert writes[1].startswith(f"UPDATE `{invoices}` SET `{reference}` = CASE"), writes
                     assert query(parent_rows) == [f"{owner}\t{target}" if owner in owners else f"{owner}\t{old}"
                                                   for owner, old in (row.split("\t") for row in prior_parents)]
@@ -1139,7 +1139,7 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             before = query(f"SELECT * FROM {customers} ORDER BY Id")
             created, writes = customer_intent("create", 0)
             assert created > 0 and len(writes) == 2, writes
-            assert writes[0].startswith(f"INSERT INTO `{customers}` (`Id`, `Name`)"), writes
+            assert writes[0].startswith(f"INSERT INTO `{customers}` (`Name`)"), writes
             assert writes[1].startswith(f"UPDATE `{invoices}` SET `{reference}` = CASE"), writes
             assert query(f"SELECT * FROM {customers} WHERE Id<>{created} ORDER BY Id") == before
             assert query(f"SELECT Name,Email FROM {customers} WHERE Id={created}") == ["Created shared customer\tNULL"]
@@ -1313,3 +1313,20 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             items_command("delete", left)
             assert items() == survivors and fresh_sql("SELECT Id FROM Invoices") == [str(right)]
             print("Verified occurrence Items sequence, published IDs, merge, matched replacement and owner-scoped delete.")
+
+            customer, = fresh_sql("INSERT INTO Customers (Name) VALUES ('existing') RETURNING Id")
+            fresh_sql("ALTER SEQUENCE Customer_Id_seq RESTART WITH 701; "
+                      "ALTER SEQUENCE Invoice_Id_seq RESTART WITH 801; "
+                      "ALTER TABLE Invoices_Address ADD CONSTRAINT reject_new_address CHECK (Street <> 'rejected street')")
+            output = subprocess.check_output([work / "native/program", socket, "--new-parent-addresses",
+                                              customer, str(right)], text=True)
+            new_customer, new_invoice, a, b = map(int, output.split())
+            assert new_customer >= 701 and new_invoice >= 801 and a != b and min(a, b) > 0
+            assert fresh_sql("SELECT Id,Name FROM Customers ORDER BY Id") == [
+                f"{customer}\texisting", f"{new_customer}\tnew address owner"]
+            assert fresh_sql("SELECT Id,CustomerId FROM Invoices ORDER BY Id") == [
+                f"{right}\tNULL", f"{new_invoice}\t{new_customer}"]
+            assert fresh_sql("SELECT Id,CustomerId,Street FROM Customers_Address") == [f"{a}\t{new_customer}\tcustomer street"]
+            assert fresh_sql("SELECT Id,InvoiceId,Street FROM Invoices_Address") == [f"{b}\t{new_invoice}\tinvoice street"]
+            assert items() == survivors
+            print("Verified both new parents and owned addresses, late rollback, private IDs and same-object retry.")

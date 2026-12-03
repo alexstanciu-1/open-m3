@@ -1487,6 +1487,53 @@ function occurrence_items_lifecycle(mysqli $db, vector<string> $args): void
 	Orm::db_save($db, $app, $mode);
 }
 
+/** Roll back both new parents and their owned rows, then retry the original graph. */
+function new_parent_addresses(mysqli $db, int $stored_customer, int $stored_invoice): void
+{
+	$app = new AuthoredApp();
+	$existing_customer = new AuthoredCustomer();
+	$existing_customer->Id = $stored_customer;
+	$existing_invoice = new AuthoredInvoice();
+	$existing_invoice->Id = $stored_invoice;
+	$customer = new AuthoredCustomer();
+	$customer->set_Name("new address owner");
+	$invoice = new AuthoredInvoice();
+	$invoice->set_Number("new address owner");
+	$invoice->set_CustomerName("new address owner");
+	$invoice->set_Customer($customer);
+	$a = new Omi\OpenM3\InvoiceProject\Address();
+	$a->set_Street("customer street");
+	$b = new Omi\OpenM3\InvoiceProject\Address();
+	$b->set_Street("rejected street");
+	$customer->set_Address($a);
+	$invoice->set_Address($b);
+	$app->set_Customers([$existing_customer, $customer]);
+	$app->set_Invoices([$existing_invoice, $invoice]);
+	try {
+		Orm::db_save($db, $app);
+		throw new Exception("Expected late address constraint failure");
+	}
+	catch (Exception $error) {
+		if (!str_contains($error->get_message(), "reject_new_address")) { throw $error; }
+	}
+	if ($customer->Id !== null || $invoice->Id !== null || $a->Id !== null || $b->Id !== null) {
+		throw new Exception("Published an identity after rollback");
+	}
+	$query = "SELECT (SELECT COUNT(*) FROM Customers WHERE Name='new address owner') + "
+		. "(SELECT COUNT(*) FROM Invoices WHERE Number='new address owner') + "
+		. "(SELECT COUNT(*) FROM Customers_Address) + (SELECT COUNT(*) FROM Invoices_Address)";
+	$result mysqli_result = $db->query($query);
+	if ((int)$result->fetch_row()[0] !== 0) { throw new Exception("Failed graph left rows"); }
+	$b->set_Street("invoice street");
+	q_transaction($db, function(OrmTransaction $tx) use ($app, $customer, $invoice, $a, $b): void {
+		$tx->db_save($app);
+		if ($customer->Id !== null || $invoice->Id !== null || $a->Id !== null || $b->Id !== null) {
+			throw new Exception("Published an identity before commit");
+		}
+	});
+	echo (string)$customer->Id, " ", (string)$invoice->Id, " ", (string)$a->Id, " ", (string)$b->Id, "\n";
+}
+
 /** Exercise one owned type at two homes, with private IDs, rollback, retry and owner checks. */
 function save_owned_addresses(mysqli $db): void
 {
@@ -1573,9 +1620,13 @@ $args = cli_arguments();
 $socket string = $args[1];
 $entry_test = count($args) === 4 && $args[2] === "--entry-save";
 $database = ($entry_test || (count($args) === 3 && $args[2] === "--owned-addresses")) ? "occurrence_test" : "invoice_test";
-if (count($args) >= 4 && $args[2] === "--occurrence-items") { $database = "occurrence_items_test"; }
+if (count($args) >= 4 && ($args[2] === "--occurrence-items" || $args[2] === "--new-parent-addresses")) { $database = "occurrence_items_test"; }
 $db = new mysqli("localhost", "root", "", $database, 0, $socket);
 try {
+	if (count($args) === 5 && $args[2] === "--new-parent-addresses") {
+		new_parent_addresses($db, (int)$args[3], (int)$args[4]);
+		return 0;
+	}
 	if (count($args) >= 4 && $args[2] === "--occurrence-items") {
 		occurrence_items_lifecycle($db, $args);
 		return 0;

@@ -58,16 +58,16 @@ class OwnedOneRoutes {
         $this->route_1 = writer_occurrence('App.Invoices.Address');
         $this->parent_1 = writer_occurrence('App.Invoices');
     }
-    public function save(Omi\OpenM3\InvoiceProject\App $graph, InvoiceSaveSelection $selection, SaveStatements $statements, DatabaseTransaction $tx): void {
-        $this->save_0($graph, $selection, $statements, $tx);
-        $this->save_1($graph, $selection, $statements, $tx);
+    public function save(Omi\OpenM3\InvoiceProject\App $graph, InvoiceSaveSelection $selection, SaveStatements $statements, DatabaseTransaction $tx, OwnedParentIds $parents): void {
+        $this->save_0($graph, $selection, $statements, $tx, $parents);
+        $this->save_1($graph, $selection, $statements, $tx, $parents);
     }
-    private function save_0(Omi\OpenM3\InvoiceProject\App $graph, InvoiceSaveSelection $selection, SaveStatements $statements, DatabaseTransaction $tx): void {
+    private function save_0(Omi\OpenM3\InvoiceProject\App $graph, InvoiceSaveSelection $selection, SaveStatements $statements, DatabaseTransaction $tx, OwnedParentIds $parents): void {
         $route = $this->route_0;
         $mask = $selection->owned_mask($route->path);
         if ($mask === null) { return; }
         $rows vector<OwnedOneEdit> = [];
-        foreach ($graph->Customers as $parent) {
+        foreach ($graph->Customers as $position => $parent) {
             $source = $parent->Address;
             if ($source === null) {
                 if ($parent->orm_has('Address')) { throw new Exception('Explicit removal is unsupported at ' . $route->path); }
@@ -75,7 +75,7 @@ class OwnedOneRoutes {
             }
             $parent->orm_check_write_id('App.Customers.Id');
             $owner = $parent->Id;
-            if ($owner === null) { throw new Exception('Expected existing owner at ' . $route->path); }
+            if ($owner === null) { $owner = $parents->get($this->parent_0->path, $position); }
             $rows[] = $this->bind_Address($source, $owner, $route, $mask, $tx);
             if (count($rows) === 500) {
                 save_owned_one_batch($statements, $this->parent_0, $route, $rows);
@@ -84,12 +84,12 @@ class OwnedOneRoutes {
         }
         if (count($rows) > 0) { save_owned_one_batch($statements, $this->parent_0, $route, $rows); }
     }
-    private function save_1(Omi\OpenM3\InvoiceProject\App $graph, InvoiceSaveSelection $selection, SaveStatements $statements, DatabaseTransaction $tx): void {
+    private function save_1(Omi\OpenM3\InvoiceProject\App $graph, InvoiceSaveSelection $selection, SaveStatements $statements, DatabaseTransaction $tx, OwnedParentIds $parents): void {
         $route = $this->route_1;
         $mask = $selection->owned_mask($route->path);
         if ($mask === null) { return; }
         $rows vector<OwnedOneEdit> = [];
-        foreach ($graph->Invoices as $parent) {
+        foreach ($graph->Invoices as $position => $parent) {
             $source = $parent->Address;
             if ($source === null) {
                 if ($parent->orm_has('Address')) { throw new Exception('Explicit removal is unsupported at ' . $route->path); }
@@ -97,7 +97,7 @@ class OwnedOneRoutes {
             }
             $parent->orm_check_write_id('App.Invoices.Id');
             $owner = $parent->Id;
-            if ($owner === null) { throw new Exception('Expected existing owner at ' . $route->path); }
+            if ($owner === null) { $owner = $parents->get($this->parent_1->path, $position); }
             $rows[] = $this->bind_Address($source, $owner, $route, $mask, $tx);
             if (count($rows) === 500) {
                 save_owned_one_batch($statements, $this->parent_1, $route, $rows);
@@ -105,6 +105,12 @@ class OwnedOneRoutes {
             }
         }
         if (count($rows) > 0) { save_owned_one_batch($statements, $this->parent_1, $route, $rows); }
+    }
+    public function has_Customers(Omi\OpenM3\InvoiceProject\Customer $parent): bool {
+        return $parent->Address !== null;
+    }
+    public function has_Invoices(Omi\OpenM3\InvoiceProject\Invoice $parent): bool {
+        return $parent->Address !== null;
     }
     private function bind_Address(Omi\OpenM3\InvoiceProject\Address $source, int $owner, WriterOccurrence $route, SaveFieldMask $mask, DatabaseTransaction $tx): OwnedOneEdit {
         $source->orm_check_write_id($route->path . '.Id');
