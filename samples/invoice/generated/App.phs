@@ -1,7 +1,22 @@
 namespace Omi\OpenM3\InvoiceProject {
 use OpenM3\Model\AppRoot;
 data class App implements AppRoot {
+  private int $orm_supplied_0 = 0;
+  public function orm_bits(int $word): int {
+    if ($word === 0) { return $this->orm_supplied_0; }
+    return 0;
+  }
+  public function orm_has(string $field): bool {
+    if ($field === 'Misc_Scalar') { return ($this->orm_supplied_0 & 4) !== 0; }
+    if ($field === 'Customers') { return ($this->orm_supplied_0 & 1) !== 0; }
+    if ($field === 'Invoices') { return ($this->orm_supplied_0 & 2) !== 0; }
+    return false;
+  }
+  public nullable<string> $Misc_Scalar;
+  public function set_Misc_Scalar(nullable<string> $value): void { $this->Misc_Scalar = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 4; }
   public vector<Customer> $Customers;
+  public function set_Customers(vector<Customer> $value): void { $this->Customers = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 1; }
   public vector<Invoice> $Invoices;
+  public function set_Invoices(vector<Invoice> $value): void { $this->Invoices = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 2; }
 }
 }

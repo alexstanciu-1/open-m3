@@ -9,6 +9,7 @@
     "Name"
   ],
   properties: {
+    Address: { type: "Address", "struct.sub": true },
     Name: {
       type: "string",
       required: true

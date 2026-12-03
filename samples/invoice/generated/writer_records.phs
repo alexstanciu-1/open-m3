@@ -1,13 +1,24 @@
 function writer_namespace(): string { return 'Omi\\OpenM3\\InvoiceProject'; }
 function writer_occurrence(string $path): WriterOccurrence {
-    if ($path === 'App.Customers') { return new WriterOccurrence('App.Customers', 'Customers', 'Id', '', '', '', '', '', true, 'Name|string|VARCHAR(255)|scalar|1;Email|string|VARCHAR(255)|scalar|0;TaxId|string|VARCHAR(255)|scalar|0'); }
-    if ($path === 'App.Invoices') { return new WriterOccurrence('App.Invoices', 'Invoices', 'Id', '', '', '', '', 'Invoice_Id_seq', false, 'Number|string|VARCHAR(255)|scalar|1;CustomerName|string|VARCHAR(255)|scalar|1;IssueDate|date|DATE|scalar|0;DueDate|date|DATE|scalar|0;TaxRate|float|DECIMAL(20,4)|scalar|0;Items|InvoiceItem||list|0;Recipients|Customer||list|0;Customer|Customer||reference|0;DeliveryNote|DeliveryNote||part|0'); }
+    if ($path === 'App') { return new WriterOccurrence('App', '$App', 'Id', '', '', '', '', '', false, 'Misc_Scalar|string|VARCHAR(255)|scalar|0;Customers|Customer||list|0;Invoices|Invoice||list|0'); }
+    if ($path === 'App.Customers') { return new WriterOccurrence('App.Customers', 'Customers', 'Id', '', '', '', '', '', true, 'Address|Address||part|0;Name|string|VARCHAR(255)|scalar|1;Email|string|VARCHAR(255)|scalar|0;TaxId|string|VARCHAR(255)|scalar|0'); }
+    if ($path === 'App.Invoices') { return new WriterOccurrence('App.Invoices', 'Invoices', 'Id', '', '', '', '', 'Invoice_Id_seq', false, 'Address|Address||part|0;Number|string|VARCHAR(255)|scalar|1;CustomerName|string|VARCHAR(255)|scalar|1;IssueDate|date|DATE|scalar|0;DueDate|date|DATE|scalar|0;TaxRate|float|DECIMAL(20,4)|scalar|0;Items|InvoiceItem||list|0;Recipients|Customer||list|0;Customer|Customer||reference|0;DeliveryNote|DeliveryNote||part|0'); }
     if ($path === 'App.Invoices.Items') { return new WriterOccurrence('App.Invoices.Items', 'InvoiceItems', 'Id', 'InvoiceId', '', '', '', '', true, 'InvoiceId|uint32|INT UNSIGNED|scalar|1;Description|string|VARCHAR(255)|scalar|1;Quantity|float|DECIMAL(20,4)|scalar|1;UnitPrice|float|DECIMAL(20,4)|scalar|0'); }
-    if ($path === 'App.Invoices.Recipients') { return new WriterOccurrence('App.Invoices.Recipients', 'Customers', 'Id', 'InvoiceId', 'InvoiceRecipients', 'CustomerId', '', '', true, 'Name|string|VARCHAR(255)|scalar|1;Email|string|VARCHAR(255)|scalar|0;TaxId|string|VARCHAR(255)|scalar|0'); }
-    if ($path === 'App.Invoices.Customer') { return new WriterOccurrence('App.Invoices.Customer', 'Customers', 'Id', '', '', '', 'CustomerId', '', true, 'Name|string|VARCHAR(255)|scalar|1;Email|string|VARCHAR(255)|scalar|0;TaxId|string|VARCHAR(255)|scalar|0'); }
+    if ($path === 'App.Invoices.Recipients') { return new WriterOccurrence('App.Invoices.Recipients', 'Customers', 'Id', 'InvoiceId', 'InvoiceRecipients', 'CustomerId', '', '', true, 'Address|Address||part|0;Name|string|VARCHAR(255)|scalar|1;Email|string|VARCHAR(255)|scalar|0;TaxId|string|VARCHAR(255)|scalar|0'); }
+    if ($path === 'App.Invoices.Customer') { return new WriterOccurrence('App.Invoices.Customer', 'Customers', 'Id', '', '', '', 'CustomerId', '', true, 'Address|Address||part|0;Name|string|VARCHAR(255)|scalar|1;Email|string|VARCHAR(255)|scalar|0;TaxId|string|VARCHAR(255)|scalar|0'); }
     if ($path === 'App.Invoices.DeliveryNote') { return new WriterOccurrence('App.Invoices.DeliveryNote', 'InvoiceDeliveryNotes', 'Id', 'Id', '', '', '', '', false, 'Text|string|VARCHAR(255)|scalar|1'); }
+    if ($path === 'App.Customers.Address') { return new WriterOccurrence('App.Customers.Address', 'Customers_Address', 'Id', 'CustomerId', '', '', '', 'Address_Id_seq', false, 'Street|string|VARCHAR(255)|scalar|0'); }
+    if ($path === 'App.Invoices.Address') { return new WriterOccurrence('App.Invoices.Address', 'Invoices_Address', 'Id', 'InvoiceId', '', '', '', 'Address_Id_seq', false, 'Street|string|VARCHAR(255)|scalar|0'); }
     throw new Exception("Unknown writer occurrence $path");
 }
+function entry_supplied_fields(Omi\OpenM3\InvoiceProject\App $source, SaveFieldMask $mask): hash<ItemFieldValue,string> {
+    $fields hash<ItemFieldValue,string> = [];
+    if (($source->orm_bits(0) & $mask->word(0) & 4) !== 0) {
+        $fields['Misc_Scalar'] = new ItemFieldValue($source->Misc_Scalar);
+    }
+    return $fields;
+}
+
 function invoice_delete_schema(): Schema {
     $schema = new Schema();
     $table_0 = new SchemaTable('Customer', []);
@@ -35,4 +46,79 @@ function invoice_delete_schema(): Schema {
     $relation = new SchemaRelation('App.Invoices.DeliveryNote', 'Invoices', 'Id');
     $table_4->relations['Id'] = $relation;
     return $schema;
+}
+class OwnedOneRoutes {
+    private WriterOccurrence $route_0;
+    private WriterOccurrence $parent_0;
+    private WriterOccurrence $route_1;
+    private WriterOccurrence $parent_1;
+    public function __construct() {
+        $this->route_0 = writer_occurrence('App.Customers.Address');
+        $this->parent_0 = writer_occurrence('App.Customers');
+        $this->route_1 = writer_occurrence('App.Invoices.Address');
+        $this->parent_1 = writer_occurrence('App.Invoices');
+    }
+    public function save(Omi\OpenM3\InvoiceProject\App $graph, InvoiceSaveSelection $selection, SaveStatements $statements, DatabaseTransaction $tx): void {
+        $this->save_0($graph, $selection, $statements, $tx);
+        $this->save_1($graph, $selection, $statements, $tx);
+    }
+    private function save_0(Omi\OpenM3\InvoiceProject\App $graph, InvoiceSaveSelection $selection, SaveStatements $statements, DatabaseTransaction $tx): void {
+        $route = $this->route_0;
+        $mask = $selection->owned_mask($route->path);
+        if ($mask === null) { return; }
+        $rows vector<OwnedOneEdit> = [];
+        foreach ($graph->Customers as $parent) {
+            $source = $parent->Address;
+            if ($source === null) {
+                if ($parent->orm_has('Address')) { throw new Exception('Explicit removal is unsupported at ' . $route->path); }
+                continue;
+            }
+            $parent->orm_check_write_id('App.Customers.Id');
+            $owner = $parent->Id;
+            if ($owner === null) { throw new Exception('Expected existing owner at ' . $route->path); }
+            $rows[] = $this->bind_Address($source, $owner, $route, $mask, $tx);
+            if (count($rows) === 500) {
+                save_owned_one_batch($statements, $this->parent_0, $route, $rows);
+                $rows = [];
+            }
+        }
+        if (count($rows) > 0) { save_owned_one_batch($statements, $this->parent_0, $route, $rows); }
+    }
+    private function save_1(Omi\OpenM3\InvoiceProject\App $graph, InvoiceSaveSelection $selection, SaveStatements $statements, DatabaseTransaction $tx): void {
+        $route = $this->route_1;
+        $mask = $selection->owned_mask($route->path);
+        if ($mask === null) { return; }
+        $rows vector<OwnedOneEdit> = [];
+        foreach ($graph->Invoices as $parent) {
+            $source = $parent->Address;
+            if ($source === null) {
+                if ($parent->orm_has('Address')) { throw new Exception('Explicit removal is unsupported at ' . $route->path); }
+                continue;
+            }
+            $parent->orm_check_write_id('App.Invoices.Id');
+            $owner = $parent->Id;
+            if ($owner === null) { throw new Exception('Expected existing owner at ' . $route->path); }
+            $rows[] = $this->bind_Address($source, $owner, $route, $mask, $tx);
+            if (count($rows) === 500) {
+                save_owned_one_batch($statements, $this->parent_1, $route, $rows);
+                $rows = [];
+            }
+        }
+        if (count($rows) > 0) { save_owned_one_batch($statements, $this->parent_1, $route, $rows); }
+    }
+    private function bind_Address(Omi\OpenM3\InvoiceProject\Address $source, int $owner, WriterOccurrence $route, SaveFieldMask $mask, DatabaseTransaction $tx): OwnedOneEdit {
+        $source->orm_check_write_id($route->path . '.Id');
+        $row = new OwnedOneEdit($owner, $source->Id);
+        if (($mask->word(0) & 1) !== 0 && ($row->id === null || $source->orm_has('Street'))) {
+            $row->fields['Street'] = new ItemFieldValue($source->Street);
+        }
+        if ($row->id === null) {
+            if (!$source->orm_claim_insert()) { throw new Exception('Repeated owned record at ' . $route->path); }
+            $tx->on_finish(function(bool $commit) use ($source, $row): void {
+                if ($commit) { $source->orm_finish_insert($row->allocated); }
+                else { $source->orm_finish_insert(null); }
+            });
+        }
+        return $row;
+    }
 }

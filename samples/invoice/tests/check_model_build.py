@@ -46,6 +46,14 @@ with tempfile.TemporaryDirectory() as temp:
         assert b"#[" not in source.read_bytes(), source
     original = generated.resolve()
     assert not build()["rebuilt"] and original == generated.resolve()
+    layout = app / "samples/invoice/writer-storage.json"
+    original_layout = layout.read_bytes()
+    layout.write_text(json.dumps({"layout": "occurrence"}))
+    assert build()["rebuilt"]
+    assert "'App.Invoices.Items', 'Invoices_Items'" in (generated / "writer_records.phs").read_text()
+    layout.write_bytes(original_layout)
+    assert build()["rebuilt"]
+    assert "'App.Invoices.Items', 'InvoiceItems'" in (generated / "writer_records.phs").read_text()
     models = app / "samples/invoice/src/model"
     credit = models / "credit.model"
     credit.write_text((models / "customer.model").read_text().replace("Customer", "CreditNote"))

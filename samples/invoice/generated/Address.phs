@@ -1,0 +1,55 @@
+namespace Omi\OpenM3\InvoiceProject {
+data class Address {
+  public ?int $Id;
+  private ?int $orm_persisted_id;
+  private ?bool $orm_expect_existing;
+  public function orm_set_expected_identity(bool $existing): void {
+    $this->orm_expect_existing = $existing;
+  }
+  public function orm_create_requested(): bool {
+    return $this->orm_expect_existing === false;
+  }
+  public function orm_update_requested(): bool {
+    return $this->orm_expect_existing === true;
+  }
+  public function orm_check_write_id(string $path): void {
+    $this->orm_check_id($path);
+    if ($this->orm_expect_existing === true && $this->Id === null) {
+      throw new Exception("Missing " . $path);
+    }
+    if ($this->orm_expect_existing === false && $this->Id !== null) {
+      throw new Exception("Create-only requires a missing Id at " . $path);
+    }
+  }
+  public function orm_remember_id(): void {
+    if ($this->orm_persisted_id === null) { $this->orm_persisted_id = $this->Id; }
+  }
+  public function orm_check_id(string $path): void {
+    if ($this->orm_persisted_id !== null && $this->Id !== $this->orm_persisted_id) {
+      throw new Exception("Cannot change persisted Id at " . $path);
+    }
+  }
+  private bool $orm_insert_pending = false;
+  public function orm_claim_insert(): bool {
+    if ($this->orm_insert_pending || $this->Id !== null) { return false; }
+    $this->orm_insert_pending = true;
+    return true;
+  }
+  public function orm_finish_insert(?int $id): void {
+    $this->Id = $id;
+    $this->orm_remember_id();
+    $this->orm_insert_pending = false;
+  }
+  private int $orm_supplied_0 = 0;
+  public function orm_bits(int $word): int {
+    if ($word === 0) { return $this->orm_supplied_0; }
+    return 0;
+  }
+  public function orm_has(string $field): bool {
+    if ($field === 'Street') { return ($this->orm_supplied_0 & 1) !== 0; }
+    return false;
+  }
+  public nullable<string> $Street;
+  public function set_Street(nullable<string> $value): void { $this->Street = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 1; }
+}
+}

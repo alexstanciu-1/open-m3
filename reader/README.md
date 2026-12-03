@@ -47,6 +47,32 @@ The query provider consumes its `metadata.json`. The diagnostic driver preserves
 ranges to half-open byte offsets in the authored file. The tracked invoice snapshot remains available for
 benchmarks and tests that deliberately edit generated code.
 
+## Preview occurrence-based table names
+
+Run `model-reader --table-paths App NAMESPACE MANIFEST.json` with the same JSON array
+of model file paths used by `--storage`. The output contains `by_path` and
+`by_table` JSON objects. This offline preview implements the new naming design.
+The invoice writer uses the entry mapping for supplied App scalars and the owned
+one-to-one mappings for Address on existing Customers and Invoices. Other
+relationship writes in the checked-in sample use the existing invoice storage mappings. Run the boundary checks with
+`python3 reader/tests/table_paths.py /tmp/openm3-model-build/model-reader`.
+
+To preview the MariaDB schema, use the same arguments with `--occurrence-ddl`.
+Use `--entry-init` separately to print the transaction that creates the
+default App row with ID 1. Both commands work offline. The invoice fixture
+for this design adds an App scalar and an owned Address under both Customer
+and Invoice. Run these commands from the repository root with the built
+`model-reader` on your path:
+
+```sh
+model-reader --occurrence-ddl App 'Omi\OpenM3\InvoiceProject' samples/invoice/occurrence-schema/manifest.json
+model-reader --entry-init App 'Omi\OpenM3\InvoiceProject' samples/invoice/occurrence-schema/manifest.json
+```
+
+The two Address tables share one MariaDB sequence, and each has a unique owner
+column. The preview targets a fresh schema. Existing installations require
+explicit data migration before switching writers or allocators.
+
 ## Generate and compile the invoice class
 
 The Simple C++ emitter uses the JSON runtime to read the model and its source
@@ -141,6 +167,20 @@ inputs and rebuild the invoice application. Use `--check` to verify regeneration
 python3 samples/invoice/refresh_writer.py /tmp/openm3-model-build/model-reader "$SCPP_ROOT"
 ```
 
+For a database created with `--occurrence-ddl`, set `layout` to `occurrence` in
+`samples/invoice/writer-storage.json` and rebuild. The compiler tracks this
+file as a generator input. For a standalone snapshot, use
+`refresh_writer.py MODEL_READER SCPP_ROOT --storage occurrence --output DIR`. The checked-in writer and the
+sample's `--sql` command use the legacy layout. Layout selection happens at
+build time. It involves no schema probes during a save.
+
+In the fresh layout, `App.Invoices.Items` maps to `Invoices_Items`. Its
+`InvoiceId` column scopes membership and deletes. The database supplies
+`Id` from the default `NEXT VALUE FOR InvoiceItem_Id_seq` and returns the
+identity and owner on insert. Merge, replacement and invoice deletion use
+the same prepared storage records. The query provider still uses the legacy
+reader mapping.
+
 Pass a generated invoice-project `App` to `Orm::db_save($db, $app)`. Put new
 invoices in `$app->Invoices`, new items in each invoice's `Items`, and existing
 customer objects with a persistent `Id` in `Recipients`. An optional new
@@ -190,6 +230,22 @@ on the cached write model:
 $selection = InvoiceWriteModel::get()->selectors->item_quantity;
 Orm::db_save($db, $app, Orm::MERGE, $selection);
 ```
+
+An omitted starting type resolves to the model marked `orm.entry`. For example,
+`return Customers.{Email};` and `return App::{Customers.{Email}};` prepare the
+same customer field mask. Selector members name properties of the current type.
+`*` selects direct writable scalars and the IDs of singular stored references.
+Collections and owned subobjects require an explicit path. On the invoice App, `return *;`, `return App::*;` and `return App::{*};`
+select `Misc_Scalar`. Only its setter marks it for update. Within `Invoices.{*}`, the wildcard includes invoice scalars
+and the Customer reference ID. Omitting the selector from `db_save` still saves
+the supplied graph.
+
+After provisioning `$App` and initializing row 1, call `$app->set_Misc_Scalar($value)`
+and `$invoice->set_Number($number)` on an existing invoice in the same graph.
+The prepared `app_scalar_number` selector or a default `db_save` updates both
+in one transaction. Explicit null clears the optional entry field. A missing
+entry row fails the save. Legacy databases require the entry table and row
+before saving App scalars.
 
 The transaction method takes the selector after the replacement mode too. The
 default selects all writable fields. A narrow selector updates the intersection

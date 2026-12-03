@@ -1,0 +1,6 @@
+[
+  "samples/invoice/occurrence-schema/app.json",
+  "samples/invoice/occurrence-schema/customer.json",
+  "samples/invoice/occurrence-schema/invoice.json",
+  "samples/invoice/occurrence-schema/address.json"
+]

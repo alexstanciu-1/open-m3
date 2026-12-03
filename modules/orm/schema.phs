@@ -9,6 +9,7 @@ class SchemaColumn {
 	public bool $primary;
 	public bool $implicit;
 	public bool $indexed;
+	public bool $unique;
 	public bool $auto_increment;
 	public string $sequence;
 	public bool $not_null;
@@ -41,6 +42,7 @@ class SchemaRelation {
 }
 
 class SchemaTable {
+	public string $owner_column;
 	public vector<string> $pair_key;
 	public string $model_name;
 	public hash<SchemaColumn,string> $columns;
@@ -79,15 +81,18 @@ function column_type(string $type, string $path): string
 	throw new Exception("Unsupported scalar type $type at $path");
 }
 
-function table_columns(ModelDefinition $model, string $path): hash<SchemaColumn,string>
+/** Compute physical columns, excluding owned records carried by their own tables. */
+function model_table_columns(ModelDefinition $model, string $path,
+	hash<ModelDefinition,string> $record_types): hash<SchemaColumn,string>
 {
 	$columns hash<SchemaColumn,string> = [];
 	if (!hash_contains($model->properties, "Id")) {
 		$columns["Id"] = new SchemaColumn("INT UNSIGNED", true, true, true);
 	}
 	foreach ($model->properties as $key => $property) {
-		if ($property->reference_column !== "") {
+		if ($property->reference_column !== "" || ($property->weak_ref && !$property->is_list && hash_contains($record_types, $property->type))) {
 			$column = $property->reference_column;
+			if ($column === "") { $column = $key . "Id"; }
 			if ($column === "Id" || hash_contains($model->properties, $column) || hash_contains($columns, $column)) {
 				throw new Exception("Reference column collision at $path.$column");
 			}
@@ -96,7 +101,7 @@ function table_columns(ModelDefinition $model, string $path): hash<SchemaColumn,
 			$columns[$column] = $foreign;
 			continue;
 		}
-		if ($property->is_list || $property->shared_key !== "") {
+		if ($property->is_list || $property->shared_key !== "" || hash_contains($record_types, $property->type)) {
 			if ($key === "Id") { throw new Exception("Expected a scalar at $path.Id"); }
 			continue;
 		}
@@ -149,7 +154,7 @@ function walk_schema(ModelDefinition $model, string $path, hash<ModelDefinition,
 	if ($table !== "") {
 		$schema->paths[$path] = $table;
 		if (!hash_contains($schema->tables, $table)) {
-			$schema->tables[$table] = new SchemaTable($model->name, table_columns($model, $path));
+			$schema->tables[$table] = new SchemaTable($model->name, model_table_columns($model, $path, $types));
 		} else {
 			$existing = $schema->tables[$table];
 			if ($existing->model_name !== $model->name) {
@@ -163,7 +168,10 @@ function walk_schema(ModelDefinition $model, string $path, hash<ModelDefinition,
 			throw new Exception("Expected weak-reference junction or owned part at $field_path");
 		}
 		if (!$property->is_list && $property->shared_key === "" && $property->reference_column === "") {
-			if ($table === "") { throw new Exception("Expected a root collection at $field_path"); }
+			if ($table === "") {
+				// The collection-only legacy layout leaves entry scalars to the occurrence schema.
+				column_type($property->type, $field_path);
+			}
 			continue;
 		}
 		$type = $property->type;

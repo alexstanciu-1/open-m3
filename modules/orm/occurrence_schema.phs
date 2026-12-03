@@ -1,0 +1,108 @@
+/** Build identity and scalar columns from the declaration at one owned path. */
+function occurrence_record(ModelDefinition $model, string $path, hash<ModelDefinition,string> $types,
+	bool $entry): SchemaTable
+{
+	$columns = model_table_columns($model, $path, $types);
+	$id = $columns["Id"];
+	if ($id->sql_type !== "INT UNSIGNED") {
+		throw new Exception("Expected uint32 identity at $path.Id");
+	}
+	$id->auto_increment = false;
+	if ($entry) {
+		$id->sequence = "";
+	}
+	else if ($id->sequence === "") {
+		$id->sequence = $model->name . "_Id_seq";
+	}
+	return new SchemaTable($model->name, $columns);
+}
+
+/** Set the owner column and its cardinality, validating explicitly declared owner fields. */
+function occurrence_owner(SchemaTable $table, ModelProperty $edge, string $parent_type, string $path): void
+{
+	$key = $edge->owner_column;
+	if ($key === "") {
+		$key = $parent_type . "Id";
+	}
+	if ($edge->owner_column !== "" && !hash_contains($table->columns, $key)) {
+		throw new Exception("Missing declared owner column $key at $path");
+	}
+	if (hash_contains($table->columns, $key))
+	{
+		$existing = $table->columns[$key];
+		if ($edge->owner_column === "" || $existing->implicit || $existing->primary || $existing->sql_type !== "INT UNSIGNED") {
+			throw new Exception("Conflicting owner column $key at $path");
+		}
+	}
+	$column = new SchemaColumn("INT UNSIGNED", false, true, true);
+	$column->indexed = $edge->is_list;
+	$column->unique = !$edge->is_list;
+	$table->columns[$key] = $column;
+	$table->owner_column = $key;
+}
+
+/** A weak collection stores only the unique pair of owner and target identities. */
+function occurrence_links(string $path, string $parent_type, string $target_type): SchemaTable
+{
+	$owner = $parent_type . "Id";
+	$target = $target_type . "Id";
+	if ($owner === $target) {
+		$target = "Target" . $target;
+	}
+	$links = new SchemaTable($path, []);
+	$links->columns[$owner] = new SchemaColumn("INT UNSIGNED", false, true, true);
+	$column = new SchemaColumn("INT UNSIGNED", false, true, true);
+	$column->indexed = true;
+	$links->columns[$target] = $column;
+	$links->pair_key = [$owner, $target];
+	return $links;
+}
+
+/** Materialize the validated occurrence names into a fresh offline DDL schema. */
+function occurrence_schema(hash<ModelDefinition,string> $types, string $entry): Schema
+{
+	validate_model_refinements($types);
+	$mapping = new StorageTablePaths($types, $entry);
+	$schema = new Schema();
+	$schema->paths = $mapping->by_path;
+	$sequences hash<string,string> = [];
+	foreach ($mapping->by_path as $path => $name)
+	{
+		if ($path === $entry) {
+			$schema->tables[$name] = occurrence_record($types[$entry], $path, $types, true);
+			continue;
+		}
+		$field = resolve_property_from($types, $entry, $path, false);
+		$edge = $field->declaration;
+		$type = $edge->type;
+		if ($edge->weak_ref) {
+			$schema->tables[$name] = occurrence_links($path, $field->declaring_type, $type);
+			continue;
+		}
+		$table = occurrence_record($types[$type], $path, $types, false);
+		$seq = $table->columns["Id"]->sequence;
+		if (string_utf8_codepoint_count($seq) > 64 || hash_contains($mapping->by_table, $seq)
+			|| (hash_contains($sequences, $seq) && $sequences[$seq] !== $type)) {
+			throw new Exception("Invalid or conflicting sequence $seq at $path");
+		}
+		$sequences[$seq] = $type;
+		if ($path !== $entry . "." . $field->name || !$edge->is_list) {
+			occurrence_owner($table, $edge, $field->declaring_type, $path);
+		}
+		$schema->tables[$name] = $table;
+	}
+	return $schema;
+}
+
+/** Preview initialization for the fixed default entry without overwriting existing fields. */
+function entry_init_sql(Schema $schema, string $entry): string
+{
+	$name = $schema->paths[$entry];
+	foreach ($schema->tables[$name]->columns as $key => $column) {
+		if (!$column->primary && $column->not_null) {
+			throw new Exception("Entry initialization requires a value for $entry.$key");
+		}
+	}
+	return "START TRANSACTION;\nINSERT INTO " . mysql_identifier($name)
+		. " (`Id`) VALUES (1) ON DUPLICATE KEY UPDATE `Id` = `Id`;\nCOMMIT;\n";
+}

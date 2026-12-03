@@ -88,6 +88,7 @@ def graph_models(models, identities):
     entry, = [m for m in models.values() if m.get("orm.entry")]
     roots = {p["type"] for p in entry["properties"].values() if p.get("type.list")}
     by_type = {m["name"]: m for m in models.values()}
+    stored = {n: m for n, m in by_type.items() if m.get("storage", {}).get("table") in identities}
     qualified_types = {n: m["namespace"] + "\\" + n for n, m in by_type.items()}
     for model in models.values():
         table = model.get("storage", {}).get("table")
@@ -104,7 +105,7 @@ def graph_models(models, identities):
         code = [f'class OpenM3Read_{name}{base} {{', f'  public hash<{qualified},int> $objects;',
                 '  public function __construct() {', '    $this->objects->reserve(16);', '  }']
         if name in roots:
-            code.extend(execution_members(name, by_type, qualified_types))
+            code.extend(execution_members(name, stored, qualified_types))
         code += [
             f'  public function load(mysqli_cursor $row, int $offset, OpenM3GraphLayout $layout): {qualified} {{',
             '    $id = $row->get_int($offset);',

@@ -3,6 +3,7 @@
   "sources": [
     "schema.phs",
     "storage_mapping.phs",
+    "occurrence_schema.phs",
     "graph_delete.phs",
     "transaction.phs",
     "mariadb/ddl.phs",

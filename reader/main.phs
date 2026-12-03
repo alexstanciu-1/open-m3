@@ -28,8 +28,23 @@ function read_model_file(fragment_session $session, string $path, bool $generate
 /** Retain one compiler session across all inputs to this build. */
 function run_reader(vector<string> $args): int
 {
-	if (count($args) === 5 && $args[1] === "--storage") {
-		echo storage_records($args[2], $args[3], $args[4]);
+	if (count($args) === 5 && ($args[1] === "--occurrence-ddl" || $args[1] === "--entry-init")) {
+		$types = storage_models($args[3], $args[4]);
+		$schema = occurrence_schema($types, $args[2]);
+		if ($args[1] === "--entry-init") {
+			echo entry_init_sql($schema, $args[2]);
+		}
+		else {
+			echo mysql_ddl($schema);
+		}
+		return 0;
+	}
+	if (count($args) === 5 && $args[1] === "--table-paths") {
+		echo storage_table_paths($args[2], $args[3], $args[4]);
+		return 0;
+	}
+	if (count($args) === 5 && ($args[1] === "--storage" || $args[1] === "--writer-storage" || $args[1] === "--occurrence-storage")) {
+		echo storage_records($args[2], $args[3], $args[4], $args[1] !== "--storage", $args[1] === "--occurrence-storage");
 		return 0;
 	}
 	if (count($args) < 3) {

@@ -1016,7 +1016,19 @@ function save_customer_target(mysqli $db, int $owner, int $target, string $mode,
 	$app->Invoices[] = $invoice;
 	$selectors = InvoiceWriteModel::get()->selectors;
 	$selection = $mode === "mismatch" ? $selectors->number_customer_email : $selectors->customer_id_email;
+	if ($mode === "wildcard")
+	{
+		$selection = $selectors->invoice_wildcard;
+		$invoice->set_Number("Wildcard number");
+		$invoice->set_Items([new AuthoredInvoiceItem()]);
+		$invoice->set_Recipients([new AuthoredCustomer()]);
+		$invoice->set_DeliveryNote(new AuthoredDeliveryNote());
+	}
 	Orm::db_save($db, $app, Orm::MERGE, $selection);
+	if ($mode === "wildcard") {
+		$result mysqli_result = $db->query("SELECT CONNECTION_ID()");
+		echo (string)$result->fetch_row()[0], "\n";
+	}
 }
 
 /** Reassign a reference or reject a changed customer identity after the first invoice batch. */
@@ -1095,6 +1107,9 @@ function save_root_emails(mysqli $db, int $first, int $second, int $owner, bool 
 	$invoice->Id = $owner;
 	$invoice->set_Number("Excluded invoice");
 	$graph->Invoices[] = $invoice;
+	// Both entry wildcards exclude collections. Reaching the update-only B here would fail.
+	Orm::db_save($db, $graph, Orm::MERGE, $model->selectors->wildcard);
+	Orm::db_save($db, $graph, Orm::MERGE, $model->selectors->app_wildcard);
 	if ($retry)
 	{
 		try
@@ -1429,10 +1444,150 @@ function verify_occurrence_binders(): void
 	throw new Exception("Expected occurrence-specific quantity validation");
 }
 
+/** Drive the public writer and deleter against the fresh occurrence schema. */
+function occurrence_items_lifecycle(mysqli $db, vector<string> $args): void
+{
+	$app = new AuthoredApp();
+	if ($args[3] === "create")
+	{
+		for ($owner = 1; $owner <= 2; $owner += 1)
+		{
+			$invoice = new AuthoredInvoice();
+			$invoice->Number = (string)$owner;
+			$invoice->CustomerName = "owner";
+			for ($i = 1; $i <= 2; $i += 1) {
+				$item = new AuthoredInvoiceItem();
+				$item->Description = (string)$i;
+				$item->Quantity = 1.0;
+				$invoice->Items[] = $item;
+			}
+			$app->Invoices[] = $invoice;
+		}
+		Orm::db_save($db, $app);
+		foreach ($app->Invoices as $invoice) {
+			foreach ($invoice->Items as $item) {
+				echo (string)$invoice->Id, " ", (string)$item->Id, "\n";
+			}
+		}
+		return;
+	}
+	$id = (int)$args[4];
+	if ($args[3] === "delete") {
+		Orm::db_delete($db, invoice_delete_schema(), "Invoices", [$id]);
+		return;
+	}
+	$invoice = new AuthoredInvoice();
+	$invoice->Id = $id;
+	$item = new AuthoredInvoiceItem();
+	$item->Id = (int)$args[5];
+	$item->set_Quantity(5.0);
+	$invoice->set_Items([$item]);
+	$app->Invoices[] = $invoice;
+	$mode = $args[3] === "replace" ? Orm::REPLACE : Orm::MERGE;
+	Orm::db_save($db, $app, $mode);
+}
+
+/** Exercise one owned type at two homes, with private IDs, rollback, retry and owner checks. */
+function save_owned_addresses(mysqli $db): void
+{
+	$graph = new AuthoredApp();
+	$customer = new AuthoredCustomer();
+	$customer->Id = 71;
+	$invoice = new AuthoredInvoice();
+	$invoice->Id = 1;
+	$a = new Omi\OpenM3\InvoiceProject\Address();
+	$b = new Omi\OpenM3\InvoiceProject\Address();
+	$a->set_Street("customer first");
+	$b->set_Street("reject address");
+	$customer->set_Address($a);
+	$invoice->set_Address($b);
+	$graph->Customers[] = $customer;
+	$graph->Invoices[] = $invoice;
+	$selection = InvoiceWriteModel::get()->selectors->owned_addresses;
+	try {
+		Orm::db_save($db, $graph, Orm::MERGE, $selection);
+		throw new Exception("Expected invoice address insert failure");
+	}
+	catch (Exception $error) {
+		if (!str_contains($error->get_message(), "reject_second_address")) { throw $error; }
+	}
+	$result mysqli_result = $db->query("SELECT (SELECT COUNT(*) FROM Customers_Address)+(SELECT COUNT(*) FROM Invoices_Address)");
+	if ($a->Id !== null || $b->Id !== null || (int)$result->fetch_row()[0] !== 0) {
+		throw new Exception("Owned insert rollback leaked an identity or row");
+	}
+	$b->set_Street("invoice first");
+	q_transaction($db, function(OrmTransaction $tx) use ($graph, $a, $b, $selection): void {
+		$tx->db_save($graph, Orm::MERGE, $selection);
+		if ($a->Id !== null || $b->Id !== null) { throw new Exception("Address Id published before commit"); }
+	});
+	$first = $a->Id;
+	$second = $b->Id;
+	if ($first === null || $second === null || $first === $second) { throw new Exception("Invalid shared sequence identities"); }
+	$a->set_Street("customer edited");
+	$b->set_Street("invoice edited");
+	Orm::db_save($db, $graph);
+	if ($a->Id !== $first || $b->Id !== $second) { throw new Exception("Address Id changed on update"); }
+	$wrong = new Omi\OpenM3\InvoiceProject\Address();
+	$wrong->Id = $first;
+	$wrong->set_Street("wrong home");
+	$invoice->set_Address($wrong);
+	$a->set_Street("must roll back");
+	try {
+		Orm::db_save($db, $graph, Orm::MERGE, $selection);
+		throw new Exception("Expected wrong-home rejection");
+	}
+	catch (Exception $error) {
+		if ($error->get_message() !== "Incorrect Id or owner at App.Invoices.Address.Id") { throw $error; }
+	}
+	echo (string)$first, " ", (string)$second, "\n";
+}
+
+/** Save entry and invoice fields in one transaction, including a failure beyond the first batch. */
+function save_entry_batch(mysqli $db, string $mode): void
+{
+	$graph = new AuthoredApp();
+	$selectors = InvoiceWriteModel::get()->selectors;
+	$graph->set_Misc_Scalar("edited entry");
+	for ($id = 1; $id <= 501; $id += 1) {
+		$invoice = new AuthoredInvoice();
+		$invoice->Id = $id;
+		$invoice->set_Number(($mode === "fail" && $id === 501) ? "reject-entry-test" : "edited invoice");
+		$graph->Invoices[] = $invoice;
+	}
+	if ($mode === "null") {
+		$graph->set_Misc_Scalar(null);
+		Orm::db_save($db, $graph, Orm::MERGE, $selectors->wildcard);
+	}
+	else if ($mode === "excluded") {
+		Orm::db_save($db, $graph, Orm::MERGE, $selectors->number_items);
+	}
+	else if ($mode === "default") {
+		Orm::db_save($db, $graph);
+	}
+	else {
+		Orm::db_save($db, $graph, Orm::MERGE, $selectors->app_scalar_number);
+	}
+}
+
 $args = cli_arguments();
 $socket string = $args[1];
-$db = new mysqli("localhost", "root", "", "invoice_test", 0, $socket);
+$entry_test = count($args) === 4 && $args[2] === "--entry-save";
+$database = ($entry_test || (count($args) === 3 && $args[2] === "--owned-addresses")) ? "occurrence_test" : "invoice_test";
+if (count($args) >= 4 && $args[2] === "--occurrence-items") { $database = "occurrence_items_test"; }
+$db = new mysqli("localhost", "root", "", $database, 0, $socket);
 try {
+	if (count($args) >= 4 && $args[2] === "--occurrence-items") {
+		occurrence_items_lifecycle($db, $args);
+		return 0;
+	}
+	if (count($args) === 3 && $args[2] === "--owned-addresses") {
+		save_owned_addresses($db);
+		return 0;
+	}
+	if ($entry_test) {
+		save_entry_batch($db, $args[3]);
+		return 0;
+	}
 	if ($db->connect_errno !== 0) { throw new Exception($db->connect_error); }
 	if (count($args) === 3 && $args[2] === "--two-routes") { verify_occurrence_binders(); return 0; }
 	$schema = invoice_delete_schema();

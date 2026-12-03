@@ -8,10 +8,11 @@ using namespace App::selected;
 namespace orm_schema = App::metadata::module_openm3;
 constexpr const auto& root = orm_schema::entry_model;
 static_assert(&root == &orm_schema::model_of<model::App>);
-static_assert(root.properties.size() == 2);
-static_assert(root.properties[0].target == &orm_schema::model_of<model::Customer>);
-static_assert(root.properties[1].field == &reflect<model::App>().property_Invoices);
-static_assert(root.properties[1].target == &orm_schema::model_of<model::Invoice>);
+static_assert(root.properties.size() == 3);
+static_assert(root.properties[0].field == &reflect<model::App>().property_Misc_Scalar);
+static_assert(root.properties[1].target == &orm_schema::model_of<model::Customer>);
+static_assert(root.properties[2].field == &reflect<model::App>().property_Invoices);
+static_assert(root.properties[2].target == &orm_schema::model_of<model::Invoice>);
 
 struct OrmSetup final : metadata_visitor {
     bool saw_root = false;
@@ -35,7 +36,7 @@ int main() {
     orm_schema::group_orm::visit(setup);
     assert(setup.saw_root && setup.saw_items);
     constexpr auto invoice = reflect<model::Invoice>();
-    static_assert(invoice.properties.size() == 10);
+    static_assert(invoice.properties.size() == 11);
     static_assert(invoice.property_Id.nullable);
     static_assert(invoice.property_IssueDate.nullable);
     static_assert(invoice.property_Items.element_type != "");

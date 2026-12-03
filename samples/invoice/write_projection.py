@@ -75,15 +75,14 @@ def bulk_item_binder(name, fields, slots, guard):
     return [*code, "        return $batch;", "    }"]
 
 
-def binders(namespace, invoice, models):
-    owner = invoice["properties"]["Items"]["storage"]["oneToMany"]
+def binders(namespace, invoice, models, owner):
     names = [invoice["name"], scalar_type(invoice["properties"]["Items"]),
              scalar_type(invoice["properties"]["DeliveryNote"]), scalar_type(invoice["properties"]["Customer"])]
     code = [f"use {namespace}\\{name} as Authored{name};" for name in names]
     for index, name in enumerate(names):
         owner_key = owner if index == 1 else None
         fields = {k: p for k, p in models[name]["properties"].items()
-                  if k not in ("Id", owner_key) and relation_kind(p) == "scalar"}
+                  if k not in ("Id", owner_key) and scalar_type(p) not in models and relation_kind(p) == "scalar"}
         code.append(f"class {name}ResolvedScalars {{")
         code.extend(f"    public WriterField ${k};" for k in fields)
         code.append("    public function __construct(WriterOccurrence $occurrence) {")
@@ -147,8 +146,11 @@ def binders(namespace, invoice, models):
             code.append("    }")
             location = "App.Invoices.Items." + owner_key
             guard = f"        if ((int)$source->{owner_key} !== 0) {{ throw new Exception('Expected an unassigned owner at {location}'); }}"
+            declared_owner = owner_key in models[name]["properties"]
+            if not declared_owner:
+                guard = ""
             code.extend([f"    public static function check_owner(Authored{name} $source, int $owner): void {{",
-                         f"        if ((int)$source->{owner_key} !== 0 && (int)$source->{owner_key} !== $owner) {{ throw new Exception('Incorrect owner at {location}'); }}",
+                         f"        if ((int)$source->{owner_key} !== 0 && (int)$source->{owner_key} !== $owner) {{ throw new Exception('Incorrect owner at {location}'); }}" if declared_owner else "",
                          "    }", f"    public static function bind_authored(Authored{name} $source, {name}ResolvedScalars $fields, InvoiceInsertBatch $batch, InvoiceSaveSelection $selection): void {{", guard])
             for k, prop in fields.items():
                 cast = "(string)" if scalar_type(prop) in ("int", "integer", "uint32", "float") else ""
@@ -180,7 +182,7 @@ def binders(namespace, invoice, models):
     return "\n".join(code) + "\n"
 
 
-def writer_files(metadata, rows):
+def writer_files(metadata, rows, *, fresh=False):
     models = {m["name"]: m for m in metadata.values()}
     entry, = [m for m in models.values() if m.get("orm.entry")]
     invoice = models[scalar_type(entry["properties"]["Invoices"])]
@@ -192,7 +194,9 @@ def writer_files(metadata, rows):
     edges = set()
     owners = {r[0]: r[1] for r in rows}
     for path, table, identity, owner, junction, target, reference, columns in sorted(rows, key=lambda r: r[0].count(".")):
-        m = by_table[table]
+        m = entry
+        for key in path.split(".")[1:]:
+            m = models[scalar_type(m["properties"][key])]
         cols = {col[0]: col for col in columns}
         pk = cols[identity]
         if pk[1] != "INT UNSIGNED":
@@ -201,6 +205,8 @@ def writer_files(metadata, rows):
         specs = []
         for key, prop in m["properties"].items():
             kind = relation_kind(prop)
+            if kind == "scalar" and scalar_type(prop) in models:
+                kind = "part"
             col = cols.get(key)
             required = bool(col and (col[7] or col[3]))
             sql = col[1] if col else ""
@@ -209,6 +215,8 @@ def writer_files(metadata, rows):
                 raise ValueError(f"Unsupported field descriptor at {path}.{key}")
             specs.append("|".join(values))
         code.append(f"    if ($path === {literal(path)}) {{ return new WriterOccurrence({args}, {str(pk[4]).lower()}, {literal(';'.join(specs))}); }}")
+        if path == entry["name"] or (not fresh and table not in by_table):
+            continue
         physical = [(table, m["name"])]
         if junction:
             physical.append((junction, path))
@@ -239,5 +247,18 @@ def writer_files(metadata, rows):
             delete.append(f"    {tables[child]}->relations[{literal(column)}] = $relation;")
     code.extend(['    throw new Exception("Unknown writer occurrence $path");', "}"])
     delete.extend(["    return $schema;", "}"])
+    entry_fields = ["function entry_supplied_fields(" + entry["namespace"] + "\\" + entry["name"] +
+                    " $source, SaveFieldMask $mask): hash<ItemFieldValue,string> {",
+                    "    $fields hash<ItemFieldValue,string> = [];"]
+    for slot, (key, prop) in enumerate(sorted(entry["properties"].items())):
+        if key == "Id" or scalar_type(prop) in models or relation_kind(prop) != "scalar":
+            continue
+        word, bit = divmod(slot, 16)
+        entry_fields.extend([f"    if (($source->orm_bits({word}) & $mask->word({word}) & {1 << bit}) !== 0) {{",
+                             f"        $fields[{literal(key)}] = new ItemFieldValue({source_value(key, prop)});", "    }"])
+    entry_fields.extend(["    return $fields;", "}", ""])
+    code.extend(entry_fields)
+    item_route = entry["name"] + ".Invoices.Items"
+    item_owner, = [row[3] for row in rows if row[0] == item_route]
     return {"writer_records.phs": "\n".join(code + delete) + "\n",
-            "write_fields.phs": binders(entry["namespace"], invoice, models)}
+            "write_fields.phs": binders(entry["namespace"], invoice, models, item_owner)}

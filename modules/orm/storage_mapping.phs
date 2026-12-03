@@ -55,3 +55,66 @@ class StorageMapping {
 		}
 	}
 }
+
+/** Bidirectional table names derived from owning occurrences in an application model. */
+class StorageTablePaths
+{
+	public hash<string,string> $by_path;
+	public hash<string,string> $by_table;
+
+	/** Register the entry table and walk each ownership path independently. */
+	public function __construct(const hash<ModelDefinition,string> &$types, string $entry)
+	{
+		$this->by_path = [];
+		$this->by_table = [];
+		if (!hash_contains($types, $entry)) {
+			throw new Exception("Unknown storage entry $entry");
+		}
+		$this->register_table($entry, '$' . $entry);
+		$this->walk($types, $types[$entry], $entry, "", 0);
+	}
+
+	/** Check both naming constraints before publishing either direction. */
+	private function register_table(string $path, string $table): void
+	{
+		$length = string_utf8_codepoint_count($table);
+		if ($length > 64) {
+			throw new Exception("Table $table at $path has $length characters (limit 64)");
+		}
+		if (hash_contains($this->by_table, $table)) {
+			$other = $this->by_table[$table];
+			throw new Exception("Table $table is declared by both $other and $path");
+		}
+		$this->by_path[$path] = $table;
+		$this->by_table[$table] = $path;
+	}
+
+	/** Owned records extend the path; weak collections materialize only their link table. */
+	private function walk(const hash<ModelDefinition,string> &$types, ModelDefinition $model,
+		string $path, string $prefix, int $depth): void
+	{
+		foreach ($model->properties as $key => $property)
+		{
+			$child = "$path.$key";
+			if (!hash_contains($types, $property->type))
+			{
+				if ($property->is_list || $property->weak_ref || $property->sub) {
+					throw new Exception("Expected a record type at $child");
+				}
+				column_type($property->type, $child);
+				continue;
+			}
+			if ($property->weak_ref && !$property->is_list) {
+				continue;
+			}
+			$table = $prefix . $key;
+			if (!$property->weak_ref && $depth >= 8) {
+				throw new Exception("Owned path $child exceeds depth limit 8 below the entry");
+			}
+			$this->register_table($child, $table);
+			if (!$property->weak_ref) {
+				$this->walk($types, $types[$property->type], $child, $table . "_", $depth + 1);
+			}
+		}
+	}
+}

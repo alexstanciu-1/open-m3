@@ -1,0 +1,93 @@
+/** Scalar changes and deferred identity for a single record owned by an existing parent. */
+class OwnedOneEdit
+{
+	public int $owner;
+	public ?int $id;
+	public ?int $allocated;
+	public hash<ItemFieldValue,string> $fields;
+
+	public function __construct(int $owner, ?int $id)
+	{
+		$this->owner = $owner;
+		$this->id = $id;
+		$this->fields = [];
+	}
+}
+
+/** Validate ownership before allocating any identities, then batch one occurrence's inserts and updates. */
+function save_owned_one_batch(SaveStatements $statements, WriterOccurrence $parent, WriterOccurrence $route,
+	vector<OwnedOneEdit> $rows): void
+{
+	$db = $statements->db();
+	$owners vector<string> = [];
+	$seen hash<bool,int> = [];
+	foreach ($rows as $row)
+	{
+		$owner = $row->owner;
+		if ($owner < 1 || $owner > OrmIdentity::MAX_ID || hash_contains($seen, $owner)) {
+			throw new Exception("Invalid or repeated owner at " . $route->path);
+		}
+		$seen[$owner] = true;
+		$owners[] = (string)$owner;
+	}
+	lock_record_ids($db, $parent, $owners, "Missing owner at " . $route->path);
+	$owner_key = mysql_identifier($route->owner_column);
+	$table = mysql_identifier($route->table);
+	$key = mysql_identifier($route->identity);
+	$result = $db->query("SELECT $owner_key,$key FROM $table WHERE $owner_key IN (" . implode(",", $owners) . ") ORDER BY $owner_key FOR UPDATE");
+	if ($db->errno !== 0) { throw new Exception($db->error); }
+	$locked mysqli_result = $result;
+	$stored hash<int,int> = [];
+	for ($i = 0; $i < $locked->num_rows; $i += 1) {
+		$pair = $locked->fetch_row();
+		$stored[(int)$pair[0]] = (int)$pair[1];
+	}
+	$new vector<OwnedOneEdit> = [];
+	$updates hash<ScalarColumnUpdate,string> = [];
+	foreach ($rows as $row)
+	{
+		$id = $row->id;
+		$owner = $row->owner;
+		if ($id === null) {
+			if (hash_contains($stored, $owner)) { throw new Exception("Occupied owner at " . $route->path); }
+			$new[] = $row;
+			continue;
+		}
+		if (!hash_contains($stored, $owner) || $stored[$owner] !== $id) {
+			throw new Exception("Incorrect Id or owner at " . $route->path . ".Id");
+		}
+		foreach ($row->fields as $field => $value)
+		{
+			if (!hash_contains($updates, $field)) { $updates[$field] = new ScalarColumnUpdate(); }
+			$update = $updates[$field];
+			$update->cases[] = "WHEN " . (string)$id . " THEN ?";
+			$update->pairs[] = "(" . (string)$owner . "," . (string)$id . ")";
+			$update->values[] = resolved_text_binding($route->fields[$field], $value->value);
+		}
+	}
+	foreach ($updates as $field => $update) {
+		$update->flush($db, $route, $field);
+	}
+	if (count($new) === 0) { return; }
+	$ids = allocate_record_ids($db, $route->sequence, count($new));
+	$columns vector<string> = [$key, $owner_key];
+	$field_order vector<string> = [];
+	foreach ($new[0]->fields as $field => $value) {
+		$field_order[] = $field;
+		$columns[] = mysql_identifier($field);
+	}
+	$bindings dynamic = [];
+	foreach ($new as $slot => $row)
+	{
+		$row->allocated = $ids[$slot + 1];
+		$bindings[] = $ids[$slot + 1];
+		$bindings[] = $row->owner;
+		foreach ($route->fields as $field => $rule) {
+			if ($rule->required && !hash_contains($row->fields, $field)) { throw new Exception("Missing " . $rule->path); }
+		}
+		foreach ($field_order as $field) {
+			$bindings[] = resolved_text_binding($route->fields[$field], $row->fields[$field]->value);
+		}
+	}
+	execute_create_batch($statements, $route->table, $columns, "ii" . str_repeat("s", count($columns) - 2), count($new), $bindings);
+}

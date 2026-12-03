@@ -46,30 +46,31 @@ function owned_item_pair(int $owner, int $id, hash<bool,int> &$seen): string
 	return "(" . (string)$owner . "," . (string)$id . ")";
 }
 
-function lock_owned_items(mysqli $db, vector<string> $pairs): void
+/** Lock each identity together with its owner on the prepared occurrence. */
+function lock_owned_items(mysqli $db, WriterOccurrence $route, vector<string> $pairs): void
 {
 	$keys = implode(",", $pairs);
-	$model = InvoiceWriteModel::get();
-	$query = $db->query("SELECT Id FROM " . mysql_identifier($model->item->table) . " WHERE ("
-		. mysql_identifier($model->item->owner_column) . ",Id) IN ($keys) FOR UPDATE");
+	$key = mysql_identifier($route->identity);
+	$query = $db->query("SELECT $key FROM " . mysql_identifier($route->table) . " WHERE ("
+		. mysql_identifier($route->owner_column) . ",$key) IN ($keys) FOR UPDATE");
 	if ($db->errno !== 0) { throw new Exception($db->error); }
 	$result mysqli_result = $query;
 	if ($result->num_rows !== count($pairs)) { throw new Exception("Missing item or incorrect owner at App.Invoices.Items"); }
 }
 
-function delete_item_batch(mysqli $db, vector<string> $pairs): void
+function delete_item_batch(mysqli $db, WriterOccurrence $route, vector<string> $pairs): void
 {
-	lock_owned_items($db, $pairs);
-	delete_locked_items($db, $pairs);
+	lock_owned_items($db, $route, $pairs);
+	delete_locked_items($db, $route, $pairs);
 }
 
 /** Delete owner and identity pairs already locked by the current transaction. */
-function delete_locked_items(mysqli $db, vector<string> $pairs): void
+function delete_locked_items(mysqli $db, WriterOccurrence $route, vector<string> $pairs): void
 {
 	$keys = implode(",", $pairs);
-	$model = InvoiceWriteModel::get();
-	$db->query("DELETE FROM " . mysql_identifier($model->item->table) . " WHERE ("
-		. mysql_identifier($model->item->owner_column) . ",Id) IN ($keys)");
+	$key = mysql_identifier($route->identity);
+	$db->query("DELETE FROM " . mysql_identifier($route->table) . " WHERE ("
+		. mysql_identifier($route->owner_column) . ",$key) IN ($keys)");
 	if ($db->errno !== 0) { throw new Exception($db->error); }
 }
 
@@ -119,17 +120,17 @@ function edit_item_batch(SaveStatements $statements, vector<InvoiceItemEdit> $ed
 	foreach ($edits as $edit) {
 		foreach ($edit->remove as $id) {
 			$deletes[] = owned_item_pair($edit->invoice_id, $id, $seen);
-			if (count($deletes) === 500) { delete_item_batch($db, $deletes); $deletes = []; }
+			if (count($deletes) === 500) { delete_item_batch($db, $model->item, $deletes); $deletes = []; }
 		}
 		foreach ($edit->update as $patch) {
 			$pair = owned_item_pair($edit->invoice_id, $patch->id, $seen);
 			if (!$members_verified) {
 				$checks[] = $pair;
-				if (count($checks) === 500) { lock_owned_items($db, $checks); $checks = []; }
+				if (count($checks) === 500) { lock_owned_items($db, $model->item, $checks); $checks = []; }
 			}
 			foreach ($patch->fields as $field => $entry) {
 				$value = $entry->value;
-				if (!hash_contains($model->item->fields, $field) || $field === $model->item->owner_column || $field === "Id"
+				if (!hash_contains($model->item->fields, $field) || $field === $model->item->owner_column || $field === $model->item->identity
 					|| $model->item->fields[$field]->kind !== "scalar") {
 					throw new Exception("Invalid field at App.Invoices.Items.$field");
 				}
@@ -147,8 +148,8 @@ function edit_item_batch(SaveStatements $statements, vector<InvoiceItemEdit> $ed
 			$inserts->finish_row($statements);
 		}
 	}
-	if (count($deletes) > 0) { delete_item_batch($db, $deletes); }
-	if (count($checks) > 0) { lock_owned_items($db, $checks); }
+	if (count($deletes) > 0) { delete_item_batch($db, $model->item, $deletes); }
+	if (count($checks) > 0) { lock_owned_items($db, $model->item, $checks); }
 	foreach ($updates as $field => $group) {
 		if (count($group->pairs) > 0) { $group->flush($db, $model->item, $field); }
 	}

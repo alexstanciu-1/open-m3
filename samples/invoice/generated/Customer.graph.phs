@@ -30,15 +30,15 @@ class OpenM3Read_Customer extends OpenM3GraphExecution {
         if ($missing) { throw new Exception("SQL NULL for required graph field"); }
       }
       switch ($slot) {
-      case 0:
+      case 1:
         if ($missing) { $object->Email = null; }
         else { $object->Email = $row->get_string($column); }
         break;
-      case 1:
+      case 2:
         if ($missing) { throw new Exception("SQL NULL for Customer.Name"); }
         else { $object->Name = $row->get_string($column); }
         break;
-      case 2:
+      case 3:
         if ($missing) { $object->TaxId = null; }
         else { $object->TaxId = $row->get_string($column); }
         break;

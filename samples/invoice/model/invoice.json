@@ -10,6 +10,10 @@
     "Number"
   ],
   "properties": {
+    "Address": {
+      "type": "Address",
+      "struct.sub": true
+    },
     "Number": {
       "type": "string",
       "storage": {
@@ -22,10 +26,10 @@
           "invoice"
         ],
         "body": [
-          327,
-          379
+          381,
+          433
         ],
-        "resume": 379
+        "resume": 433
       }
     },
     "CustomerName": {

@@ -1,0 +1,18 @@
+{
+  "name": "App",
+  "namespace": "Omi\\OpenM3\\InvoiceProject",
+  "orm.entry": true,
+  "properties": {
+    "Misc_Scalar": {
+      "type": "string"
+    },
+    "Customers": {
+      "type": "Customer",
+      "type.list": true
+    },
+    "Invoices": {
+      "type": "Invoice",
+      "type.list": true
+    }
+  }
+}

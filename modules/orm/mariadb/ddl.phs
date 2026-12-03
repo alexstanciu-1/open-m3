@@ -32,7 +32,8 @@ function mysql_create_table(string $name, SchemaTable $table): string
 		$parts[] = "  " . mysql_new_column($key, $column);
 	}
 	foreach ($table->columns as $key => $column) {
-		if ($column->indexed && !$column->primary) { $parts[] = "  " . mysql_column_index($key); }
+		if ($column->unique) { $parts[] = "  UNIQUE " . mysql_column_index($key); }
+		else if ($column->indexed && !$column->primary) { $parts[] = "  " . mysql_column_index($key); }
 	}
 	if (count($table->pair_key) > 0) { $parts[] = "  " . mysql_pair_primary($table); }
 	return "CREATE TABLE " . mysql_identifier($name) . " (\n" . implode(",\n", $parts) . "\n) ENGINE=InnoDB;\n";
@@ -72,10 +73,14 @@ function create_id_sequence(string $sequence, int $start): string
 function mysql_ddl(Schema $schema): string
 {
 	$statements vector<string> = [];
+	$sequences hash<bool,string> = [];
 	foreach (ordered_tables($schema) as $name) {
 		$table = $schema->tables[$name];
 		foreach ($table->columns as $column) {
-			if ($column->sequence !== "") { $statements[] = create_id_sequence($column->sequence, 1); }
+			if ($column->sequence !== "" && !hash_contains($sequences, $column->sequence)) {
+				$statements[] = create_id_sequence($column->sequence, 1);
+				$sequences[$column->sequence] = true;
+			}
 		}
 		$statements[] = mysql_create_table($name, $table);
 	}

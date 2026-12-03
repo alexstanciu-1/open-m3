@@ -47,16 +47,19 @@ data class Customer implements StoredRecord {
     return 0;
   }
   public function orm_has(string $field): bool {
-    if ($field === 'Name') { return ($this->orm_supplied_0 & 2) !== 0; }
-    if ($field === 'Email') { return ($this->orm_supplied_0 & 1) !== 0; }
-    if ($field === 'TaxId') { return ($this->orm_supplied_0 & 4) !== 0; }
+    if ($field === 'Address') { return ($this->orm_supplied_0 & 1) !== 0; }
+    if ($field === 'Name') { return ($this->orm_supplied_0 & 4) !== 0; }
+    if ($field === 'Email') { return ($this->orm_supplied_0 & 2) !== 0; }
+    if ($field === 'TaxId') { return ($this->orm_supplied_0 & 8) !== 0; }
     return false;
   }
+  public nullable<Address> $Address;
+  public function set_Address(nullable<Address> $value): void { $this->Address = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 1; }
   public string $Name;
-  public function set_Name(string $value): void { $this->Name = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 2; }
+  public function set_Name(string $value): void { $this->Name = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 4; }
   public nullable<string> $Email;
-  public function set_Email(nullable<string> $value): void { $this->Email = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 1; }
+  public function set_Email(nullable<string> $value): void { $this->Email = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 2; }
   public nullable<string> $TaxId;
-  public function set_TaxId(nullable<string> $value): void { $this->TaxId = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 4; }
+  public function set_TaxId(nullable<string> $value): void { $this->TaxId = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 8; }
 }
 }

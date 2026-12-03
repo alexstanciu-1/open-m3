@@ -1,1 +1,1 @@
-return App::{Customers.{Email}};
+return Customers.{Email};

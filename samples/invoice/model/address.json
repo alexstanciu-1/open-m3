@@ -1,0 +1,9 @@
+{
+  "name": "Address",
+  "namespace": "Omi\\OpenM3\\InvoiceProject",
+  "properties": {
+    "Street": {
+      "type": "string"
+    }
+  }
+}

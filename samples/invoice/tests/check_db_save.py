@@ -48,10 +48,24 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         definitions = [json.loads(path.read_text()) for path in (sample / "model").glob("*.json")]
         types = {model["name"]: model for model in definitions}
         probe = work / "app-selector.phs"
-        probe.write_text("return App::{Invoices.{Id,Number,Items.{*}}};")
-        assert compile_selection(compiler, probe, types["App"], types) == compile_selection(
-            compiler, sample / "src/selectors/number_items.phs", types["App"], types)
-        probe.write_text("return App::{Customers.{Eamil}};")
+        def prepared(expression):
+            probe.write_text(f"return {expression};")
+            return compile_selection(compiler, probe, types["App"], types)
+
+        for relative in ("Customers.Name", "Invoices.Items.Quantity", "Customers.{Name,Email},Invoices.Number"):
+            assert prepared(relative) == prepared(f"App::{relative}"), relative
+        invoice_mask = prepared("Invoice::{Id,Number,Items.{*}}")
+        assert prepared("App::{Invoices.{Id,Number,Items.{*}}}") == invoice_mask
+        assert prepared("Invoices.{Id,Number,Items.{*}}") == invoice_mask
+        assert prepared("Customers.{Email}") == prepared("App::{Customers.{Email}}")
+        assert prepared("Customers") == prepared("App::Customers") == prepared("App::{Customers}")
+        assert prepared("Invoices./* fields */{Number}") == prepared("Invoice::{Number}")
+        invoice_star = prepared("Invoice::*")
+        assert invoice_star == prepared("Invoices.{*}") == prepared(
+            "Invoice::{Number,CustomerName,IssueDate,DueDate,TaxRate,Customer.{Id}}")
+        assert prepared("*") == prepared("App::*") == prepared("App::{*}")
+        assert prepared("App::{*,Customers.{Email}}") == prepared("*,Customers.{Email}")
+        probe.write_text("return Customers.{Eamil};")
         try:
             compile_selection(compiler, probe, types["App"], types)
         except ValueError as error:
@@ -107,6 +121,49 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
 
         if len(sys.argv) > 4:
             subprocess.run([work / "native/program", socket, "--two-routes"], cwd=work, check=True)
+
+        if len(sys.argv) > 4:
+            files = work / "occurrence-models.json"
+            files.write_text(json.dumps([str(path) for path in (sample / "model").glob("*.json")]))
+            def schema_preview(mode):
+                return subprocess.check_output([sys.argv[4], mode, "App", r"Omi\OpenM3\InvoiceProject", files], text=True)
+            query("CREATE DATABASE occurrence_test")
+            def occurrence_sql(sql):
+                return subprocess.check_output([*cli[:-1], "occurrence_test"], input=sql, text=True).splitlines()
+            occurrence_sql(schema_preview("--occurrence-ddl") + schema_preview("--entry-init"))
+            occurrence_sql("UPDATE `$App` SET Misc_Scalar='original';"
+                           "ALTER TABLE Invoices ADD CONSTRAINT late_entry_failure CHECK (Number <> 'reject-entry-test');"
+                           "INSERT INTO Invoices (Id,Number,CustomerName) SELECT seq,'original','keep' FROM seq_1_to_501")
+            def entry_save(mode):
+                return subprocess.run([work / "native/program", socket, "--entry-save", mode], capture_output=True, text=True)
+            def entry_state():
+                return occurrence_sql("SELECT Id,Misc_Scalar FROM `$App`; SELECT Number,COUNT(*) FROM Invoices GROUP BY Number")
+            failure = entry_save("fail")
+            assert failure.returncode and "late_entry_failure" in failure.stdout, failure
+            assert entry_state() == ["1\toriginal", "original\t501"]
+            for mode in ("selected", "default"):
+                occurrence_sql("UPDATE `$App` SET Misc_Scalar='original'; UPDATE Invoices SET Number='original'")
+                done = entry_save(mode)
+                assert done.returncode == 0, done
+                assert entry_state() == ["1\tedited entry", "edited invoice\t501"]
+            occurrence_sql("UPDATE Invoices SET Number='keep'")
+            assert entry_save("null").returncode == 0
+            assert entry_state() == ["1\tNULL", "keep\t501"]
+            assert entry_save("excluded").returncode == 0
+            assert entry_state() == ["1\tNULL", "edited invoice\t501"]
+            occurrence_sql("INSERT INTO Customers (Id,Name) VALUES (71,'address owner');"
+                           "ALTER TABLE Invoices_Address ADD CONSTRAINT reject_second_address CHECK (Street <> 'reject address')")
+            run = subprocess.run([work / "native/program", socket, "--owned-addresses"], capture_output=True, text=True)
+            assert run.returncode == 0, run
+            first, second = map(int, run.stdout.split())
+            assert first != second and min(first, second) > 0
+            assert occurrence_sql("SELECT Id,CustomerId,Street FROM Customers_Address") == [f"{first}\t71\tcustomer edited"]
+            assert occurrence_sql("SELECT Id,InvoiceId,Street FROM Invoices_Address") == [f"{second}\t1\tinvoice edited"]
+            print("Verified owned Address at two paths, shared sequence, wrong-home rollback and same-object retry.")
+            occurrence_sql("DELETE FROM `$App` WHERE Id=1")
+            failure = entry_save("selected")
+            assert failure.returncode and "Unknown Id at App" in failure.stdout, failure
+            print("Verified default and selected entry/invoice saves, late batch rollback, explicit NULL and missing entry.")
 
         def invoice_rows():
             return {table: query(f"SELECT * FROM {table} ORDER BY Id")
@@ -1121,6 +1178,19 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
                     "Root A\tfirst@example.test", "Root B\tsecond@example.test"]
                 assert query(f"SELECT * FROM {invoices} ORDER BY Id") == original_parents
             print(f"Verified App.Customers email mask, one batched UPDATE on {customers}, invoice exclusion and same-graph retry.")
+            before_customers = query(f"SELECT * FROM {customers} ORDER BY Id")
+            before_links = query(links)
+            run = subprocess.run([work / "native/program", socket, "--customer-target",
+                                  owners[0], root_a, "wildcard", ""], capture_output=True, text=True)
+            assert run.returncode == 0, run
+            assert query(f"SELECT Number,{reference} FROM {invoices} WHERE Id={owners[0]}") == [
+                f"Wildcard number\t{root_a}"]
+            assert query(f"SELECT * FROM {customers} ORDER BY Id") == before_customers
+            assert query(links) == before_links
+            writes = query(f"SELECT argument FROM mysql.general_log WHERE thread_id={int(run.stdout)} "
+                           "AND command_type IN ('Query','Execute') AND argument REGEXP '^(INSERT|UPDATE|DELETE) '")
+            assert writes and all(sql.startswith(f"UPDATE `{invoices}`") for sql in writes), writes
+            print(f"Verified both App wildcards skip collections and the invoice wildcard writes only scalars and {reference}.")
             query("SET GLOBAL general_log=OFF")
             print(f"Verified A-to-C replacement on {junction}, untouched B links, rollback and same-object retry.")
 
@@ -1207,3 +1277,39 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         assert authored_save() == "4294967295"
         assert query(f"SELECT Id, {owner} FROM {items} WHERE Id=4294967295") == ["4294967295\t4294967295"]
         print("Verified the maximum uint32 invoice and item IDs and the stored item owner.")
+
+
+        if len(sys.argv) > 4:
+            shutil.copy(Path(__file__).with_name("db_save.phs"), app / manifest["entry"])
+            subprocess.run([sys.executable, sample / "refresh_writer.py", Path(sys.argv[4]).resolve(), compiler,
+                            "--storage", "occurrence", "--output", app / "samples/invoice/generated"], check=True)
+            compile_writer()
+            query("CREATE DATABASE occurrence_items_test")
+
+            def fresh_sql(sql):
+                return subprocess.check_output([*cli[:-1], "occurrence_items_test"], input=sql, text=True).splitlines()
+
+            fresh_sql(schema_preview("--occurrence-ddl") + schema_preview("--entry-init"))
+            fresh_sql("ALTER SEQUENCE InvoiceItem_Id_seq RESTART WITH 901")
+
+            def items_command(*args):
+                return subprocess.check_output([work / "native/program", socket, "--occurrence-items",
+                                                *map(str, args)], text=True).splitlines()
+
+            def items():
+                return fresh_sql("SELECT CONCAT_WS(' ', InvoiceId,Id,CAST(Quantity AS SIGNED)) "
+                                 "FROM Invoices_Items ORDER BY InvoiceId,Id")
+
+            published = [tuple(map(int, row.split())) for row in items_command("create")]
+            (left, keep), (left2, omitted), (right, other), (right2, last) = published
+            assert left == left2 and right == right2 and left != right
+            assert sorted([keep, omitted, other, last]) == list(range(901, 905))
+            survivors = [f"{right} {other} 1", f"{right} {last} 1"]
+            assert items() == [f"{left} {keep} 1", f"{left} {omitted} 1", *survivors]
+            items_command("merge", left, keep)
+            assert items() == [f"{left} {keep} 5", f"{left} {omitted} 1", *survivors]
+            items_command("replace", left, keep)
+            assert items() == [f"{left} {keep} 5", *survivors]
+            items_command("delete", left)
+            assert items() == survivors and fresh_sql("SELECT Id FROM Invoices") == [str(right)]
+            print("Verified occurrence Items sequence, published IDs, merge, matched replacement and owner-scoped delete.")

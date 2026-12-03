@@ -1,0 +1,13 @@
+{
+  "name": "Invoice",
+  "namespace": "Omi\\OpenM3\\InvoiceProject",
+  "properties": {
+    "Number": {
+      "type": "string"
+    },
+    "Address": {
+      "type": "Address",
+      "struct.sub": true
+    }
+  }
+}

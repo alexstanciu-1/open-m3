@@ -7,6 +7,8 @@
     "reader/generate.phs",
     "modules/orm/schema.phs",
     "modules/orm/storage_mapping.phs",
+    "modules/orm/occurrence_schema.phs",
+    "modules/orm/mariadb/ddl.phs",
     "modules/model/path_resolution.phs",
     "modules/model/definitions.phs",
     "modules/model/json_reader.phs"

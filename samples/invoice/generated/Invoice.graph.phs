@@ -20,7 +20,7 @@ class OpenM3Read_Invoice extends OpenM3GraphExecution {
   private function apply_Invoice(Omi\OpenM3\InvoiceProject\Invoice $owner, const vector<OpenM3GraphAction> &$actions, OpenM3GraphStep $step, mysqli_cursor $row): void {
     foreach ($actions as $action) {
       switch ($action->edge) {
-      case 0:
+      case 1:
         $owner->orm_load_relation("Customer", $action->filtered ? "filtered" : "complete");
         if ($action->offset < 0 || $row->is_null($action->offset)) { $owner->Customer = null; break; }
         $read_Customer = $this->map_Customer;
@@ -30,7 +30,7 @@ class OpenM3Read_Invoice extends OpenM3GraphExecution {
         }
         $owner->Customer = $read_Customer->load($row, $action->offset, $action->layout);
         break;
-      case 2:
+      case 3:
         $owner->orm_load_relation("DeliveryNote", $action->filtered ? "filtered" : "complete");
         if ($action->offset < 0 || $row->is_null($action->offset)) { $owner->DeliveryNote = null; break; }
         $read_DeliveryNote = $this->map_DeliveryNote;
@@ -40,7 +40,7 @@ class OpenM3Read_Invoice extends OpenM3GraphExecution {
         }
         $owner->DeliveryNote = $read_DeliveryNote->load($row, $action->offset, $action->layout);
         break;
-      case 5:
+      case 6:
         if ($action->offset < 0) {
           $state = "complete";
           if ($action->filtered) { $state = "filtered"; }
@@ -54,7 +54,7 @@ class OpenM3Read_Invoice extends OpenM3GraphExecution {
         }
         $owner->Items[] = $read_InvoiceItem->load($row, $action->offset, $action->layout);
         break;
-      case 7:
+      case 8:
         if ($action->offset < 0) {
           $state = "complete";
           if ($action->filtered) { $state = "filtered"; }
@@ -89,23 +89,23 @@ class OpenM3Read_Invoice extends OpenM3GraphExecution {
         if ($missing) { throw new Exception("SQL NULL for required graph field"); }
       }
       switch ($slot) {
-      case 1:
+      case 2:
         if ($missing) { throw new Exception("SQL NULL for Invoice.CustomerName"); }
         else { $object->CustomerName = $row->get_string($column); }
         break;
-      case 3:
+      case 4:
         if ($missing) { $object->DueDate = null; }
         else { $object->DueDate = $row->get_string($column); }
         break;
-      case 4:
+      case 5:
         if ($missing) { $object->IssueDate = null; }
         else { $object->IssueDate = $row->get_string($column); }
         break;
-      case 6:
+      case 7:
         if ($missing) { throw new Exception("SQL NULL for Invoice.Number"); }
         else { $object->Number = $row->get_string($column); }
         break;
-      case 8:
+      case 9:
         if ($missing) { $object->TaxRate = null; }
         else { $object->TaxRate = $row->get_float($column); }
         break;

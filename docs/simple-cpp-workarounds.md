@@ -315,3 +315,41 @@ published generation. `tools/tool_project.py::tool_project` stages their declare
 sources and model dependency into their respective build directories. After an
 upstream fix, repeat application → reader → provider builds in one checkout;
 restore direct manifest builds and keep staging only for the historical typed-pair benchmark.
+
+## Entry-relative writer selector declarations
+
+At the OpenM3 pin `3f6c46ad9`, `parse php` accepts `return App::{*};`.
+It rejects `return App::*;` with “Expected identifier” and `return *;` with
+“Expected variable name”. OpenM3 writer declarations accept all three forms.
+`selector_input` in [save_selectors.py](../samples/invoice/save_selectors.py)
+supplies the declared entry type and outer braces for shorthand before calling
+the compiler. Fields, nesting and wildcards still pass through its selector
+parser. If upstream adds entry-relative selector parsing, retest the three
+forms and `Customers.{Email}` with the writer suite and remove the source
+normalization once they return equivalent selector trees.
+
+## Encoding the offline table maps
+
+At `3f6c46ad9`, passing a `hash<string,string>` directly to `json_encode` fails
+at compile time with “Unsupported first argument type for json_encode”. The
+desired output is a JSON object with the hash's keys and values.
+`reader/generate.phs::table_map_json` encodes each key and value through the
+scalar JSON encoder. Retest direct encoding on a compiler with typed hash
+support and replace the helper once `reader/tests/table_paths.py` passes.
+
+## Configuring owned selectors and publishing optional identities
+
+At Simple C++ `3f6c46ad9`, a fluent selector setter declared to return the
+selector and ending in `return $this;` failed to compile. The expected
+result is the same selector instance. In
+`samples/invoice/app/load_models.phs::InvoiceSaveSelection::set_owned_mask`
+the setter returns void, and `samples/invoice/save_selectors.py` emits a
+separate call after construction. Retest a chained setter before folding
+these calls into selector construction.
+
+At the same revision, passing `$commit ? $row->allocated : null` to
+`orm_finish_insert(?int)` failed type checking. The expected argument is a
+nullable identity. In `samples/invoice/owned_projection.py::bind_method`
+the emitted commit callback calls the setter separately in each branch.
+Retest the conditional argument with the native compiler and the rollback
+and retry case before simplifying the callback.

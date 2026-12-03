@@ -17,6 +17,12 @@ function allocate_invoice_ids(mysqli $db, int $count): hash<int,int>
 {
 	$sequence = InvoiceWriteModel::get()->invoice->sequence;
 	if ($sequence === "") { throw new Exception("Missing Id sequence at App.Invoices"); }
+	return allocate_record_ids($db, $sequence, $count);
+}
+
+/** Correlate each allocated identity with its input slot within the sequence batch. */
+function allocate_record_ids(mysqli $db, string $sequence, int $count): hash<int,int>
+{
 	$result = $db->query(allocation_sql($sequence, $count));
 	if ($db->errno !== 0) { throw new Exception("Allocate invoice IDs: " . $db->error); }
 	$rows mysqli_result = $result;
@@ -760,17 +766,57 @@ function remove_recipient_links(mysqli $db, vector<string> $pairs): void
 function lock_edit_invoices(mysqli $db, vector<string> $owners, string $operation, bool $with_customer = false): mysqli_result
 {
 	$model = InvoiceWriteModel::get();
-	$key = mysql_identifier($model->invoice->identity);
-	$table = mysql_identifier($model->invoice->table);
+	$reference = $with_customer ? $model->customer_reference->reference_column : "";
+	return lock_record_ids($db, $model->invoice, $owners, "Unknown invoice in $operation", $reference);
+}
+
+/** Lock every scalar-update target and reject missing rows before writing. */
+function lock_record_ids(mysqli $db, WriterOccurrence $route, vector<string> $owners, string $missing,
+	string $reference = ""): mysqli_result
+{
+	$key = mysql_identifier($route->identity);
+	$table = mysql_identifier($route->table);
 	$columns = $key;
-	if ($with_customer) {
-		$columns .= "," . mysql_identifier($model->customer_reference->reference_column);
+	if ($reference !== "") {
+		$columns .= "," . mysql_identifier($reference);
 	}
 	$query = $db->query("SELECT $columns FROM $table WHERE $key IN (" . implode(",", $owners) . ") ORDER BY $key FOR UPDATE");
 	if ($db->errno !== 0) { throw new Exception($db->error); }
 	$locked mysqli_result = $query;
-	if ($locked->num_rows !== count($owners)) { throw new Exception("Unknown invoice in $operation"); }
+	if ($locked->num_rows !== count($owners)) { throw new Exception($missing); }
 	return $locked;
+}
+
+/** Group supplied scalar edits by column for both entry and collection records. */
+function collect_scalar_updates(hash<ScalarColumnUpdate,string> &$groups, WriterOccurrence $route, int $id,
+	const hash<ItemFieldValue,string> &$fields): void
+{
+	foreach ($fields as $field => $entry)
+	{
+		if (!hash_contains($groups, $field)) {
+			$groups[$field] = new ScalarColumnUpdate();
+		}
+		$group = $groups[$field];
+		$group->cases[] = "WHEN " . (string)$id . " THEN ?";
+		$group->pairs[] = (string)$id;
+		$group->values[] = resolved_text_binding($route->fields[$field], $entry->value);
+	}
+}
+
+/** Apply supplied entry scalars to the initialized default row inside the graph transaction. */
+function merge_entry_scalars(mysqli $db, AuthoredApp $graph, InvoiceSaveSelection $selection): void
+{
+	$fields = entry_supplied_fields($graph, $selection->entry_fields);
+	if (count($fields) === 0) {
+		return;
+	}
+	$route = InvoiceWriteModel::get()->entry;
+	lock_record_ids($db, $route, ["1"], "Unknown Id at " . $route->path);
+	$groups hash<ScalarColumnUpdate,string> = [];
+	collect_scalar_updates($groups, $route, 1, $fields);
+	foreach ($groups as $field => $group) {
+		$group->flush($db, $route, $field);
+	}
 }
 
 /** Remove only stored members absent from explicitly replaced owned collections. */
@@ -804,7 +850,7 @@ function reconcile_owned_items(mysqli $db, WriterOccurrence $items, vector<strin
 		}
 		$remove[] = "(" . (string)$parent . "," . (string)$item . ")";
 		if (count($remove) === 500) {
-			delete_locked_items($db, $remove);
+			delete_locked_items($db, $items, $remove);
 			$remove = [];
 		}
 	}
@@ -812,7 +858,7 @@ function reconcile_owned_items(mysqli $db, WriterOccurrence $items, vector<strin
 		throw new Exception("Missing item or incorrect owner at App.Invoices.Items");
 	}
 	if (count($remove) > 0) {
-		delete_locked_items($db, $remove);
+		delete_locked_items($db, $items, $remove);
 	}
 }
 
@@ -915,6 +961,7 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 	$membership hash<RecipientMembership,int> = [];
 	$kept hash<int,int> = [];
 	$note_ids vector<string> = [];
+	$expected_notes hash<int,int> = [];
 	$customer_ids hash<bool,int> = [];
 	$groups hash<ScalarColumnUpdate,string> = [];
 	foreach ($records as $record) {
@@ -943,13 +990,7 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 				$supplied_fields["Customer"] = new ItemFieldValue($value);
 			}
 		}
-		foreach ($supplied_fields as $field => $entry) {
-			if (!hash_contains($groups, $field)) { $groups[$field] = new ScalarColumnUpdate(); }
-			$group = $groups[$field];
-			$group->cases[] = "WHEN " . (string)$id . " THEN ?";
-			$group->pairs[] = (string)$id;
-			$group->values[] = resolved_text_binding($model->invoice->fields[$field], $entry->value);
-		}
+		collect_scalar_updates($groups, $model->invoice, $id, $supplied_fields);
 		if ($selection->items)
 		{
 			$items = new InvoiceItemEdit($id);
@@ -1000,7 +1041,7 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 			$note = $record->DeliveryNote;
 			if ($note !== null) { $note->orm_check_id("App.Invoices.DeliveryNote.Id"); }
 			if ($note !== null && $note->Id !== null) {
-				if ($note->Id !== $id) { throw new Exception("Incorrect owner at App.Invoices.DeliveryNote"); }
+				$expected_notes[$id] = (int)$note->Id;
 			}
 			if ($note !== null && ($note->orm_update_requested() || ($note->Id !== null && !$note->orm_create_requested()))) {
 				$note_ids[] = (string)$id;
@@ -1068,10 +1109,18 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 	if (count($note_ids) > 0) {
 		$table = mysql_identifier($model->note->table);
 		$key = mysql_identifier($model->note->identity);
-		$query = $db->query("SELECT $key FROM $table WHERE $key IN (" . implode(",", $note_ids) . ") ORDER BY $key FOR UPDATE");
+		$owner = mysql_identifier($model->note->owner_column);
+		$query = $db->query("SELECT $owner,$key FROM $table WHERE $owner IN (" . implode(",", $note_ids) . ") ORDER BY $owner FOR UPDATE");
 		if ($db->errno !== 0) { throw new Exception($db->error); }
 		$locked mysqli_result = $query;
 		if ($locked->num_rows !== count($note_ids)) { throw new Exception("Missing App.Invoices.DeliveryNote"); }
+		for ($i = 0; $i < $locked->num_rows; $i += 1) {
+			$row = $locked->fetch_row();
+			$parent int = $row[0];
+			if (hash_contains($expected_notes, $parent) && $expected_notes[$parent] !== (int)$row[1]) {
+				throw new Exception("Incorrect owner at App.Invoices.DeliveryNote");
+			}
+		}
 	}
 	if (count($customer_ids) > 0) {
 		PendingCustomers::lock_targets($db, $model->customer_reference, $customer_ids);
@@ -1442,6 +1491,9 @@ class OrmTransaction {
 			$data = invoice_save_command($input);
 			$invoices = $data->Invoices;
 			$graph = $data->graph;
+			if ($graph !== null && $selection->entry_fields->selected) {
+				merge_entry_scalars($db, $graph, $selection);
+			}
 			$existing vector<AuthoredInvoice> = [];
 			$expected_customers hash<int,int> = [];
 			$seen hash<bool,int> = [];
@@ -1557,6 +1609,9 @@ class OrmTransaction {
 			apply_item_edits($statements, $data->ItemEdits);
 			apply_recipient_edits($statements, $data->RecipientEdits);
 			apply_delivery_note_edits($statements, $data->DeliveryNoteEdits);
+			if ($graph !== null) {
+				InvoiceWriteModel::get()->owned->save($graph, $selection, $statements, $tx);
+			}
 			$statements->close();
 		});
 	}

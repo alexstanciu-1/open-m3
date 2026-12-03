@@ -170,12 +170,13 @@ function generate_model(string $model, string $source, string $metadata, string 
 	else if ($app_root) $class_head .= " implements AppRoot";
 	$out->write($class_head . " {\n", $name,
 		origin_offset($nameMember, "start"), origin_offset($nameMember, "end"), false);
-	if ($definition->table !== "" && !hash_contains($definition->properties, "Id")) {
+	$has_identity = !$entry || $definition->table !== "";
+	if ($has_identity && !hash_contains($definition->properties, "Id")) {
 		$identity = "  Id: nullable<int>;\n";
 		if ($php) $identity = "  public ?int \$Id;\n";
 		$out->write($identity, $name . ".Id", origin_offset($nameMember, "start"), origin_offset($nameMember, "end"), false);
 	}
-	if ($php && $definition->table !== "") {
+	if ($php && $has_identity) {
 		$out->code .= '  private ?int $orm_persisted_id;
   private ?bool $orm_expect_existing;
   public function orm_set_expected_identity(bool $existing): void {
@@ -206,7 +207,7 @@ function generate_model(string $model, string $source, string $metadata, string 
   }
 ';
 	}
-	if ($php && $definition->table !== "" && !hash_contains($definition->properties, "Id")) {
+	if ($php && $has_identity && !hash_contains($definition->properties, "Id")) {
 		$out->code .= '  private bool $orm_insert_pending = false;
   public function orm_claim_insert(): bool {
     if ($this->orm_insert_pending || $this->Id !== null) { return false; }
@@ -220,7 +221,7 @@ function generate_model(string $model, string $source, string $metadata, string 
   }
 ';
 	}
-	if ($php && $definition->table !== "") {
+	if ($php) {
 		$words = 0;
 		foreach ($definition->properties as $key => $property) {
 			if ($words % 16 === 0) {
@@ -241,7 +242,7 @@ function generate_model(string $model, string $source, string $metadata, string 
 		}
 		$out->code .= "    return false;\n  }\n";
 	}
-	if ($php && $definition->table !== "") {
+	if ($php && $has_identity) {
 		foreach ($definition->properties as $field) {
 			if (!$field->is_list && $field->reference_column === "" && $field->shared_key === "") { continue; }
 			$out->code .= '  private hash<string,string> $orm_loaded_relations;
@@ -264,7 +265,7 @@ function generate_model(string $model, string $source, string $metadata, string 
 			$declaration = "  public " . $type . " $" . $key . ";\n";
 			if ($reflection) { $declaration = field_attributes($property, $key) . $declaration; }
 		}
-		if ($php && $definition->table !== "") {
+		if ($php) {
 			$slot = writer_property_slot($definition, $key);
 			$word = "\$this->orm_supplied_" . (string)($slot >> 4);
 			$declaration .= "  public function set_" . $key . "(" . $type . " \$value): void { \$this->" . $key
@@ -312,8 +313,8 @@ function generate_model(string $model, string $source, string $metadata, string 
 	return '{"name":' . $jsonName . ',"suffix":"' . $suffix . '","code":' . $jsonCode . ',"rule_code":' . $ruleCode . ',"rule_mappings":[' . implode(",", $rules->mappings) . '],"metadata":' . $metadata . ',"mappings":[' . implode(",", $out->mappings) . ']}';
 }
 
-// Export the native reader view from the same mapping used by graph saves.
-function storage_records(string $entry, string $model_namespace, string $manifest): string
+/** Load the model definitions listed by the storage manifest. */
+function storage_models(string $model_namespace, string $manifest): hash<ModelDefinition,string>
 {
 	$types hash<ModelDefinition,string> = [];
 	$doc = read_json_document($manifest);
@@ -322,11 +323,120 @@ function storage_records(string $entry, string $model_namespace, string $manifes
 		$node json_node = json_node_at($files, $i);
 		$file string = json_node_string($node);
 		$model = read_model($file, $model_namespace);
+		if (hash_contains($types, $model->name)) {
+			throw new Exception("Duplicate model " . $model->name);
+		}
 		$types[$model->name] = $model;
 	}
-	$mapping = new StorageMapping($types, $entry);
+	return $types;
+}
+
+/** Encode a string-keyed table map using the JSON runtime's scalar encoder. */
+function table_map_json(const hash<string,string> &$names): string
+{
+	$pairs vector<string> = [];
+	foreach ($names as $key => $value) {
+		$pairs[] = json_encode($key) . ":" . json_encode($value);
+	}
+	return "{" . implode(",", $pairs) . "}";
+}
+
+/** Export both directions of the occurrence-based table mapping for offline inspection. */
+function storage_table_paths(string $entry, string $model_namespace, string $manifest): string
+{
+	$types = storage_models($model_namespace, $manifest);
+	validate_model_refinements($types);
+	$mapping = new StorageTablePaths($types, $entry);
+	return '{"by_path":' . table_map_json($mapping->by_path) . ',"by_table":' . table_map_json($mapping->by_table) . '}';
+}
+
+/** Resolve an owned occurrence's effective scalar rules and physical identity. */
+function record_at_path(const hash<ModelDefinition,string> &$types, string $entry, string $path,
+	string $table_name, SchemaTable $table): StorageOccurrence
+{
+	$model = $types[$table->model_name];
+	$row = new StorageOccurrence($path, $model, $table);
+	$row->table = $table_name;
+	$row->owner_column = $table->owner_column;
+	foreach ($model->properties as $key => $property) {
+		$row->fields[$key] = resolve_property_from($types, $entry, "$path.$key", false);
+	}
+	return $row;
+}
+
+/** Find the single declared root collection that owns a referenced type. */
+function reference_home(const hash<ModelDefinition,string> &$types, string $entry, string $type, string $path): string
+{
+	$home = "";
+	foreach ($types[$entry]->properties as $key => $property) {
+		if (!$property->is_list || $property->weak_ref || $property->type !== $type) { continue; }
+		if ($home !== "") { throw new Exception("Ambiguous reference home at $path"); }
+		$home = "$entry.$key";
+	}
+	if ($home === "") { throw new Exception("Missing reference home at $path"); }
+	return $home;
+}
+
+/** Prepare records and weak edges from the same physical schema that emits fresh DDL. */
+function occurrence_storage_records(const hash<ModelDefinition,string> &$types, string $entry): hash<StorageOccurrence,string>
+{
+	$schema = occurrence_schema($types, $entry);
+	$rows hash<StorageOccurrence,string> = [];
+	foreach ($schema->paths as $path => $name)
+	{
+		$table = $schema->tables[$name];
+		if (count($table->pair_key) > 0) { continue; }
+		$record = record_at_path($types, $entry, $path, $name, $table);
+		$rows[$path] = $record;
+		foreach ($record->model->properties as $key => $edge)
+		{
+			if (!$edge->weak_ref) { continue; }
+			$child = "$path.$key";
+			$home = reference_home($types, $entry, $edge->type, $child);
+			$target = $schema->paths[$home];
+			$row = record_at_path($types, $entry, $child, $target, $schema->tables[$target]);
+			if ($edge->is_list)
+			{
+				$row->junction = $schema->paths[$child];
+				$pair = $schema->tables[$row->junction]->pair_key;
+				$row->owner_column = $pair[0];
+				$row->target_column = $pair[1];
+			}
+			else {
+				$row->reference_column = $edge->reference_column;
+				if ($row->reference_column === "") { $row->reference_column = $key . "Id"; }
+			}
+			$rows[$child] = $row;
+		}
+	}
+	return $rows;
+}
+
+/** Export prepared storage metadata for the chosen physical layout. */
+function storage_records(string $entry, string $model_namespace, string $manifest, bool $include_entry = false,
+	bool $fresh = false): string
+{
+	$types = storage_models($model_namespace, $manifest);
+	$rows hash<StorageOccurrence,string> = [];
+	if ($fresh) {
+		$rows = occurrence_storage_records($types, $entry);
+	}
+	else
+	{
+		$mapping = new StorageMapping($types, $entry);
+		$rows = $mapping->occurrences;
+		if ($include_entry)
+		{
+			$schema = occurrence_schema($types, $entry);
+			foreach ($schema->paths as $path => $name) {
+				if (!hash_contains($rows, $path)) {
+					$rows[$path] = record_at_path($types, $entry, $path, $name, $schema->tables[$name]);
+				}
+			}
+		}
+	}
 	$lines vector<string> = [];
-	foreach ($mapping->occurrences as $path => $row) {
+	foreach ($rows as $path => $row) {
 		$columns vector<string> = [];
 		foreach ($row->storage->columns as $key => $column) {
 			$declared = false;

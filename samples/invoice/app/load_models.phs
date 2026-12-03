@@ -1,7 +1,7 @@
 function load_invoice_models(string $model_namespace): hash<ModelDefinition,string>
 {
 	$types hash<ModelDefinition,string> = [];
-	$files vector<string> = ["app.json", "customer.json", "invoice.json", "invoice_item.json", "delivery_note.json"];
+	$files vector<string> = ["address.json", "app.json", "customer.json", "invoice.json", "invoice_item.json", "delivery_note.json"];
 	foreach ($files as $file) {
 		$model = read_model("model/$file", $model_namespace);
 		$name = $model->name;
@@ -93,9 +93,11 @@ class SaveFieldMask
 class InvoiceSaveSelection
 {
 	/** PROPERTIES */
+	private hash<SaveFieldMask,string> $owned_masks;
 	public readonly bool $unrestricted;
 	private vector<int> $invoice_words;
 	private vector<int> $item_words;
+	public readonly SaveFieldMask $entry_fields;
 	public readonly SaveFieldMask $root_fields;
 	public readonly SaveFieldMask $reference_fields;
 	public readonly SaveFieldMask $recipient_fields;
@@ -111,8 +113,9 @@ class InvoiceSaveSelection
 	/** Retain the model-derived masks and relationship operations for this selector. */
 	public function __construct(bool $unrestricted, vector<int> $invoice_words, vector<int> $item_words,
 		vector<int> $customer_words, vector<int> $recipient_words, bool $items, bool $note_text = false, bool $customer_id = false, bool $recipients_id = false,
-		bool $invoices = true, ?SaveFieldMask $root_fields = null)
+		bool $invoices = true, ?SaveFieldMask $root_fields = null, ?SaveFieldMask $entry_fields = null)
 	{
+		$this->owned_masks = [];
 		$this->unrestricted = $unrestricted;
 		$this->invoice_words = $invoice_words;
 		$this->item_words = $item_words;
@@ -121,6 +124,10 @@ class InvoiceSaveSelection
 			$root_fields = new SaveFieldMask($unrestricted, []);
 		}
 		$this->root_fields = $root_fields;
+		if ($entry_fields === null) {
+			$entry_fields = new SaveFieldMask($unrestricted, []);
+		}
+		$this->entry_fields = $entry_fields;
 		$this->reference_fields = new SaveFieldMask($unrestricted, $customer_words);
 		$this->recipient_fields = new SaveFieldMask($unrestricted, $recipient_words);
 		$this->recipient_scalars = count($recipient_words) > 0;
@@ -132,6 +139,17 @@ class InvoiceSaveSelection
 	}
 
 	/** METHODS */
+	public function set_owned_mask(string $path, vector<int> $words): void
+	{
+		$this->owned_masks[$path] = new SaveFieldMask(false, $words);
+	}
+
+	public function owned_mask(string $path): ?SaveFieldMask
+	{
+		if ($this->unrestricted) { return $this->entry_fields; }
+		return hash_get_or_null($this->owned_masks, $path);
+	}
+
 	/** Return a prepared field mask for a group of sixteen alphabetical property slots. */
 	public function word(bool $item, int $index): int
 	{
@@ -150,7 +168,9 @@ class InvoiceWriteModel {
 
 	/** PROPERTIES */
 	public readonly InvoiceSaveSelectors $selectors;
+	public readonly OwnedOneRoutes $owned;
 	public InvoiceResolvedScalars $invoice_scalars;
+	public WriterOccurrence $entry;
 	public WriterOccurrence $invoice;
 	public InvoiceItemResolvedScalars $item_scalars;
 	public WriterOccurrence $item;
@@ -172,6 +192,8 @@ class InvoiceWriteModel {
 	public function __construct()
 	{
 		$this->selectors = new InvoiceSaveSelectors();
+		$this->owned = new OwnedOneRoutes();
+		$this->entry = writer_occurrence("App");
 		$this->invoice = writer_occurrence("App.Invoices");
 		$this->invoice_scalars = new InvoiceResolvedScalars($this->invoice);
 		$this->item_returning = new mysqli_layout("ii");
