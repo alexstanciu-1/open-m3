@@ -60,6 +60,13 @@ def protocol(provider, app):
             body = request("generate", path, handle=parsed["handle"], parameters=captures, site=path,
                            return_type=parsed["root_type"], body_flavor="php", result_property="Invoices")["body"]
             assert call in body and ("$values dynamic" in body) == bool(captures), body
+        nested = "{ Invoices.{Id WHERE (((Id,Number),(Id,(Number,CustomerName))) NOT IN (((7,'A'),(7,($n,'B')))))} }"
+        request("source", "nested", text=nested, flavor="php")
+        parsed = request("parse", "nested", opening=0)
+        assert parsed["captures"] == [nested.index("$n")]
+        body = request("generate", "nested", handle=parsed["handle"], parameters=[dict(name="arg0", capture="n", type="string")],
+                       site="nested", return_type=parsed["root_type"], body_flavor="php", result_property="Invoices")["body"]
+        assert "openm3_direct_rows(" in body and "((`Id`, `Number`), (`Id`, (`Number`, `CustomerName`))) NOT IN" in body, body
         for i, (projection, token, message) in enumerate([
             ("COUNT(*) AS N, Number", "Number", "Ungrouped result column"),
             ("Number AS Label, LENGTH(Number) AS label", "label", "Duplicate projection alias"),
@@ -75,6 +82,10 @@ def protocol(provider, app):
             ("Id WHERE (Id,Number) IN ((7,'Seven',9))", ",9", "end of membership row"),
             ("Id WHERE (Id,Number) IN ((7,null))", "null", "non-null scalar"),
             ("Id WHERE (Id,Number) IN ($rows,(7,'Seven'))", ",(7", "end of membership list"),
+            ("Id WHERE (Id,(Number,CustomerName)) IN ((7,'Seven','Acme'))", "'Seven'", "expected explicit row"),
+            ("Id WHERE ((Id,Number),CustomerName) IN (((7),'Acme'))", "),'Acme'", "too few cells"),
+            ("Id WHERE (Id,(Number,CustomerName)) IN ($keys)", "$keys", "nested rows require explicit values"),
+            ("Id WHERE (Id,(Number,CustomerName)) IN ((7,('Seven',11)))", "11", "Incompatible row literal"),
             ("MAGIC(Number) AS N", "MAGIC", "Unknown SQL function"),
         ]):
             path = f"invalid-{i}"

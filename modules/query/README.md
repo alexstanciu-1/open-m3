@@ -273,7 +273,12 @@ A single vector of typed records can supply the rows in either host flavor:
 in JS. Each record supplies public scalar members named `CustomerName` and
 `Number`. The query tuple determines their order. The generated companion
 reads those members directly and passes them to typed SQL literal encoders.
-An empty vector makes IN false and NOT IN true. Nested row cells remain open.
+An empty vector makes IN false and NOT IN true.
+
+Explicit rows can nest, for example
+`(Id, (CustomerName, Number)) IN ((7, ('Acme', $number)), (11, ('Other', 'INV-011')))`.
+Every row must match the column tuple at each level. The same form works with
+NOT IN. Captured record vectors currently require a flat column tuple.
 
 For both host flavors, the provider returns `Omi\OpenM3\InvoiceProject\App`
 as the root type. The compiler projects `Invoices` when `result_property` is

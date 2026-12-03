@@ -44,3 +44,13 @@ Specify an explicit tie-breaker for portable ordering of ties across engines.
 ```sh
 python3 -B samples/invoice/tests/query/omi/child_order.py "$SCPP_ROOT" "$MODEL_READER" "$QUERY_PROVIDER"
 ```
+
+## Nested row membership
+
+The nested-row regression runs `(Id, (CustomerName, Number))` against the
+same three invoice rows with both readers. Invoice 20 is paired with invoice
+7’s customer and number in the query. IN returns 7 and 11. NOT IN returns 20.
+
+```sh
+python3 -B samples/invoice/tests/query/omi/nested_rows.py "$SCPP_ROOT" "$MODEL_READER" "$QUERY_PROVIDER"
+```

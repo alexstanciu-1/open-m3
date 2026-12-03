@@ -39,6 +39,20 @@ class QueryExpression {
 	}
 }
 
+/** A mapped tuple leaf and the row boundaries immediately surrounding it. */
+class QueryRowColumn
+{
+	public QuerySpan $name;
+	public int $opens;
+	public int $closes;
+
+	public function __construct(QuerySpan $name, int $opens)
+	{
+		$this->name = $name;
+		$this->opens = $opens;
+	}
+}
+
 /** One non-null literal or host capture in an explicit membership row. */
 class QueryRowCell {
 	public QuerySpan $value;
@@ -53,7 +67,7 @@ class QueryRowCell {
 
 class QueryComparison {
 	public ?QueryExpression $expression;
-	public vector<QuerySpan> $row_columns;
+	public vector<QueryRowColumn> $row_columns;
 	public vector<QueryRowCell> $row_cells;
 	public int $opens;
 	public int $closes;
@@ -340,16 +354,41 @@ class QueryParser {
 		return $expr;
 	}
 
-	/** Parse a tuple after its first column and comma distinguish it from a boolean group. */
-	private function row_membership(int $start, vector<QuerySpan> $path): QueryComparison
+	/** Complete one tuple after its first member, recording boundaries on the scalar leaves. */
+	private function row_column_tail(QueryComparison $part, int $depth): void
 	{
-		$columns = $path;
-		while ($this->token === QueryToken::comma) {
+		if ($this->token !== QueryToken::comma) { $this->fail("expected at least two row columns"); }
+		while ($this->token === QueryToken::comma)
+		{
 			$this->advance();
-			$columns[] = $this->take_name();
+			$opens = 0;
+			while ($this->token === QueryToken::left_paren) {
+				$opens++;
+				if ($depth + $opens > 256) { $this->fail("row nesting exceeds 256"); }
+				$this->advance();
+			}
+			$part->row_columns[] = new QueryRowColumn($this->take_name(), $opens);
+			for ($level = $opens; $level > 0; $level--) {
+				$this->row_column_tail($part, $depth + $level);
+			}
 		}
 		if ($this->token !== QueryToken::right_paren) { $this->fail("expected ')' after row columns"); }
+		$last = $part->row_columns[count($part->row_columns) - 1];
+		$last->closes++;
 		$this->advance();
+	}
+
+	/** Resolve leading parentheses shared by boolean groups and the first tuple member. */
+	private function row_membership(int $start, vector<QuerySpan> $path, int $opens): QueryComparison
+	{
+		$part = new QueryComparison($start, $path, QueryOperator::in_list, $this->span(), $this->span(), -1);
+		$first = new QueryRowColumn($path[0], 1);
+		$part->row_columns[] = $first;
+		$this->row_column_tail($part, $opens);
+		while ($first->opens < $opens && $this->token === QueryToken::comma) {
+			$first->opens++;
+			$this->row_column_tail($part, $opens - $first->opens + 1);
+		}
 		$operator = $this->span();
 		$op = QueryOperator::in_list;
 		if ($this->word("not")) {
@@ -360,21 +399,29 @@ class QueryParser {
 		$this->supports_prepared = false;
 		$this->advance();
 		if ($this->token !== QueryToken::left_paren) { $this->fail("expected explicit list of rows"); }
-		$part = new QueryComparison($start, $path, $op, $operator, $this->span(), -1);
-		$part->row_columns = $columns;
+		$part->op = $op;
+		$part->operator_span = $operator;
+		$part->operand = $this->span();
 		$this->advance();
 		if ($this->at_bind() && !$this->word("null")) {
+			if ($first->opens > 1) { $this->fail("nested rows require explicit values"); }
+			foreach ($part->row_columns as $i => $column) {
+				if ($i > 0 && $column->opens > 0) { $this->fail("nested rows require explicit values"); }
+			}
 			$part->operand = $this->span();
 			$part->bind_index = $this->record_bind();
 			$this->advance();
 		}
 		else if ($this->token !== QueryToken::right_paren) {
 			while (true) {
-				if ($this->token !== QueryToken::left_paren) { $this->fail("expected explicit row"); }
-				$this->advance();
-				for ($i = 0; $i < count($columns); $i++) {
+				foreach ($part->row_columns as $i => $column)
+				{
 					if ($i > 0) {
 						if ($this->token !== QueryToken::comma) { $this->fail("too few cells in membership row"); }
+						$this->advance();
+					}
+					for ($j = 0; $j < $column->opens; $j++) {
+						if ($this->token !== QueryToken::left_paren) { $this->fail("expected explicit row"); }
 						$this->advance();
 					}
 					$bind = -1;
@@ -384,9 +431,11 @@ class QueryParser {
 					}
 					$part->row_cells[] = new QueryRowCell($this->span(), $bind);
 					$this->advance();
+					for ($j = 0; $j < $column->closes; $j++) {
+						if ($this->token !== QueryToken::right_paren) { $this->fail("expected end of membership row"); }
+						$this->advance();
+					}
 				}
-				if ($this->token !== QueryToken::right_paren) { $this->fail("expected end of membership row"); }
-				$this->advance();
 				if ($this->token !== QueryToken::comma) { break; }
 				$this->advance();
 			}
@@ -402,7 +451,7 @@ class QueryParser {
 		$path vector<QuerySpan> = [];
 		$path[] = $this->take_name();
 		if ($opens > 0 && $this->host_flavor !== "" && $this->token === QueryToken::comma) {
-			return $this->row_membership($start, $path);
+			return $this->row_membership($start, $path, $opens);
 		}
 		while ($this->token === QueryToken::dot) {
 			$this->advance();
@@ -477,8 +526,8 @@ class QueryParser {
 			}
 			$part = $this->comparison($start, $opens);
 			if (count($part->row_columns) > 0) {
-				$opens--;
-				$depth--;
+				$opens -= $part->row_columns[0]->opens;
+				$depth -= $part->row_columns[0]->opens;
 			}
 			$part->opens = $opens;
 			$part->joins_or = $joins_or;

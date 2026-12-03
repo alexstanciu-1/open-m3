@@ -173,9 +173,9 @@ class ProviderPlan {
 		$columns vector<string> = [];
 		$kinds vector<string> = [];
 		foreach ($term->row_columns as $field) {
-			$at = $field->start;
-			$column = provider_column($occ, provider_text($this->tree->source, $field));
-			$columns[] = $column->sql;
+			$at = $field->name->start;
+			$column = provider_column($occ, provider_text($this->tree->source, $field->name));
+			$columns[] = str_repeat("(", $field->opens) . $column->sql . str_repeat(")", $field->closes);
 			$kinds[] = $column->kind;
 		}
 		$negated = $term->op === QueryOperator::not_in;
@@ -187,11 +187,11 @@ class ProviderPlan {
 				if ($kinds[$i] === "i") { $encoder = "openm3_sql_integer"; }
 				if ($kinds[$i] === "d") { $encoder = "openm3_sql_decimal"; }
 				$cells[] = $encoder . '($record' . (string)$term->bind_index . '->' .
-					provider_text($this->tree->source, $field) . ')';
+					provider_text($this->tree->source, $field->name) . ')';
 			}
 			$this->record_rows[$term->bind_index] = implode(' . "," . ', $cells);
 			$this->capture_types[] = "record_list";
-			$prefix = "(" . implode(", ", $columns) . ")";
+			$prefix = implode(", ", $columns);
 			if ($negated) { $prefix .= " NOT"; }
 			$empty = $negated ? "1=1" : "0=1";
 			$this->append_direct_value("openm3_membership(" . '$rows' . (string)$term->bind_index . ", " .
@@ -203,14 +203,15 @@ class ProviderPlan {
 			else { $this->sql .= "0=1"; }
 			return;
 		}
-		$this->sql .= "(" . implode(", ", $columns) . ")";
+		$this->sql .= implode(", ", $columns);
 		if ($negated) { $this->sql .= " NOT"; }
 		$this->sql .= " IN (";
 		$width = count($columns);
 		foreach ($term->row_cells as $index => $cell) {
 			$slot = $index % $width;
 			if ($index > 0) { $this->sql .= ", "; }
-			if ($slot === 0) { $this->sql .= "("; }
+			$leaf = $term->row_columns[$slot];
+			$this->sql .= str_repeat("(", $leaf->opens);
 			$at = $cell->value->start;
 			$kind = $kinds[$slot];
 			if ($cell->bind_index >= 0) {
@@ -225,7 +226,7 @@ class ProviderPlan {
 				if ($quoted) { $text = provider_sql_string($text); }
 				$this->sql .= $text;
 			}
-			if ($slot + 1 === $width) { $this->sql .= ")"; }
+			$this->sql .= str_repeat(")", $leaf->closes);
 		}
 		$this->sql .= ")";
 	}

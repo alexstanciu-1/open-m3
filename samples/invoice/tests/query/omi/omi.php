@@ -45,7 +45,9 @@ $itemsTable = $item['storage']['table'];
 register_tables(['Application' => 'Application', 'Invoice' => $invoice['storage']['table'], 'InvoiceItem' => $itemsTable]);
 QModelQuery::$TypesCache['Application']['Invoices'] = children('Invoice', $invoice['storage']['table'], 'AppId');
 QModelQuery::$TypesCache['Invoice']['Items'] = children('InvoiceItem', $itemsTable, $invoice['properties']['Items']['storage']['oneToMany']);
-QModelQuery::$TypesCache['Invoice']['Number'] = scalarField('Number', $invoice['properties']['Number']['type.name']);
+foreach (['Number', 'CustomerName'] as $field) {
+	QModelQuery::$TypesCache['Invoice'][$field] = scalarField($field, $invoice['properties'][$field]['type.name']);
+}
 foreach (['Description', 'UnitPrice'] as $field) {
 	QModelQuery::$TypesCache['InvoiceItem'][$field] = scalarField($field, $item['properties'][$field]['type.name']);
 }
