@@ -106,11 +106,11 @@ def binders(namespace, invoice, models):
             code.append("        " + bind)
         code.append("    }")
         if name == scalar_type(invoice["properties"]["Customer"]):
-            code.extend(["    public static function recipient_create_fields(WriterOccurrence $route, InvoiceSaveSelection $selection): vector<string> {",
+            code.extend(["    public static function create_fields(WriterOccurrence $route, InvoiceSaveSelection $selection, bool $recipient): vector<string> {",
                          "        $names vector<string> = [];"])
             for key in fields:
                 word, bit = divmod(slots[key], 16)
-                code.extend([f"        if (($selection->customer_word({word}, true) & {1 << bit}) !== 0) {{",
+                code.extend([f"        if (($selection->customer_word({word}, $recipient) & {1 << bit}) !== 0) {{",
                              f"            $names[] = {literal(key)};", "        } else {",
                              f"            resolved_text_binding($route->fields[{literal(key)}], null);", "        }"])
             code.extend(["        return $names;", "    }"])

@@ -960,6 +960,34 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
                         f"Selected recipient {owners[0]}\tNULL"]
                     assert query(f"SELECT * FROM {customers} WHERE Id<>{selected_id} ORDER BY Id") == before_selected
             print(f"Verified selected Id,Name replacement on {junction}, required path, rollback and retry.")
+            for owner, old in zip(owners, (a, b)):
+                query(f"UPDATE {invoices} SET {reference}={old} WHERE Id={owner}")
+            prior_parents = query(parent_rows)
+            prior_links = query(links)
+            prior_customers = query(f"SELECT * FROM {customers} ORDER BY Id")
+            for mode in ("fail", "retry"):
+                output = subprocess.check_output([work / "native/program", socket, "--assign-customer-name",
+                                                  *owners, mode], text=True)
+                target, thread = map(int, output.split())
+                statements = query(f"SELECT argument FROM mysql.general_log WHERE thread_id={thread} "
+                                   "AND command_type IN ('Query','Execute') ORDER BY event_time")
+                assert sum(sql.upper() == "ROLLBACK" for sql in statements) == 1, statements
+                writes = [sql for sql in statements if sql.startswith(("INSERT ", "DELETE ", "UPDATE "))]
+                assert query(links) == prior_links
+                if mode == "fail":
+                    assert target == 0 and not writes
+                    assert query(parent_rows) == prior_parents
+                    assert query(f"SELECT * FROM {customers} ORDER BY Id") == prior_customers
+                else:
+                    assert target > 0 and len(writes) == 2, writes
+                    assert writes[0].startswith(f"INSERT INTO `{customers}` (`Id`, `Name`)"), writes
+                    assert writes[1].startswith(f"UPDATE `{invoices}` SET `{reference}` = CASE"), writes
+                    assert query(parent_rows) == [f"{owner}\t{target}" if owner in owners else f"{owner}\t{old}"
+                                                  for owner, old in (row.split("\t") for row in prior_parents)]
+                    assert query(f"SELECT Name,Email FROM {customers} WHERE Id={target}") == [
+                        f"Selected customer {owners[0]}\tNULL"]
+                    assert query(f"SELECT * FROM {customers} WHERE Id<>{target} ORDER BY Id") == prior_customers
+            print(f"Verified one selected customer insert, one batched {reference} update and missing-Name retry.")
             query("SET GLOBAL general_log=OFF")
             print(f"Verified A-to-C replacement on {junction}, untouched B links, rollback and same-object retry.")
 

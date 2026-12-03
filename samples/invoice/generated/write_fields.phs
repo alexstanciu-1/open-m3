@@ -267,19 +267,19 @@ class CustomerWriteFields {
         $batch->values[] = resolved_text_binding($fields->Email, $this->Email);
         $batch->values[] = resolved_text_binding($fields->TaxId, $this->TaxId);
     }
-    public static function recipient_create_fields(WriterOccurrence $route, InvoiceSaveSelection $selection): vector<string> {
+    public static function create_fields(WriterOccurrence $route, InvoiceSaveSelection $selection, bool $recipient): vector<string> {
         $names vector<string> = [];
-        if (($selection->customer_word(0, true) & 2) !== 0) {
+        if (($selection->customer_word(0, $recipient) & 2) !== 0) {
             $names[] = 'Name';
         } else {
             resolved_text_binding($route->fields['Name'], null);
         }
-        if (($selection->customer_word(0, true) & 1) !== 0) {
+        if (($selection->customer_word(0, $recipient) & 1) !== 0) {
             $names[] = 'Email';
         } else {
             resolved_text_binding($route->fields['Email'], null);
         }
-        if (($selection->customer_word(0, true) & 4) !== 0) {
+        if (($selection->customer_word(0, $recipient) & 4) !== 0) {
             $names[] = 'TaxId';
         } else {
             resolved_text_binding($route->fields['TaxId'], null);
@@ -305,6 +305,7 @@ class InvoiceSaveSelectors {
     public readonly InvoiceSaveSelection $customer_email;
     public readonly InvoiceSaveSelection $customer_id;
     public readonly InvoiceSaveSelection $customer_id_email;
+    public readonly InvoiceSaveSelection $customer_id_name;
     public readonly InvoiceSaveSelection $delivery_note_text;
     public readonly InvoiceSaveSelection $invoice_items;
     public readonly InvoiceSaveSelection $item_description_quantity;
@@ -322,6 +323,7 @@ class InvoiceSaveSelectors {
         $this->customer_email = new InvoiceSaveSelection(false, [0], [0], [1], [], false, false, false, false);
         $this->customer_id = new InvoiceSaveSelection(false, [0], [0], [], [], false, false, true, false);
         $this->customer_id_email = new InvoiceSaveSelection(false, [0], [0], [1], [], false, false, true, false);
+        $this->customer_id_name = new InvoiceSaveSelection(false, [0], [0], [2], [], false, false, true, false);
         $this->delivery_note_text = new InvoiceSaveSelection(false, [0], [0], [], [], false, true, false, false);
         $this->invoice_items = new InvoiceSaveSelection(false, [66], [13], [], [], true, false, false, false);
         $this->item_description_quantity = new InvoiceSaveSelection(false, [0], [5], [], [], true, false, false, false);

@@ -286,3 +286,12 @@ stable. In the benchmark's `page_loop`, count rows as they are appended
 in all three variants. Retest the original length read and remove the
 counter when the compiler recognizes it as a stable observation.
 [Parent attachment benchmark](../samples/invoice/bench/qquery/parent_positions.py)
+
+## Capping the Customer insert batch
+
+On `v0.2/develop-php` at `4a07064f0`, using
+`$end = min($begin + 500, $count);` with integer inputs in
+`PendingCustomers::write` failed preparation with “Unknown function: min”.
+The writer caps the exclusive end at the record count with an integer
+comparison. When the PHP flavor supports the two-integer minimum, restore
+the expression and verify the final short batch. [Batch calculation](../samples/invoice/app/invoice_writes.phs)

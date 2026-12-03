@@ -406,22 +406,70 @@ class PendingCustomers
 			}
 		}
 		self::lock_targets($statements->db(), $model->recipients, $recipients);
-		$selected_fields vector<string> = [];
+		$count = count($this->records);
+		$begin = 0;
+		while ($begin < $count)
+		{
+			$end = $begin + 500;
+			if ($end > $count) { $end = $count; }
+			$reference = hash_contains($this->references, $begin);
+			$recipient = hash_contains($this->recipient_links, $begin);
+			if (!$selection->unrestricted && $selection->customer_scalars && $selection->recipient_scalars)
+			{
+				for ($slot = $begin + 1; $slot < $end; $slot += 1) {
+					if ($reference !== hash_contains($this->references, $slot) || $recipient !== hash_contains($this->recipient_links, $slot)) {
+						$end = $slot;
+						break;
+					}
+				}
+			}
+			$this->insert_customer_batch($statements, $model, $selection, $begin, $end, $reference, $recipient);
+			$begin = $end;
+		}
+		foreach ($this->recipient_links as $customer_slot => $links) {
+			$generated_id = $this->ids[$customer_slot];
+			foreach ($links->owners as $edit) {
+				$edit->add[] = $generated_id;
+			}
+			foreach ($links->new_owners as $edit) {
+				$edit->add[] = $generated_id;
+			}
+		}
+		if (count($this->reassignments) > 0) {
+			$this->write_reassignments($statements->db(), $model);
+		}
+	}
+
+	/** Insert one contiguous group with the same selected columns, keeping returned IDs in input order. */
+	private function insert_customer_batch(SaveStatements $statements, InvoiceWriteModel $model,
+		InvoiceSaveSelection $selection, int $begin, int $end, bool $reference, bool $recipient): void
+	{
+		$rules hash<WriterField,string> = [];
 		$columns vector<string> = [];
 		if ($selection->unrestricted) {
 			$columns = CustomerWriteFields::columns($model->customers->identity);
 		}
 		else
 		{
-			$selected_fields = CustomerWriteFields::recipient_create_fields($model->recipients, $selection);
-			$columns[] = mysql_identifier($model->recipients->identity);
-			foreach ($selected_fields as $field) { $columns[] = mysql_identifier($field); }
+			$occurrences vector<WriterOccurrence> = [];
+			if ($reference) { $occurrences[] = $model->customer_reference; }
+			if ($recipient) { $occurrences[] = $model->recipients; }
+			$columns[] = mysql_identifier($model->customers->identity);
+			foreach ($occurrences as $occurrence)
+			{
+				foreach (CustomerWriteFields::create_fields($occurrence, $selection, $occurrence->junction !== "") as $name)
+				{
+					$rule = $occurrence->fields[$name];
+					if (!hash_contains($rules, $name) || $rule->required) { $rules[$name] = $rule; }
+				}
+			}
+			foreach ($rules as $name => $rule) { $columns[] = mysql_identifier($name); }
 		}
+		$input_selection = ($reference && $recipient) ? $model->selectors->all : $selection;
 		$batch = new InvoiceInsertBatch($model->customers->table, $columns);
-		$rows = 0;
-		$slot = 0;
-		foreach ($this->records as $customer)
+		for ($slot = $begin; $slot < $end; $slot += 1)
 		{
+			$customer = $this->records[$slot];
 			$batch->values[] = null;
 			if ($selection->unrestricted)
 			{
@@ -439,55 +487,37 @@ class PendingCustomers
 			}
 			else
 			{
-				$supplied = CustomerWriteFields::supplied($customer, $selection, true);
-				foreach ($selected_fields as $field) {
+				$supplied = CustomerWriteFields::supplied($customer, $input_selection, $recipient);
+				foreach ($rules as $field => $rule) {
 					$value ?string = null;
 					if (hash_contains($supplied, $field)) { $value = $supplied[$field]->value; }
-					$batch->values[] = resolved_text_binding($model->recipients->fields[$field], $value);
+					$batch->values[] = resolved_text_binding($rule, $value);
 				}
-			}
-			$slot += 1;
-			$rows += 1;
-			if ($rows === 500 || $slot === count($this->records))
-			{
-				$sql = insert_batch_sql($model->customers->table, $columns, $rows,
-					" RETURNING " . mysql_identifier($model->customers->identity));
-				$types = "i" . str_repeat("s", count($columns) - 1);
-				$stmt = $statements->execute_statement($sql, str_repeat($types, $rows), $batch->values, "Insert customers");
-				$result = $stmt->get_result();
-				if (!$result) {
-					throw new Exception("Missing generated customer identities");
-				}
-				$returned mysqli_result = $result;
-				if ($returned->num_rows !== $rows) {
-					throw new Exception("Incomplete generated customer identities");
-				}
-				$previous = 0;
-				for ($i = 0; $i < $rows; $i += 1)
-				{
-					$row = $returned->fetch_row();
-					$key int = $row[0];
-					if ($key <= $previous || $key > OrmIdentity::MAX_ID) {
-						throw new Exception("Invalid generated customer identity");
-					}
-					$previous = $key;
-					$this->ids[] = $key;
-				}
-				$rows = 0;
-				$batch->values = [];
 			}
 		}
-		foreach ($this->recipient_links as $customer_slot => $links) {
-			$generated_id = $this->ids[$customer_slot];
-			foreach ($links->owners as $edit) {
-				$edit->add[] = $generated_id;
-			}
-			foreach ($links->new_owners as $edit) {
-				$edit->add[] = $generated_id;
-			}
+		$rows = $end - $begin;
+		$sql = insert_batch_sql($model->customers->table, $columns, $rows,
+			" RETURNING " . mysql_identifier($model->customers->identity));
+		$types = "i" . str_repeat("s", count($columns) - 1);
+		$stmt = $statements->execute_statement($sql, str_repeat($types, $rows), $batch->values, "Insert customers");
+		$result = $stmt->get_result();
+		if (!$result) {
+			throw new Exception("Missing generated customer identities");
 		}
-		if (count($this->reassignments) > 0) {
-			$this->write_reassignments($statements->db(), $model);
+		$returned mysqli_result = $result;
+		if ($returned->num_rows !== $rows) {
+			throw new Exception("Incomplete generated customer identities");
+		}
+		$previous = 0;
+		for ($i = 0; $i < $rows; $i += 1)
+		{
+			$row = $returned->fetch_row();
+			$key int = $row[0];
+			if ($key <= $previous || $key > OrmIdentity::MAX_ID) {
+				throw new Exception("Invalid generated customer identity");
+			}
+			$previous = $key;
+			$this->ids[] = $key;
 		}
 	}
 
@@ -875,7 +905,7 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 		}
 		if ($selection->customer_id && $record->orm_has("Customer"))
 		{
-			if ($customer !== null && $customer->Id === null && $selection->unrestricted) {
+			if ($customer !== null && $customer->Id === null && $selection->customer_scalars) {
 				if ($customers === null) { $customers = PendingCustomers::begin($tx); }
 				$customers->reassign_new($id, $customer);
 			}
@@ -1344,7 +1374,8 @@ class OrmTransaction {
 						$customers->collect_recipients($record, InvoiceWriteModel::get()->recipients, $selection);
 					}
 					$reference = $record->Customer;
-					if ($selection->customer_scalars && !$selection->unrestricted && $reference !== null && $reference->Id === null) {
+					if ($selection->customer_scalars && !$selection->unrestricted && $reference !== null && $reference->Id === null
+						&& !($selection->customer_id && $record->orm_has("Customer"))) {
 						throw new Exception("Expected an existing Id at App.Invoices.Customer.Id");
 					}
 					if ($selection->customer_scalars && $reference !== null && $reference->Id !== null)
@@ -1360,7 +1391,7 @@ class OrmTransaction {
 						$invoices[] = invoice_create_input($record, $selection, count($invoices) + 1, $tx, $customers);
 						if ($selection->customer_id && $reference !== null)
 						{
-							if (!$selection->unrestricted && $reference->Id === null) {
+							if (!$selection->customer_scalars && $reference->Id === null) {
 								throw new Exception("Expected an existing Id at App.Invoices.Customer.Id");
 							}
 							if ($customers === null) {

@@ -846,8 +846,8 @@ function selected_customer_save(mysqli $db, int $owner, int $sibling, int $targe
 	Orm::db_save($db, $app, Orm::MERGE, $selectors->customer_id);
 }
 
-/** Retry the same selected replacement after supplying the missing recipient name. */
-function replace_recipient_name(mysqli $db, int $first, int $second, int $keep_id, bool $retry): void
+/** Retry a selected customer assignment or recipient replacement after supplying the missing name. */
+function save_selected_customer_name(mysqli $db, int $first, int $second, int $keep_id, bool $retry): void
 {
 	$app = new AuthoredApp();
 	$keep = new AuthoredCustomer();
@@ -858,21 +858,29 @@ function replace_recipient_name(mysqli $db, int $first, int $second, int $keep_i
 	foreach ($owners as $id) {
 		$invoice = new AuthoredInvoice();
 		$invoice->Id = $id;
-		$invoice->set_Recipients([$keep, $created]);
+		if ($keep_id > 0) {
+			$invoice->set_Recipients([$keep, $created]);
+		}
+		else {
+			$invoice->set_Customer($created);
+		}
 		$app->Invoices[] = $invoice;
 	}
-	$selector = InvoiceWriteModel::get()->selectors->recipients_id_name;
+	$selectors = InvoiceWriteModel::get()->selectors;
+	$selector = $keep_id > 0 ? $selectors->recipients_id_name : $selectors->customer_id_name;
+	$mode = $keep_id > 0 ? Orm::REPLACE : Orm::MERGE;
+	$path = $keep_id > 0 ? "App.Invoices.Recipients.Name" : "App.Invoices.Customer.Name";
 	try {
-		Orm::db_save($db, $app, Orm::REPLACE, $selector);
-		throw new Exception("Expected a missing recipient name");
+		Orm::db_save($db, $app, $mode, $selector);
+		throw new Exception("Expected a missing customer name");
 	}
 	catch (Exception $error) {
-		if ($error->get_message() !== "Missing App.Invoices.Recipients.Name") { throw $error; }
+		if ($error->get_message() !== "Missing $path") { throw $error; }
 	}
-	if ($created->Id !== null) { throw new Exception("Published recipient Id after validation failure"); }
+	if ($created->Id !== null) { throw new Exception("Published customer Id after validation failure"); }
 	if ($retry) {
-		$created->set_Name("Selected recipient $first");
-		Orm::db_save($db, $app, Orm::REPLACE, $selector);
+		$created->set_Name($keep_id > 0 ? "Selected recipient $first" : "Selected customer $first");
+		Orm::db_save($db, $app, $mode, $selector);
 	}
 	$connection mysqli_result = $db->query("SELECT CONNECTION_ID()");
 	$row = $connection->fetch_row();
@@ -1130,8 +1138,12 @@ try {
 		save_recipient_email($db, (int)$args[3], (int)$args[4], (int)$args[5], $args[6] === "missing");
 		return 0;
 	}
+	if (count($args) === 6 && $args[2] === "--assign-customer-name") {
+		save_selected_customer_name($db, (int)$args[3], (int)$args[4], 0, $args[5] === "retry");
+		return 0;
+	}
 	if (count($args) === 7 && $args[2] === "--replace-recipient-name") {
-		replace_recipient_name($db, (int)$args[3], (int)$args[4], (int)$args[5], $args[6] === "retry");
+		save_selected_customer_name($db, (int)$args[3], (int)$args[4], (int)$args[5], $args[6] === "retry");
 		return 0;
 	}
 	if (count($args) === 7 && $args[2] === "--replace-shared-recipient") {
