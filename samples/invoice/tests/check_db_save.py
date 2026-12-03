@@ -850,6 +850,20 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             prior_customers = query(f"SELECT * FROM {customers} ORDER BY Id")
             notes = "InvoiceDeliveryNotes" if invoices == "Invoices" else "Dispatch"
             note_rows = f"SELECT Id,Text FROM {notes} ORDER BY Id"
+            for mode in ("commit", "retry"):
+                a, b = query(f"INSERT INTO {invoices} (Number) VALUES ('Note intent'),('Note intent') RETURNING Id")
+                query(f"INSERT INTO {notes} (Id,Text) VALUES ({b},'Original')")
+                command = [work / "native/program", socket, "--note-intents", a, b]
+                before = query(note_rows)
+                missing = subprocess.run([*command, "missing"], capture_output=True, text=True)
+                assert missing.returncode and "Missing App.Invoices.DeliveryNote" in missing.stdout, missing
+                assert query(note_rows) == before
+                saved = subprocess.run([*command, mode], capture_output=True, text=True)
+                assert saved.returncode == 0, saved
+                assert set(query(note_rows)) == (set(before) - {f"{b}\tOriginal"}) | {f"{a}\tCreated", f"{b}\tUpdated"}
+                query(f"DELETE FROM {notes} WHERE Id IN ({a},{b})")
+                query(f"DELETE FROM {invoices} WHERE Id IN ({a},{b})")
+            print(f"Verified create-only and update-only notes, same-text update, conflict rollback and retry on {notes}.")
             prior_notes = query(note_rows)
             for mode in ("fail", "retry"):
                 output = subprocess.check_output([work / "native/program", socket, "--shared-reassignment",

@@ -64,11 +64,15 @@ class InvoiceRecipientEdit {
 	}
 }
 
+/** Selected text write or explicit removal for one shared-key note. */
 class DeliveryNoteEdit {
 	public ?string $text;
-	public function __construct(?string $text)
+	public bool $create_only;
+
+	public function __construct(?string $text, bool $create_only = false)
 	{
 		$this->text = $text;
+		$this->create_only = $create_only;
 	}
 }
 
@@ -149,6 +153,7 @@ function invoice_create_input(AuthoredInvoice $record, InvoiceSaveSelection $sel
 	$note = $record->DeliveryNote;
 	if ($note !== null) {
 		$note->orm_check_id("App.Invoices.DeliveryNote.Id");
+		if ($note->orm_update_requested()) { throw new Exception("Missing App.Invoices.DeliveryNote"); }
 		if ($note->Id !== null) { throw new Exception("Expected a new note at App.Invoices.DeliveryNote"); }
 		$delivery = new DeliveryNoteData($note->Text);
 		$delivery->copy_fields($note);

@@ -130,6 +130,7 @@ function generate_model(string $model, string $source, string $metadata, string 
 	if ($php) $namespace = "namespace " . $ns . " {\n";
 	$app_root = $php && $name === "App";
 	if ($app_root) $namespace .= "use OpenM3\\Model\\AppRoot;\n";
+	if ($php && $definition->table !== "") $namespace .= "use OpenM3\\Model\\StoredRecord;\n";
 	$out->write($namespace, $ns,
 		origin_offset($nsMember, "start"), origin_offset($nsMember, "end"), false);
 	$nameMember json_node = json_node_member($root, "name");
@@ -159,7 +160,10 @@ function generate_model(string $model, string $source, string $metadata, string 
 			attribute_string($definition->id_sequence) . ")]\n", $name, origin_offset($storage, "key"), origin_offset($storage, "end"), false);
 	}
 	$class_head = "data class " . $name;
-	if ($app_root) $class_head .= " implements AppRoot";
+	if ($php && $definition->table !== "") {
+		$class_head .= $app_root ? " implements AppRoot, StoredRecord" : " implements StoredRecord";
+	}
+	else if ($app_root) $class_head .= " implements AppRoot";
 	$out->write($class_head . " {\n", $name,
 		origin_offset($nameMember, "start"), origin_offset($nameMember, "end"), false);
 	if ($definition->table !== "" && !hash_contains($definition->properties, "Id")) {
@@ -175,6 +179,9 @@ function generate_model(string $model, string $source, string $metadata, string 
   }
   public function orm_create_requested(): bool {
     return $this->orm_expect_existing === false;
+  }
+  public function orm_update_requested(): bool {
+    return $this->orm_expect_existing === true;
   }
   public function orm_check_write_id(string $path): void {
     $this->orm_check_id($path);

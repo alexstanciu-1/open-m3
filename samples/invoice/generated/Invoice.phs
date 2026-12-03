@@ -1,7 +1,8 @@
 namespace Omi\OpenM3\InvoiceProject {
+use OpenM3\Model\StoredRecord;
 #[openm3.required_paths(required: '', optional: '')]
 #[orm.table(name: 'Invoices', id_sequence: 'Invoice_Id_seq')]
-data class Invoice {
+data class Invoice implements StoredRecord {
   public ?int $Id;
   private ?int $orm_persisted_id;
   private ?bool $orm_expect_existing;
@@ -10,6 +11,9 @@ data class Invoice {
   }
   public function orm_create_requested(): bool {
     return $this->orm_expect_existing === false;
+  }
+  public function orm_update_requested(): bool {
+    return $this->orm_expect_existing === true;
   }
   public function orm_check_write_id(string $path): void {
     $this->orm_check_id($path);

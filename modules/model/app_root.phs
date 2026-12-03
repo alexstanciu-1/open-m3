@@ -1,3 +1,6 @@
 namespace OpenM3\Model {
 	interface AppRoot {}
+
+	/** Stored model object accepted by the writer for operation selection. */
+	interface StoredRecord {}
 }

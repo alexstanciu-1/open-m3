@@ -392,6 +392,59 @@ function authored_item_retry(mysqli $db): void
 	}
 	Orm::db_save($db, $app);
 }
+/** Exercise shared-key create and update intent using the same two note objects across rollback. */
+function save_note_intents(mysqli $db, int $first, int $second, string $mode): void
+{
+	$model = InvoiceWriteModel::get();
+	$selection = $model->selectors->delivery_note_text;
+	$graph = new AuthoredApp();
+	$a = new AuthoredInvoice();
+	$a->Id = $first;
+	$b = new AuthoredInvoice();
+	$b->Id = $second;
+	$graph->Invoices = [$a, $b];
+	$new = new AuthoredDeliveryNote();
+	$new->set_Text("Created");
+	$a->set_DeliveryNote($new);
+	$old = new AuthoredDeliveryNote();
+	$old->set_Text("Updated");
+	$b->set_DeliveryNote($old);
+	Orm::create_only($new);
+	Orm::update_only($old);
+	if ($mode === "missing") {
+		Orm::update_only($new);
+	}
+	if ($mode === "retry")
+	{
+		Orm::create_only($old);
+		try
+		{
+			q_transaction($db, function(OrmTransaction $tx) use ($graph, $selection, $first): void {
+				$prior = new AppData();
+				$prior->set_invoice_number($first, "Should roll back");
+				$tx->db_save($prior);
+				$tx->db_save($graph, Orm::MERGE, $selection);
+			});
+			throw new Exception("Expected existing note to reject create-only");
+		}
+		catch (Exception $error) {
+			if (!str_contains($error->get_message(), "Create-only at App.Invoices.DeliveryNote")
+				|| !str_contains($error->get_message(), "Duplicate entry")) { throw $error; }
+		}
+		$table = mysql_identifier($model->note->table);
+		$parent = mysql_identifier($model->invoice->table);
+		$result mysqli_result = $db->query("SELECT COUNT(*) FROM $parent WHERE Id=$first AND Number='Note intent'"
+			. " AND NOT EXISTS (SELECT Id FROM $table WHERE Id=$first)"
+			. " AND EXISTS (SELECT Id FROM $table WHERE Id=$second AND Text='Original')");
+		if ((int)$result->fetch_row()[0] !== 1) { throw new Exception("Note intent failed to roll back"); }
+		Orm::update_only($old);
+	}
+	Orm::db_save($db, $graph, Orm::MERGE, $selection);
+	// A repeated update may match the row without changing its text.
+	$graph->Invoices = [$b];
+	Orm::db_save($db, $graph, Orm::MERGE, $selection);
+}
+
 /** Exercise selected note intent with an unrelated invoice scalar also supplied. */
 function save_selected_note(mysqli $db, int $id, int $other_id, string $mode): void
 {
@@ -1261,6 +1314,10 @@ try {
 	if ($db->connect_errno !== 0) { throw new Exception($db->connect_error); }
 	if (count($args) === 3 && $args[2] === "--two-routes") { verify_occurrence_binders(); return 0; }
 	$schema = invoice_delete_schema();
+	if (count($args) === 6 && $args[2] === "--note-intents") {
+		save_note_intents($db, (int)$args[3], (int)$args[4], $args[5]);
+		return 0;
+	}
 	if (count($args) === 6 && $args[2] === "--selected-note") {
 		save_selected_note($db, (int)$args[3], (int)$args[4], $args[5]);
 		return 0;

@@ -1,4 +1,6 @@
 use OpenM3\Model\AppRoot;
+use OpenM3\Model\StoredRecord;
+use Omi\OpenM3\InvoiceProject\DeliveryNote as AuthoredDeliveryNote;
 use Omi\OpenM3\InvoiceProject\App as AuthoredApp;
 use Omi\OpenM3\InvoiceProject\Customer as AuthoredCustomer;
 use Omi\OpenM3\InvoiceProject\Invoice as AuthoredInvoice;
@@ -996,10 +998,13 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 			if ($note !== null) { $note->orm_check_id("App.Invoices.DeliveryNote.Id"); }
 			if ($note !== null && $note->Id !== null) {
 				if ($note->Id !== $id) { throw new Exception("Incorrect owner at App.Invoices.DeliveryNote"); }
+			}
+			if ($note !== null && ($note->orm_update_requested() || ($note->Id !== null && !$note->orm_create_requested()))) {
 				$note_ids[] = (string)$id;
 			}
-			if ($note !== null && (($note->Id === null && $record->orm_has("DeliveryNote")) || $note->orm_has("Text"))) {
-				$edits->set_delivery_note($id, $note->Text);
+			if ($note !== null && ($note->orm_has("Text") || ($record->orm_has("DeliveryNote")
+				&& ($note->orm_create_requested() || ($note->Id === null && !$note->orm_update_requested()))))) {
+				$edits->DeliveryNoteEdits[$id] = new DeliveryNoteEdit($note->Text, $note->orm_create_requested());
 			} else if ($note === null && $record->orm_has("DeliveryNote")) {
 				$edits->remove_delivery_note($id);
 			}
@@ -1107,12 +1112,19 @@ function apply_delivery_note_edits(SaveStatements $statements, hash<DeliveryNote
 	$columns vector<string> = [mysql_identifier($model->note->owner_column), "`Text`"];
 	$values dynamic = [];
 	$writes = 0;
+	$creates = 0;
+	$create_values dynamic = [];
 	$processed = 0;
 	foreach ($edits as $id => $edit) {
 		if ($id < 1 || $id > OrmIdentity::MAX_ID) { throw new Exception("Invalid invoice Id at App.Invoices.DeliveryNote"); }
 		$owners[] = (string)$id;
 		$text = $edit->text;
-		if (isset($text)) {
+		if (isset($text) && $edit->create_only) {
+			$create_values[] = $id;
+			$create_values[] = $text;
+			$creates += 1;
+		}
+		else if (isset($text)) {
 			$value string = $text;
 			$values[] = $id;
 			$values[] = $value;
@@ -1126,6 +1138,12 @@ function apply_delivery_note_edits(SaveStatements $statements, hash<DeliveryNote
 		if (count($removals) > 0) {
 			$db->query("DELETE FROM " . mysql_identifier($model->note->table) . " WHERE " . mysql_identifier($model->note->owner_column) . " IN (" . implode(",", $removals) . ")");
 			if ($db->errno !== 0) { throw new Exception("Remove delivery notes: " . $db->error); }
+		}
+		if ($creates > 0) {
+			$sql = insert_batch_sql($model->note->table, $columns, $creates);
+			$statements->execute($sql, str_repeat("is", $creates), $create_values, "Create-only at " . $model->note->path);
+			$creates = 0;
+			$create_values = [];
 		}
 		if ($writes > 0) {
 			$sql = insert_batch_sql($model->note->table, $columns, $writes, " ON DUPLICATE KEY UPDATE `Text`=VALUES(`Text`)");
@@ -1224,16 +1242,30 @@ class Orm {
 	public const string MERGE = "merge";
 	public const string REPLACE = "replace";
 
-	/** Require an unsaved item whenever this object participates in a save. */
-	public static function create_only(AuthoredInvoiceItem $item): void
+	/** Require creation when saving an owned item or delivery note. */
+	public static function create_only(StoredRecord $item): void
 	{
-		$item->orm_set_expected_identity(false);
+		self::set_expected_identity($item, false);
 	}
 
-	/** Require an existing item owned by the invoice. */
-	public static function update_only(AuthoredInvoiceItem $item): void
+	/** Require an existing row owned by the invoice. */
+	public static function update_only(StoredRecord $item): void
 	{
-		$item->orm_set_expected_identity(true);
+		self::set_expected_identity($item, true);
+	}
+
+	/** Apply explicit operation intent to the supported owned records. */
+	private static function set_expected_identity(StoredRecord $record, bool $existing): void
+	{
+		if ($record instanceof AuthoredInvoiceItem) {
+			object_cast($record, AuthoredInvoiceItem::class)->orm_set_expected_identity($existing);
+		}
+		else if ($record instanceof AuthoredDeliveryNote) {
+			object_cast($record, AuthoredDeliveryNote::class)->orm_set_expected_identity($existing);
+		}
+		else {
+			throw new Exception("Explicit write intent requires an owned item or delivery note");
+		}
 	}
 
 	public static function db_delete(mysqli $connection, Schema $schema, string $collection, vector<int> $ids): void
