@@ -1,5 +1,6 @@
 """Usage: python3 tests/check_db_save.py SCPP_ROOT TOOLCHAIN_JSON INVOICE_BINARY [MODEL_READER]"""
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -884,6 +885,52 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
                     assert set(query(links)) == prior_links | {f"{owner}\t{target}", f"{second}\t{target}"}
                     assert query(f"SELECT Text FROM {notes} WHERE Id={second}") == ["Retried mixed recipient"]
             print(f"Verified one shared new recipient across new and existing owners on {junction}, rollback and retry.")
+
+            owners = query(f"INSERT INTO {invoices} (Number,CustomerName) VALUES "
+                           "('Replacement first','Replacement'),('Replacement second','Replacement') RETURNING Id")
+            a, b = str(customer), other
+            original_pairs = [(owner, target) for owner in owners for target in (a, b)]
+            tuples = ",".join(f"({owner},{target})" for owner, target in original_pairs)
+            query(f"INSERT INTO {junction} (InvoiceId,CustomerId) VALUES {tuples}")
+            original_links = set(query(links))
+            original_customers = query(f"SELECT * FROM {customers} ORDER BY Id")
+            original_notes = query(note_rows)
+            removed = {(owner, a) for owner in owners}
+            query("SET GLOBAL log_output='TABLE'; SET GLOBAL general_log=ON")
+            for mode in ("fail", "retry"):
+                output = subprocess.check_output([work / "native/program", socket, "--replace-shared-recipient",
+                                                  *owners, b, mode], text=True).splitlines()
+                generated, thread = map(int, output[:2])
+                attempts = 1 if mode == "fail" else 2
+                assert dict(line.split() for line in output[2:]) == {
+                    "Com_insert": str(3 * attempts), "Com_update": "0",
+                    "Com_commit": str(attempts - 1), "Com_rollback": "1"}
+                # Inspect executed tuples so deleting and reinserting B cannot pass a final-state check.
+                writes = query(f"SELECT argument FROM mysql.general_log WHERE thread_id={thread} "
+                               "AND command_type IN ('Query','Execute') "
+                               f"AND (argument LIKE 'DELETE FROM `{junction}` %' OR "
+                               f"argument LIKE 'INSERT INTO `{junction}` %') ORDER BY event_time")
+                assert len(writes) == 2 * attempts, writes
+                for delete, insert in zip(writes[::2], writes[1::2]):
+                    assert delete.startswith("DELETE") and insert.startswith("INSERT"), writes
+                    pair_pattern = r"\(\s*'?(\d+)'?\s*,\s*'?(\d+)'?\s*\)"
+                    assert sorted(re.findall(pair_pattern, delete)) == sorted(removed), delete
+                    added = re.findall(pair_pattern, insert)
+                    assert sorted(owner for owner, _ in added) == sorted(owners), insert
+                    assert len({target for _, target in added}) == 1 and added[0][1] not in (a, b), insert
+                if mode == "fail":
+                    assert generated == 0 and query(note_rows) == original_notes
+                    assert set(query(links)) == original_links
+                    assert query(f"SELECT * FROM {customers} ORDER BY Id") == original_customers
+                else:
+                    assert generated > 0 and added[0][1] == str(generated)
+                    assert query(f"SELECT Id FROM {customers} WHERE Name='Replacement recipient {owners[0]}'") == [str(generated)]
+                    assert query(f"SELECT * FROM {customers} WHERE Id<>{generated} ORDER BY Id") == original_customers
+                    assert set(query(links)) == (original_links - {f"{owner}\t{a}" for owner in owners}
+                                                 | {f"{owner}\t{generated}" for owner in owners})
+                    assert query(f"SELECT Text FROM {notes} WHERE Id={owners[1]}") == ["Retried shared recipient"]
+            query("SET GLOBAL general_log=OFF")
+            print(f"Verified A-to-C replacement on {junction}, untouched B links, rollback and same-object retry.")
 
         query("ALTER TABLE InvoiceDeliveryNotes ADD CONSTRAINT reject_shared_note "
               "CHECK (Text <> 'reject-shared-customer-note')")

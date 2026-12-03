@@ -742,13 +742,25 @@ function reconcile_owned_items(mysqli $db, WriterOccurrence $items, vector<strin
 /** Desired recipient IDs still missing from one invoice and stored IDs to unlink. */
 class RecipientMembership
 {
+	public vector<AuthoredCustomer> $new_recipients;
 	public hash<bool,int> $missing;
 	public vector<int> $remove;
 }
 
+/** Resolve unsaved targets into the same membership edit as the stored target delta. */
+function queue_recipient_edit(AppData $edits, InvoiceRecipientEdit $edit, vector<AuthoredCustomer> $new_recipients,
+	DatabaseTransaction $tx, ?PendingCustomers &$customers): void
+{
+	foreach ($new_recipients as $customer) {
+		if ($customers === null) { $customers = PendingCustomers::begin($tx); }
+		$customers->link_new($customer, $edit);
+	}
+	$edits->RecipientEdits[] = $edit;
+}
+
 /** Diff locked junction rows for a batch of invoices and enqueue only changed pairs. */
 function reconcile_recipients(mysqli $db, WriterOccurrence $relation, hash<RecipientMembership,int> &$membership,
-	AppData $edits): void
+	AppData $edits, DatabaseTransaction $tx, ?PendingCustomers &$customers): void
 {
 	if (count($membership) === 0) {
 		return;
@@ -784,14 +796,15 @@ function reconcile_recipients(mysqli $db, WriterOccurrence $relation, hash<Recip
 	PendingCustomers::lock_targets($db, $relation, $retained);
 	foreach ($membership as $id => $intent)
 	{
-		if (count($intent->missing) === 0 && count($intent->remove) === 0) {
+		if (count($intent->missing) === 0 && count($intent->remove) === 0 && count($intent->new_recipients) === 0) {
 			continue;
 		}
 		$add vector<int> = [];
 		foreach ($intent->missing as $customer => $present) {
 			$add[] = $customer;
 		}
-		$edits->RecipientEdits[] = new InvoiceRecipientEdit($id, $intent->remove, $add);
+		$edit = new InvoiceRecipientEdit($id, $intent->remove, $add);
+		queue_recipient_edit($edits, $edit, $intent->new_recipients, $tx, $customers);
 	}
 }
 
@@ -917,7 +930,7 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 			$customer->orm_check_id("App.Invoices.Recipients.Id");
 			$customer_id = $customer->Id;
 			if ($customer_id === null) {
-				if (!$selection->unrestricted || $replace_recipients) { throw new Exception("Missing App.Invoices.Recipients.Id"); }
+				if (!$selection->unrestricted) { throw new Exception("Missing App.Invoices.Recipients.Id"); }
 				$new_recipients[] = $customer;
 				continue;
 			}
@@ -930,9 +943,10 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 			if (!$supplied && $state === "filtered") {
 				throw new Exception("Cannot replace filtered App.Invoices.Recipients");
 			}
-			if ($supplied || $state === "complete" || count($recipients) > 0)
+			if ($supplied || $state === "complete" || count($record->Recipients) > 0)
 			{
 				$intent = new RecipientMembership();
+				$intent->new_recipients = $new_recipients;
 				foreach ($recipients as $target_id) {
 					if ($target_id < 1 || $target_id > OrmIdentity::MAX_ID || hash_contains($intent->missing, $target_id)) {
 						throw new Exception("Invalid or repeated Id at App.Invoices.Recipients");
@@ -945,14 +959,10 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 		else if (count($record->Recipients) > 0)
 		{
 			$edit = new InvoiceRecipientEdit($id, [], $recipients);
-			foreach ($new_recipients as $customer) {
-				if ($customers === null) { $customers = PendingCustomers::begin($tx); }
-				$customers->link_new($customer, $edit);
-			}
-			$edits->RecipientEdits[] = $edit;
+			queue_recipient_edit($edits, $edit, $new_recipients, $tx, $customers);
 		}
 	}
-	reconcile_recipients($db, $model->recipients, $membership, $edits);
+	reconcile_recipients($db, $model->recipients, $membership, $edits, $tx, $customers);
 	reconcile_owned_items($db, $model->item, $replace_owners, $kept);
 	if (count($note_ids) > 0) {
 		$table = mysql_identifier($model->note->table);

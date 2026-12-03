@@ -847,11 +847,16 @@ function selected_customer_save(mysqli $db, int $owner, int $sibling, int $targe
 }
 
 /** Force the final note write to fail, then reuse the same invoice and customer objects. */
-function share_new_customer(mysqli $db, int $first_id, int $second_id, bool $retry, bool $recipient): void
+function share_new_customer(mysqli $db, int $first_id, int $second_id, bool $retry, bool $recipient, int $keep_id = 0): void
 {
 	$app = new AuthoredApp();
 	$customer = new AuthoredCustomer();
 	$customer->Name = $recipient ? "Shared recipient $first_id" : "Shared reassignment $first_id";
+	$paths dynamic = Orm::MERGE;
+	if ($keep_id > 0) {
+		$customer->Name = "Replacement recipient $first_id";
+		$paths = ["App.Invoices.Recipients"];
+	}
 	$owner_ids vector<int> = [$first_id, $second_id];
 	foreach ($owner_ids as $id)
 	{
@@ -864,7 +869,12 @@ function share_new_customer(mysqli $db, int $first_id, int $second_id, bool $ret
 		else {
 			$invoice->Id = $id;
 		}
-		if ($recipient) {
+		if ($keep_id > 0) {
+			$keep = new AuthoredCustomer();
+			$keep->Id = $keep_id;
+			$invoice->set_Recipients([$keep, $customer]);
+		}
+		else if ($recipient) {
 			$invoice->Recipients[] = $customer;
 		}
 		else {
@@ -876,7 +886,7 @@ function share_new_customer(mysqli $db, int $first_id, int $second_id, bool $ret
 	$note->set_Text("reject-shared-customer-note");
 	$app->Invoices[1]->set_DeliveryNote($note);
 	try {
-		Orm::db_save($db, $app);
+		Orm::db_save($db, $app, $paths);
 		throw new Exception("Expected note constraint failure");
 	}
 	catch (Exception $error) {
@@ -889,11 +899,16 @@ function share_new_customer(mysqli $db, int $first_id, int $second_id, bool $ret
 	if ($retry) {
 		$note->set_Text($recipient ? "Retried shared recipient" : "Retried shared reassignment");
 		if ($first_id === 0) { $note->set_Text("Retried mixed recipient"); }
-		Orm::db_save($db, $app);
+		Orm::db_save($db, $app, $paths);
 		if ($customer->Id === null) { throw new Exception("Missing committed customer Id"); }
 	}
 	echo (string)($customer->Id ?? 0), "\n";
 	if ($first_id === 0) { echo (string)($first->Id ?? 0), "\n"; }
+	if ($keep_id > 0) {
+		$connection mysqli_result = $db->query("SELECT CONNECTION_ID()");
+		$row = $connection->fetch_row();
+		echo (string)$row[0], "\n";
+	}
 	$stats mysqli_result = $db->query("SHOW SESSION STATUS WHERE Variable_name IN ('Com_insert','Com_update','Com_commit','Com_rollback')");
 	for ($i = 0; $i < $stats->num_rows; $i += 1) {
 		$row = $stats->fetch_row();
@@ -1080,6 +1095,10 @@ try {
 	}
 	if (count($args) === 7 && $args[2] === "--recipient-email") {
 		save_recipient_email($db, (int)$args[3], (int)$args[4], (int)$args[5], $args[6] === "missing");
+		return 0;
+	}
+	if (count($args) === 7 && $args[2] === "--replace-shared-recipient") {
+		share_new_customer($db, (int)$args[3], (int)$args[4], $args[6] === "retry", true, (int)$args[5]);
 		return 0;
 	}
 	if (count($args) === 6 && ($args[2] === "--shared-reassignment" || $args[2] === "--shared-recipient")) {
