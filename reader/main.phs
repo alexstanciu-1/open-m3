@@ -1,0 +1,70 @@
+/** Parse or generate a single registered model, retaining offsets into the original bytes. */
+function read_model_file(fragment_session $session, string $path, bool $generate, bool $php): string
+{
+	$bytes = fs_get($path);
+	if (!isset($bytes)) {
+		throw new Exception("Unable to read " . $path);
+	}
+	$source string = $bytes;
+	$file = fragment_register($session, $path, $source);
+	$offset = 0;
+	$error = "";
+	$metadata = "";
+	$model = read_model_source($source, $session, $file, $offset, $error, $generate, $metadata);
+	if ($error !== "") {
+		throw new Exception($path . " at byte " . (string)$offset . ": " . $error);
+	}
+	if (!$generate) {
+		return $model;
+	}
+	try {
+		return generate_model($model, $source, $metadata, $path, $php);
+	}
+	catch (Exception $failure) {
+		throw new Exception($path . ": " . $failure->get_message());
+	}
+}
+
+/** Retain one compiler session across all inputs to this build. */
+function run_reader(vector<string> $args): int
+{
+	if (count($args) === 5 && $args[1] === "--storage") {
+		echo storage_records($args[2], $args[3], $args[4]);
+		return 0;
+	}
+	if (count($args) < 3) {
+		throw new Exception("Usage: model-reader PHP_CLI FRAGMENT_WORKER [--generate|--generate-js] FILE.model ...");
+	}
+	$php = $args[1];
+	$worker = $args[2];
+	$first = 3;
+	if (fs_basename($php) === "boot.php") {
+		// Earlier CLI callers identify the matching compiler checkout by its bootstrap path.
+		$worker = fs_realpath(fs_dirname($php) . "/host/fragment_worker.php");
+		$php = "/usr/bin/php8.5";
+		$first = 2;
+	}
+	if ($first >= count($args)) {
+		throw new Exception("Expected a model file");
+	}
+	$mode = $args[$first];
+	$generate = $mode === "--generate" || $mode === "--generate-js";
+	if ($generate) {
+		$first++;
+	}
+	if ($first >= count($args)) {
+		throw new Exception("Expected a model file");
+	}
+	$session = fragment_open($php, $worker);
+	try {
+		for ($i = $first; $i < count($args); $i++) {
+			echo read_model_file($session, $args[$i], $generate, $mode !== "--generate-js"), "\n";
+		}
+	}
+	finally {
+		fragment_close($session);
+	}
+	return 0;
+}
+
+return run_reader(cli_arguments());

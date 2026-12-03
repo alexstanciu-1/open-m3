@@ -6,7 +6,7 @@ It writes one JSON object per input file, in argument order. Each function value
 records its parameter names, the half-open byte range of its braced body, and the
 offset at which the reader resumed. Offsets refer to the original file.
 
-Prepare the runtime as described below, then build with Linux Clang/libc++, PHP 8.5 development headers and Embed SAPI, and a
+Prepare the runtime as described below, then build with Linux Clang/libc++, a 64-bit PHP 8.5+ CLI, and a
 prepared Simple C++ checkout at the revision in [simplecpp.rev](../simplecpp.rev).
 Set `SCPP_ROOT` to that checkout. OpenM3 takes this dependency as a build argument.
 The build uses that checkout's default Clang runtime, generated headers and native facts.
@@ -15,16 +15,16 @@ The invoice writer uses its prepared occurrence records and scalar binders with 
 
 ```sh
 python3 reader/build.py "$SCPP_ROOT" /tmp/openm3-model-build
-/tmp/openm3-model-build/model-reader "$SCPP_ROOT/compiler/boot.php" samples/invoice/src/model/invoice.model
-python3 reader/check.py /tmp/openm3-model-build/model-reader "$SCPP_ROOT/compiler/boot.php"
+/tmp/openm3-model-build/model-reader "$(command -v php8.5)" "$SCPP_ROOT/compiler/host/fragment_worker.php" samples/invoice/src/model/invoice.model
+python3 reader/check.py /tmp/openm3-model-build/model-reader "$SCPP_ROOT"
 ```
 
-For a locally extracted PHP 8.5 SDK, pass `--php-prefix /path/to/sdk/usr` to the
-build script. Its library directory must provide the embed library and its SONAME.
-
-The native host initializes PHP once per invocation. The adapter keeps one compiler
-frontend for that build and creates a closure bound to one source snapshot per
-input file. The Simple C++ reader calls that closure at each function's byte offset.
+The Linux reader opens one compiler fragment worker for the invocation and registers the
+original bytes once per input file. OpenM3 parses the surrounding syntax. At each `fn`,
+it passes the file handle and byte offset to the compiler, records the returned parameters
+and body span, and resumes at the returned byte. Syntax diagnostics identify the input
+file and byte. Worker failures propagate as exceptions. The storage-only command runs
+without opening a fragment session.
 
 ## Generate and compile the invoice class
 
@@ -32,7 +32,7 @@ The Simple C++ emitter uses the JSON runtime to read the model and its source
 spans. Prepare the compiler checkout once before building the reader:
 
 ```sh
-(cd "$SCPP_ROOT" && cmake --preset default -DSCPP_ENABLE_JSON=ON -DSCPP_ENABLE_FILESYSTEM=ON -DSCPP_ENABLE_MYSQLI=ON && cmake --build --preset default --target scpp_json scpp_filesystem scpp_mysqli)
+(cd "$SCPP_ROOT" && cmake --preset default -DSCPP_ENABLE_PROCESS=ON -DSCPP_ENABLE_NUMERIC=ON -DSCPP_ENABLE_JSON=ON -DSCPP_ENABLE_FILESYSTEM=ON -DSCPP_ENABLE_MYSQLI=ON && cmake --build --preset default --target scpp_process scpp_json scpp_filesystem scpp_mysqli scpp_runtime scpp_layout_facts)
 ```
 
 Generate the classes, compile with the invoice test entry, and run the native program:

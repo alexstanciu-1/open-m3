@@ -1,7 +1,8 @@
 {
   "name": "model-reader",
-  "entry": "reader/model.phs",
+  "entry": "reader/main.phs",
   "sources": [
+    "reader/main.phs",
     "reader/model.phs",
     "reader/generate.phs",
     "modules/orm/schema.phs",
@@ -11,5 +12,14 @@
     "modules/model/json_reader.phs"
   ],
   "general_api": true,
-  "dependencies": {"model": {"path": "modules/model"}}
+  "dependencies": {
+    "model": {
+      "path": "modules/model"
+    },
+    "runtime": {
+      "modules": [
+        "process"
+      ]
+    }
+  }
 }

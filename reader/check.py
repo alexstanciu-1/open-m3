@@ -2,10 +2,15 @@
 import json
 from pathlib import Path
 import subprocess
+import shutil
 import sys
 import tempfile
 
-binary, boot = sys.argv[1:]
+binary, checkout = sys.argv[1:]
+checkout = Path(checkout).resolve()
+compiler = checkout.parents[1] if checkout.name == "boot.php" else checkout
+worker = compiler / "compiler/host/fragment_worker.php"
+php = Path(shutil.which("php8.5")).resolve()
 invoice = Path(__file__).resolve().parents[1] / "samples/invoice/src/model/invoice.model"
 with tempfile.TemporaryDirectory() as tmp:
     other = Path(tmp) / "two-rules.model"
@@ -13,7 +18,14 @@ with tempfile.TemporaryDirectory() as tmp:
     second = 'fn(value, limit) { return value !== limit; }'
     fixture = '{before: "é: fn(fake)", rules: [' + first + ', ' + second + '], after: true}'
     other.write_text(fixture, encoding="utf-8")
-    run = subprocess.run([binary, boot, invoice, other], text=True, capture_output=True, check=True)
+    # Count real frontend starts across files and fragments in one invocation.
+    starts = Path(tmp) / "starts"
+    traced = Path(tmp) / "worker.php"
+    traced.write_text("<?php file_put_contents(" + json.dumps(str(starts)) +
+                      ", getmypid().PHP_EOL, FILE_APPEND); require " + json.dumps(str(worker)) + ";")
+    run = subprocess.run([binary, php, traced, invoice, other], text=True, capture_output=True, check=True)
+    pid, = starts.read_text().splitlines()
+    assert not Path("/proc", pid).exists(), "Fragment worker survived reader exit"
     model, pair = map(json.loads, run.stdout.splitlines())
     props = model["properties"]
     assert model["name"] == "Invoice" and props["Items"]["storage"]["oneToMany"] == "InvoiceId"
@@ -29,19 +41,19 @@ with tempfile.TemporaryDirectory() as tmp:
         assert other.read_bytes()[start:end] == original[original.index("{"):].encode()
 
     for broken, diagnostic in [
-        ('{r: fn(v) { return v !== ; }}', ':1:26:'),
+        ('{r: fn(v) { return v !== ; }}', 'at byte 25:'),
+        ('{note: "é水", r: fn(v) { return v !== ; }}', 'at byte ' + str(len('{note: "é水", r: fn(v) { return v !== '.encode())) + ':'),
         ('{r: fn(v) { return v; } next: true}', 'expected comma'),
         ('{x: "unterminated', 'unterminated string'),
     ]:
         other.write_text(broken)
-        run = subprocess.run([binary, boot, other], text=True, capture_output=True)
+        run = subprocess.run([binary, php, worker, other], text=True, capture_output=True)
         assert run.returncode == 1 and not run.stdout and str(other) in run.stderr and diagnostic in run.stderr, run
 print("Invoice, two rules in another file, original byte spans, and error diagnostics passed.")
 
 with tempfile.TemporaryDirectory() as tmp:
     tool = Path(__file__).with_name("generate.py")
     tests = Path(__file__).parent / "tests"
-    compiler = Path(boot).resolve().parents[1]
     related = sorted(p for p in invoice.parent.glob("*.model") if p != invoice)
 
     def generate(model, options):

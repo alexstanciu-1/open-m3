@@ -1,5 +1,8 @@
-// Host code supplies a parser for one embedded function in this source file.
+/** Read one OpenM3 source snapshot using its registered compiler fragment handle. */
 class ModelReader {
+	public string $error;
+	public fragment_session $session;
+	public int $file;
 	public string $text;
 	public int $offset;
 	public bool $trackOrigins;
@@ -11,8 +14,6 @@ class ModelReader {
 		if ($this->trackOrigins) $this->metadata .= $text;
 		return $text;
 	}
-	public string $error;
-	public function<int(int,string&)> $fragment;
 
 	public function peek(): int
 	{
@@ -129,11 +130,18 @@ class ModelReader {
 			$word = $this->identifier();
 			if ($word === "true" || $word === "false" || $word === "null") return $this->token($word);
 			if ($word === "fn") {
-				$descriptor = "";
-				$end = ($this->fragment)($start, $descriptor);
-				if ($end <= $start || $end > strlen($this->text)) return $this->fail("invalid function span");
-				$this->offset = $end;
-				return $this->token($descriptor);
+				$part = fragment_parse($this->session, $this->file, $start);
+				if (!$part->ok) {
+					$this->offset = $part->error_offset;
+					return $this->fail($part->error_message);
+				}
+				$params vector<string> = [];
+				foreach ($part->parameters as $name) {
+					$params[] = json_encode($name);
+				}
+				$this->offset = $part->resume_offset;
+				return $this->token('{"kind":"function","params":[' . implode(",", $params) . '],"body":[' .
+					(string)$part->body_start . "," . (string)$part->body_end . '],"resume":' . (string)$this->offset . "}");
 			}
 		}
 		$this->offset = $start;
@@ -151,12 +159,14 @@ function model_digit(int $byte): bool
 	return $byte >= ord("0") && $byte <= ord("9");
 }
 
-function read_model_source(string $text, function<int(int,string&)> $fragment, int &$offset, string &$error, bool $trackOrigins, string &$metadata): string
+/** Parse the registered bytes and optionally retain declaration origins for generation. */
+function read_model_source(string $text, fragment_session $session, int $file, int &$offset, string &$error, bool $trackOrigins, string &$metadata): string
 {
 	$reader = new ModelReader();
 	$reader->text = $text;
 	$reader->trackOrigins = $trackOrigins;
-	$reader->fragment = $fragment;
+	$reader->session = $session;
+	$reader->file = $file;
 	$reader->whitespace();
 	if ($reader->peek() !== ord("{")) {
 		$error = "expected a model object";

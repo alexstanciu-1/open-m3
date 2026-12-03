@@ -6,13 +6,17 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 
 
 def generate(reader, compiler, output, models, flavor):
-    result = subprocess.run([reader, compiler / "compiler/boot.php", "--generate" if flavor == "php" else "--generate-js", *models],
+    php = shutil.which("php8.5")
+    if not php:
+        raise ValueError("PHP 8.5 CLI executable not found")
+    result = subprocess.run([reader, Path(php).resolve(), compiler.resolve() / "compiler/host/fragment_worker.php", "--generate" if flavor == "php" else "--generate-js", *models],
                             stdout=subprocess.PIPE, check=True)
     output.mkdir(parents=True, exist_ok=True)
     records = [json.loads(row) for row in result.stdout.splitlines()]
