@@ -1,6 +1,7 @@
 /** Execution-local row consumer implemented by the generated model adapter. */
 abstract class OpenM3GraphExecution {
 	public hash<string,int> $direct_suffixes;
+	public hash<string,int> $direct_prefixes;
 
 	public virtual function consume_text(int $index, OpenM3GraphStep $step, dynamic $row): void
 	{
@@ -79,6 +80,7 @@ class OpenM3GraphStep
 	public readonly vector<int> $captures;
 	public readonly int $owner;
 	public readonly int $producer;
+	public readonly int $join_count;
 	public readonly string $owner_model;
 	public readonly OpenM3GraphLayout $layout;
 	public readonly vector<OpenM3GraphAction> $actions;
@@ -90,7 +92,7 @@ class OpenM3GraphStep
 	/** Retain the SQL fragments, bind order and result layout for this step. */
 	public function __construct(string $prefix, string $suffix, string $types, vector<int> $captures, int $owner,
 		OpenM3GraphLayout $layout, vector<OpenM3GraphAction> $actions, vector<OpenM3GraphAction> $references, string $output_types,
-		int $producer, string $owner_model)
+		int $producer, string $owner_model, int $join_count = 0)
 	{
 		$this->prefix = $prefix;
 		$this->suffix = $suffix;
@@ -99,6 +101,7 @@ class OpenM3GraphStep
 		$this->captures = $captures;
 		$this->owner = $owner;
 		$this->producer = $producer;
+		$this->join_count = $join_count;
 		$this->owner_model = $owner_model;
 		$this->layout = $layout;
 		$this->actions = $actions;
@@ -108,7 +111,7 @@ class OpenM3GraphStep
 	}
 
 	/** METHODS */
-	/** Bind batch owner keys before the step-specific captures. */
+	/** Bind joined predicates, batch owner keys and trailing predicates in SQL order. */
 	public function cursor(OpenM3QuerySession $session, dynamic $values, const vector<int> &$owners, int $start, int $size): mysqli_cursor
 	{
 		if ($size === 0 && $this->types === "") {
@@ -116,12 +119,17 @@ class OpenM3GraphStep
 		}
 		$sql = $this->prefix;
 		$args dynamic = [];
+		$types = str_repeat("i", $size) . $this->types;
+		for ($i = 0; $i < $this->join_count; $i++) { $args[] = $values[$this->captures[$i]]; }
+		if ($this->join_count > 0) {
+			$types = substr($this->types, 0, $this->join_count) . str_repeat("i", $size) . substr($this->types, $this->join_count);
+		}
 		if ($size > 0) {
 			$sql .= "(?" . str_repeat(",?", $size - 1) . ")";
 			for ($i = $start; $i < $start + $size; $i++) { $args[] = $owners[$i]; }
 		}
-		foreach ($this->captures as $index) { $args[] = $values[$index]; }
-		return $session->typed_cursor($sql . $this->suffix, str_repeat("i", $size) . $this->types, $args, $this->output);
+		for ($i = $this->join_count; $i < count($this->captures); $i++) { $args[] = $values[$this->captures[$i]]; }
+		return $session->typed_cursor($sql . $this->suffix, $types, $args, $this->output);
 	}
 }
 
@@ -200,8 +208,13 @@ class OpenM3GraphPlan
 				$needed[$producer] = true;
 				$producers[] = $producer;
 			}
+			$join_count = 0;
+			if (json_node_size($row) > 11) {
+				$before json_node = json_node_at($row, 11);
+				$join_count = json_node_int($before);
+			}
 			$steps[] = new OpenM3GraphStep(json_node_string($prefix), json_node_string($suffix), json_node_string($types),
-				graph_integers($captures), json_node_int($owner), new OpenM3GraphLayout($slots), $actions, graph_actions($nested), json_node_string($output), $producer, $model);
+				graph_integers($captures), json_node_int($owner), new OpenM3GraphLayout($slots), $actions, graph_actions($nested), json_node_string($output), $producer, $model, $join_count);
 		}
 		$this->steps = $steps;
 		$this->producers = $producers;
@@ -265,6 +278,8 @@ class OpenM3GraphPlan
 		?OpenM3GraphOwners $output, int $index): void
 	{
 		$suffix = $run->direct_suffixes[$index];
+		$prefix = $step->prefix;
+		if ($step->join_count > 0) { $prefix = $run->direct_prefixes[$index]; }
 		$count = count($input->ids);
 		for ($start = 0; $start < $count; $start += 500)
 		{
@@ -275,7 +290,7 @@ class OpenM3GraphPlan
 				if ($i > $start) { $owners .= ","; }
 				$owners .= (string)$input->ids[$i];
 			}
-			$this->read_text($step->prefix . "(" . $owners . ")" . $suffix, $step, $run, $output, $index);
+			$this->read_text($prefix . "(" . $owners . ")" . $suffix, $step, $run, $output, $index);
 		}
 	}
 

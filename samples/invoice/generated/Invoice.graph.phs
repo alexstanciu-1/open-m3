@@ -21,8 +21,8 @@ class OpenM3Read_Invoice extends OpenM3GraphExecution {
     foreach ($actions as $action) {
       switch ($action->edge) {
       case 0:
-        $owner->orm_load_relation("Customer", "complete");
-        if ($row->is_null($action->offset)) { break; }
+        $owner->orm_load_relation("Customer", $action->filtered ? "filtered" : "complete");
+        if ($row->is_null($action->offset)) { $owner->Customer = null; break; }
         $read_Customer = $this->map_Customer;
         if ($read_Customer === null) {
           $read_Customer = new OpenM3Read_Customer();
@@ -31,8 +31,8 @@ class OpenM3Read_Invoice extends OpenM3GraphExecution {
         $owner->Customer = $read_Customer->load($row, $action->offset, $action->layout);
         break;
       case 2:
-        $owner->orm_load_relation("DeliveryNote", "complete");
-        if ($row->is_null($action->offset)) { break; }
+        $owner->orm_load_relation("DeliveryNote", $action->filtered ? "filtered" : "complete");
+        if ($row->is_null($action->offset)) { $owner->DeliveryNote = null; break; }
         $read_DeliveryNote = $this->map_DeliveryNote;
         if ($read_DeliveryNote === null) {
           $read_DeliveryNote = new OpenM3Read_DeliveryNote();
@@ -86,8 +86,8 @@ class OpenM3Read_Invoice extends OpenM3GraphExecution {
     foreach ($actions as $action) {
       switch ($action->edge) {
       case 0:
-        $owner->orm_load_relation("Customer", "complete");
-        if (is_null($row[$action->offset])) { break; }
+        $owner->orm_load_relation("Customer", $action->filtered ? "filtered" : "complete");
+        if (is_null($row[$action->offset])) { $owner->Customer = null; break; }
         $read_Customer = $this->map_Customer;
         if ($read_Customer === null) {
           $read_Customer = new OpenM3Read_Customer();
@@ -96,8 +96,8 @@ class OpenM3Read_Invoice extends OpenM3GraphExecution {
         $owner->Customer = $read_Customer->load_text($row, $action->offset, $action->layout);
         break;
       case 2:
-        $owner->orm_load_relation("DeliveryNote", "complete");
-        if (is_null($row[$action->offset])) { break; }
+        $owner->orm_load_relation("DeliveryNote", $action->filtered ? "filtered" : "complete");
+        if (is_null($row[$action->offset])) { $owner->DeliveryNote = null; break; }
         $read_DeliveryNote = $this->map_DeliveryNote;
         if ($read_DeliveryNote === null) {
           $read_DeliveryNote = new OpenM3Read_DeliveryNote();

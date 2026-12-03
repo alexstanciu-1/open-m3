@@ -17,6 +17,28 @@ function provider_output_kind(string $type): string
 	throw new Exception("Unsupported cursor field type " . $type);
 }
 
+/** Resolve both reference-column and shared-key singular relationships. */
+function provider_singular_link(StorageOccurrence $base, string $owner, StorageOccurrence $edge, string $target): string
+{
+	if ($edge->reference_column !== "") {
+		return $target . "." . mysql_identifier($edge->identity) . " = " . $owner . "." . mysql_identifier($edge->reference_column);
+	}
+	return $target . "." . mysql_identifier($edge->owner_column) . " = " . $owner . "." . mysql_identifier($base->identity);
+}
+
+function provider_null_test(StorageMapping $mapping, StorageOccurrence $base, string $alias, string $field, bool $absent): string
+{
+	$route = $base->path . "." . $field;
+	if (hash_contains($mapping->occurrences, $route) && !$base->model->properties[$field]->is_list) {
+		$edge = $mapping->occurrences[$route];
+		$target = strtolower($alias) === "`om3_target`" ? "om3_related" : "om3_target";
+		$exists = $absent ? "NOT EXISTS" : "EXISTS";
+		return $exists . " (SELECT 1 FROM " . mysql_identifier($edge->table) . " " . $target . " WHERE " .
+			provider_singular_link($base, $alias, $edge, $target) . ")";
+	}
+	return "";
+}
+
 /** Build a typed row layout from the selected public scalar properties of one occurrence. */
 class GraphOutput {
 	/** PROPERTIES */
@@ -73,6 +95,12 @@ class GraphFilter {
 	public string $sql;
 	public string $types;
 	public vector<string> $indexes;
+
+	public function append_binds(GraphFilter $filter): void
+	{
+		$this->types .= $filter->types;
+		foreach ($filter->indexes as $index) { $this->indexes[] = $index; }
+	}
 }
 
 /** A literal has already been checked by the parser. A captured operand needs an integer bind. */
@@ -160,35 +188,41 @@ class ProviderGraph {
 			$span = $term->path[$count - 1];
 			$at = $span->start;
 			$field = provider_text($this->tree->source, $span);
-			$column = provider_column($occ, $field);
-			$sql = $table . "." . $column->sql;
-			if ($term->op === QueryOperator::is_null) { $sql .= " IS NULL"; }
-			else if ($term->op === QueryOperator::is_not_null) { $sql .= " IS NOT NULL"; }
-			else if ($term->op === QueryOperator::in_list || $term->op === QueryOperator::not_in)
-			{
-				$is_id = $field === $occ->identity && $column->kind === "i";
-				$is_string = $count === 1 && $node !== $this->tree->root && provider_string_field($occ, $field, $column);
-				if (count($term->row_columns) > 0 || (!$is_id && !$is_string)) {
-					throw new Exception("Graph IN requires a mapped integer identity or a local collection string field");
-				}
-				$sql .= $term->op === QueryOperator::in_list ? " IN (?)" : " NOT IN (?)";
-				$out->indexes[] = (string)$term->bind_index;
-				$out->types .= "L";
-				$this->captures[$term->bind_index] = $is_string ? "string_list" : "id_list";
+			$sql = "";
+			if ($term->op === QueryOperator::is_null || $term->op === QueryOperator::is_not_null) {
+				$sql = provider_null_test($this->mapping, $occ, $table, $field, $term->op === QueryOperator::is_null);
 			}
-			else {
-				$at = $term->operand->start;
-				$op = provider_text($this->tree->source, $term->operator_span);
-				if ($term->op === QueryOperator::not_like) { $op = "NOT LIKE"; }
-				if ($term->bind_index >= 0) {
-					$sql .= " " . $op . " ?";
-					$out->types .= $column->kind;
+			if ($sql === "") {
+				$column = provider_column($occ, $field);
+				$sql = $table . "." . $column->sql;
+				if ($term->op === QueryOperator::is_null) { $sql .= " IS NULL"; }
+				else if ($term->op === QueryOperator::is_not_null) { $sql .= " IS NOT NULL"; }
+				else if ($term->op === QueryOperator::in_list || $term->op === QueryOperator::not_in)
+				{
+					$is_id = $field === $occ->identity && $column->kind === "i";
+					$is_string = $count === 1 && $node !== $this->tree->root && provider_string_field($occ, $field, $column);
+					if (count($term->row_columns) > 0 || (!$is_id && !$is_string)) {
+						throw new Exception("Graph IN requires a mapped integer identity or a local collection string field");
+					}
+					$sql .= $term->op === QueryOperator::in_list ? " IN (?)" : " NOT IN (?)";
 					$out->indexes[] = (string)$term->bind_index;
-					$this->captures[$term->bind_index] = $column->kind;
-				} else {
-					$literal = provider_text($this->tree->source, $term->operand);
-					if (string_byte_at($literal, 0) === 39) { $literal = provider_sql_string($literal); }
-					$sql .= " " . $op . " " . $literal;
+					$out->types .= "L";
+					$this->captures[$term->bind_index] = $is_string ? "string_list" : "id_list";
+				}
+				else {
+					$at = $term->operand->start;
+					$op = provider_text($this->tree->source, $term->operator_span);
+					if ($term->op === QueryOperator::not_like) { $op = "NOT LIKE"; }
+					if ($term->bind_index >= 0) {
+						$sql .= " " . $op . " ?";
+						$out->types .= $column->kind;
+						$out->indexes[] = (string)$term->bind_index;
+						$this->captures[$term->bind_index] = $column->kind;
+					} else {
+						$literal = provider_text($this->tree->source, $term->operand);
+						if (string_byte_at($literal, 0) === 39) { $literal = provider_sql_string($literal); }
+						$sql .= " " . $op . " " . $literal;
+					}
 				}
 			}
 			if ($prefix !== "") { $sql = $prefix . $sql . ")"; }
@@ -272,16 +306,18 @@ class ProviderGraph {
 		}
 	}
 
-	private function step(string $prefix, string $suffix, GraphFilter $filter, int $owner, vector<string> $fields, vector<string> $actions, vector<string> $references, string $output_types, int $producer, string $owner_model): string
+	private function step(string $prefix, string $suffix, GraphFilter $filter, int $owner, vector<string> $fields, vector<string> $actions, vector<string> $references, string $output_types, int $producer, string $owner_model, int $join_count = 0): string
 	{
-		$tail = "],[" . implode(",", $references) . "]," . json_encode($output_types) . "," . (string)$producer . "," . json_encode($owner_model) . "]";
+		$tail = "],[" . implode(",", $references) . "]," . json_encode($output_types) . "," . (string)$producer . "," . json_encode($owner_model);
+		if ($join_count > 0) { $tail .= "," . (string)$join_count; }
+		$tail .= "]";
 		return "[" . json_encode($prefix) . "," . json_encode($suffix) . "," . json_encode($filter->types) .
 			",[" . implode(",", $filter->indexes) . "]," . (string)$owner . ",[" . implode(",", $fields) . "],[" . implode(",", $actions) . $tail;
 	}
 
 	/** Compile each selected collection after its producer and join singular targets into its row. */
 	private function relationships(QuerySelection $node, GraphOutput $parent, int $parent_index, vector<string> &$steps,
-		string &$joins, int &$at): vector<string>
+		string &$joins, GraphFilter $join_binds, int &$at): vector<string>
 	{
 		$actions vector<string> = [];
 		$seen hash<bool,string> = [];
@@ -313,22 +349,24 @@ class ProviderGraph {
 					$at = $child->ordering[0]->name->start;
 					throw new Exception("ORDER BY requires a collection at " . $route);
 				}
-				if ($filter->sql !== "") { throw new Exception("Filtered singular graph selection is unsupported"); }
-				$local = $occ->reference_column;
-				if ($local === "") { $local = $parent->occ->identity; }
-				$joins .= " LEFT JOIN " . $this->source($occ, $alias) . " ON " . $alias . "." . mysql_identifier($occ->identity) .
-					" = " . $parent->alias . "." . mysql_identifier($local);
+				$joins .= " LEFT JOIN " . $this->source($occ, $alias) . " ON " .
+					provider_singular_link($parent->occ, $parent->alias, $occ, $alias);
+				if ($filter->sql !== "") {
+					$joins .= " AND (" . $filter->sql . ")";
+					$join_binds->append_binds($filter);
+				}
 				$offset = count($parent->columns);
 				foreach ($output->columns as $col) { $parent->columns[] = $col; }
 				$parent->output_types .= $output->output_types;
-				$actions[] = $this->action($edge, $offset, $output->fields, false);
+				$actions[] = $this->action($edge, $offset, $output->fields, $filter->sql !== "");
 			} else {
 				$actions[] = $this->action($edge, -1, [], $filter->sql !== "" || $child->limit !== null);
 				$owner = $this->owner($occ, $alias);
 				$child_joins = "";
+				$before = new GraphFilter();
 				$child_index = count($steps);
 				$steps[] = "";
-				$references = $this->relationships($child, $output, $child_index, $steps, $child_joins, $at);
+				$references = $this->relationships($child, $output, $child_index, $steps, $child_joins, $before, $at);
 				$child_cols = $output->columns;
 				$owner_slot = count($child_cols);
 				foreach ($child_cols as $slot => $col) {
@@ -340,11 +378,17 @@ class ProviderGraph {
 				$prefix = "";
 				$suffix = "";
 				$this->child_listing($child, $child_cols, $from, $owner, $owner_slot, $order, $filter, $prefix, $suffix);
-				if (str_contains($filter->types, "L")) {
+				if (str_contains($before->types . $filter->types, "L")) {
+					if ($before->types !== "") {
+						$this->child_sql .= '$run->direct_prefixes[' . (string)$child_index . '] = ' .
+							$this->direct_sql($prefix, $before) . ";\n";
+					}
 					$this->child_sql .= '$run->direct_suffixes[' . (string)$child_index . '] = ' .
 						$this->direct_sql($suffix, $filter) . ";\n";
 				}
-				$steps[$child_index] = $this->step($prefix, $suffix, $filter, $owner_slot, [], [$this->action($edge, 0, $output->fields, false)], $references, $output->output_types, $parent_index, $parent->occ->model->name);
+				$join_count = count($before->indexes);
+				$before->append_binds($filter);
+				$steps[$child_index] = $this->step($prefix, $suffix, $before, $owner_slot, [], [$this->action($edge, 0, $output->fields, false)], $references, $output->output_types, $parent_index, $parent->occ->model->name, $join_count);
 			}
 		}
 		return $actions;
@@ -386,10 +430,12 @@ class ProviderGraph {
 		$root->select($node, $this->tree->source, $at);
 		$steps vector<string> = [""];
 		$joins = "";
-		$actions = $this->relationships($node, $root, 0, $steps, $joins, $at);
-		$filter = $this->predicate($node, $base, "r", $at);
+		$filter = new GraphFilter();
+		$actions = $this->relationships($node, $root, 0, $steps, $joins, $filter, $at);
+		$where = $this->predicate($node, $base, "r", $at);
 		$sql = "SELECT " . implode(", ", $root->columns) . " FROM " . $this->source($base, "r") . $joins;
-		if ($filter->sql !== "") { $sql .= " WHERE " . $filter->sql; }
+		if ($where->sql !== "") { $sql .= " WHERE " . $where->sql; }
+		$filter->append_binds($where);
 		$sql .= $this->page($node, $base, $filter, $at);
 		$root_argument = "";
 		if (str_contains($filter->types, "L")) {

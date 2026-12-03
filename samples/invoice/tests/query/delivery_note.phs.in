@@ -1,0 +1,32 @@
+use Omi\OpenM3\InvoiceProject\Invoice as ReadInvoice;
+
+function print_notes(vector<ReadInvoice> $invoices): void
+{
+	foreach ($invoices as $invoice) {
+		$note = $invoice->DeliveryNote;
+		$id = 0;
+		$length = 0;
+		if ($note !== null) {
+			$id = $note->Id ?? 0;
+			$length = strlen($note->Text);
+		}
+		echo $invoice->Id ?? 0, " ", $invoice->orm_relation_state("DeliveryNote"), " ", $id, " ", $length, "\n";
+	}
+	echo "--\n";
+}
+
+function filtered_notes(int $minimum): vector<ReadInvoice>
+{
+	return query { Invoices.{Id, DeliveryNote.{Text WHERE Id>$minimum} ORDER BY Id} };
+}
+
+$args = cli_arguments();
+$socket string = $args[1];
+$db = new mysqli("localhost", "root", "", "sample", 0, $socket);
+OpenM3Query::use_connection($db);
+print_notes(query { Invoices.{Id, DeliveryNote.Text ORDER BY Id} });
+print_notes(filtered_notes(0));
+print_notes(filtered_notes(5));
+print_notes(query { Invoices.{Id WHERE DeliveryNote IS NULL ORDER BY Id} });
+print_notes(query { Invoices.{Id, DeliveryNote.{Text WHERE Id>5} WHERE DeliveryNote IS NOT NULL ORDER BY Id} });
+return 0;

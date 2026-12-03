@@ -15,7 +15,10 @@ parser.add_argument("compiler", type=Path)
 parser.add_argument("--db", action="store_true")
 parser.add_argument("--bench", action="store_true")
 parser.add_argument("--profile", action="store_true", help="time complete reads against a seeded temporary MariaDB")
+parser.add_argument("--compare-provider", type=Path, help="compare compiled singular reads with InvoiceReader on the same fixture")
 args = parser.parse_args()
+if args.compare_provider:
+    args.db = True
 reader, compiler = args.reader.resolve(), args.compiler.resolve()
 facts = compiler / "build/clang/native-layout/facts.json"
 command = ["php8.5", compiler / "compiler/main.php"]
@@ -90,6 +93,16 @@ with tempfile.TemporaryDirectory(prefix="om3-read-plan-") as directory:
             executor = work / "invoice-reader"
             compile_native(here / "invoice_reader.cpp", executor, ["-lmariadb"])
             subprocess.run([executor, socket], check=True)
+            if args.compare_provider:
+                sys.path.insert(0, str(repo / "samples/hotel/tests/read"))
+                from check import build
+
+                compiled = build(compiler, reader, args.compare_provider.resolve(), work / "notes",
+                                 here.parents[1] / "src/model", (here / "delivery_note.phs.in").read_text())
+                reference = subprocess.check_output([executor, socket, "--notes"], text=True)
+                actual = subprocess.check_output([compiled, socket], text=True)
+                assert actual == reference, (actual, reference)
+                print("Compiled and native invoice IDs, note IDs, text lengths and relation states agree.")
             subprocess.run([binary, socket, "3", "--recipients"], check=True)
             subprocess.run([*cli, "sample"], input="""TRUNCATE InvoiceRecipients;
                 INSERT INTO Invoices SELECT seq,NULL,NULL FROM seq_4_to_1000;

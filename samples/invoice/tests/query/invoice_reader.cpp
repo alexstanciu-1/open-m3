@@ -11,6 +11,25 @@ int main(int argc, char** argv) {
     std::unique_ptr<MYSQL, decltype(&mysql_close)> db(mysql_init(nullptr), mysql_close);
     if (!mysql_real_connect(db.get(), nullptr, "root", "", "sample", 0, argv[1], 0))
         throw std::runtime_error(mysql_error(db.get()));
+    if (argc == 3 && std::string_view(argv[2]) == "--notes") {
+        for (auto selector : {"Invoices.{Id,DeliveryNote.Text ORDER BY Id}",
+                              "Invoices.{Id,DeliveryNote.{Text WHERE Id>0} ORDER BY Id}",
+                              "Invoices.{Id,DeliveryNote.{Text WHERE Id>5} ORDER BY Id}",
+                              "Invoices.{Id WHERE DeliveryNote IS NULL ORDER BY Id}",
+                              "Invoices.{Id,DeliveryNote.{Text WHERE Id>5} WHERE DeliveryNote IS NOT NULL ORDER BY Id}"}) {
+            auto result = InvoiceReader(db.get(), selector).run();
+            auto membership = result.selected(App::selected::reflect<model::Invoice>().property_DeliveryNote);
+            for (size_t i = 0; i < result.graph.Invoices.size(); ++i) {
+                auto invoice = result.graph.Invoices.at(i);
+                auto note = invoice->DeliveryNote;
+                std::cout << invoice->Id.value() << ' '
+                          << (!membership ? "unloaded" : *membership == Membership::complete ? "complete" : "filtered")
+                          << ' ' << (note ? note->Id.value() : 0) << ' ' << (note ? note->Text.size() : 0) << '\n';
+            }
+            std::cout << "--\n";
+        }
+        return 0;
+    }
     if (argc == 3) {
         auto result = InvoiceReader(db.get(), "Invoices.{Recipients.Name,DeliveryNote.Text ORDER BY Id DESC}").run();
         assert(result.graph.Invoices.size() == 1000);

@@ -24,21 +24,24 @@ class ProviderPlan {
 	private bool $one_invoice_number;
 	private string $route;
 	private string $graph_body;
+	private StorageMapping $mapping;
 	private string $direct_sql_expression;
 	private hash<string,int> $record_rows;
 	public string $hydrate;
 	public vector<string> $capture_types;
 
 	/** CONSTRUCTOR */
-	public function __construct(ParsedQuery $tree)
+	public function __construct(ParsedQuery $tree, StorageMapping $mapping)
 	{
 		$this->tree = $tree;
+		$this->mapping = $mapping;
 	}
 
 	/** METHODS */
 	/** Resolve the result columns and predicate operands before the compiler supplies the host types. */
-	public function prepare(string $path, StorageMapping $mapping, ModelDefinition $entry, int &$at): void
+	public function prepare(string $path, ModelDefinition $entry, int &$at): void
 	{
+		$mapping = $this->mapping;
 		$this->source_path = $path;
 		$tree = $this->tree;
 		$selection = $tree->root;
@@ -266,6 +269,11 @@ class ProviderPlan {
 	{
 		$at = $term->path[0]->start;
 		if (count($term->path) !== 1) { throw new Exception("Expected a local scalar"); }
+		if (!$having && $term->expression === null && ($term->op === QueryOperator::is_null || $term->op === QueryOperator::is_not_null)) {
+			$field = provider_text($this->tree->source, $term->path[0]);
+			$test = provider_null_test($this->mapping, $occ, mysql_identifier($occ->table), $field, $term->op === QueryOperator::is_null);
+			if ($test !== "") { return $test; }
+		}
 		$expr = $term->expression;
 		if ($expr === null) { $expr = new QueryExpression($term->path[0]); }
 		$value = provider_operand($this->tree->source, $expr, $occ, $at);

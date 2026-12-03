@@ -111,6 +111,7 @@ Values, including strings and pagination arguments, travel as prepared binds.
 
 ```sh
 python3 -B samples/invoice/tests/query/read_plan.py "$MODEL_READER" "$SCPP_ROOT" --db --bench
+python3 -B samples/invoice/tests/query/read_plan.py "$MODEL_READER" "$SCPP_ROOT" --compare-provider "$QUERY_PROVIDER"
 ```
 
 The optional database check executes the prepared SQL against a temporary

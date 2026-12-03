@@ -34,3 +34,20 @@ if (count($page) !== 1 || count($page[0]->Rooms) !== 501 ||
 	$page[0]->Rooms[500]->Rates_Indexes[0]->Id !== 602) {
 	throw new Exception("Rate index membership across room batches");
 }
+
+$facility = "Pool";
+$popular = 1;
+$ids vector<int> = [201, 202];
+$prepared = query { Hotels.{Id, FacilitiesLinks.{Id, Facility.{Name WHERE Name=$facility} WHERE Popular=$popular} WHERE Id=20} };
+$direct = query { Hotels.{Id, FacilitiesLinks.{Id, Facility.{Name WHERE Name=$facility} WHERE Id IN ($ids)} WHERE Id=20} };
+function check_filtered_links(vector<HotelRead\Hotel> $hotels): void
+{
+	$links = $hotels[0]->FacilitiesLinks;
+	if (count($links) !== 2 || $links[0]->Id !== 201 || $links[1]->Id !== 202 ||
+		$links[0]->Facility === null || $links[1]->Facility !== null ||
+		$links[0]->orm_relation_state("Facility") !== "filtered" || $links[1]->orm_relation_state("Facility") !== "filtered") {
+		throw new Exception("Filtered singular join must preserve both child memberships");
+	}
+}
+check_filtered_links($prepared);
+check_filtered_links($direct);

@@ -72,8 +72,8 @@ def row_consumer(name, qualified, owners, text):
                          '          if ($action->filtered) { $state = "filtered"; }',
                          f'          $owner->orm_load_relation("{prop}", $state);', "          break;", "        }"]
             else:
-                code += [f'        $owner->orm_load_relation("{prop}", "complete");',
-                         f"        if ({missing}) {{ break; }}"]
+                code += [f'        $owner->orm_load_relation("{prop}", $action->filtered ? "filtered" : "complete");',
+                         f"        if ({missing}) {{ $owner->{prop} = null; break; }}"]
             lines, reader = map_for(name, target, "        ")
             code.extend(lines)
             load = f"{reader}->load{suffix}($row, $action->offset, $action->layout)"

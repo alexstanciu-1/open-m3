@@ -102,8 +102,8 @@ class QueryProviderSession {
 				if ($at < 0 || $at >= strlen($source)) { throw new Exception("Opening outside source"); }
 				$tree = provider_fragment($source, $at, $this->flavors[$path]);
 				$this->load_schema();
-				$plan = new ProviderPlan($tree);
-				$plan->prepare($path, $this->mapping, $this->entry, $at);
+				$plan = new ProviderPlan($tree, $this->mapping);
+				$plan->prepare($path, $this->entry, $at);
 				$handle = "query-" . (string)count($this->plans);
 				$this->plans[$handle] = $plan;
 				$offsets vector<string> = [];
