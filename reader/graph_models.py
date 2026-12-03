@@ -25,7 +25,7 @@ def execution_members(name, models, qualified):
         if parent in owners:
             continue
         owners[parent] = model_relations(models[parent], models)
-        pending.extend(target for _, _, target, many in owners[parent] if many)
+        pending.extend(target for _, _, target, _ in owners[parent])
 
     code = [f"  public vector<{qualified[name]}> $roots;"]
     targets = {target for relations in owners.values() for _, _, target, _ in relations}
@@ -43,9 +43,9 @@ def row_consumer(name, qualified, owners):
              "    return $owner;", "  }"]
     code.append("  public override function consume(int $index, OpenM3GraphStep $step, mysqli_cursor $row): void {")
     for parent, relations in owners.items():
-        if parent == name or not any(many for _, _, _, many in relations):
+        if parent == name or not relations:
             continue
-        code += [f'    if ($step->producer > 0 && $step->owner_model === "{parent}") {{',
+        code += [f'    if ($step->owner_model === "{parent}") {{',
                  f"      $map = $this->map_{parent};",
                  '      if ($map === null) { throw new Exception("Missing collection owner map"); }',
                  f"      $this->apply_{parent}($map->objects[$row->get_int($step->owner)], $step->actions, $step, $row);",
@@ -68,14 +68,14 @@ def row_consumer(name, qualified, owners):
                          f'          $owner->orm_load_relation("{prop}", $state);', "          break;", "        }"]
             else:
                 code += [f'        $owner->orm_load_relation("{prop}", $action->filtered ? "filtered" : "complete");',
-                         f"        if ($row->is_null($action->offset)) {{ $owner->{prop} = null; break; }}"]
+                         f"        if ($action->offset < 0 || $row->is_null($action->offset)) {{ $owner->{prop} = null; break; }}"]
             lines, reader = map_for(name, target, "        ")
             code.extend(lines)
             load = f"{reader}->load($row, $action->offset, $action->layout)"
             dest = f"$owner->{prop}" + ("[]" if many else "")
-            if many and owners[target]:
+            if owners[target]:
                 code += [f"        $child_{prop} = {load};", f"        {dest} = $child_{prop};",
-                         f"        $this->apply_{target}($child_{prop}, $step->references, $step, $row);"]
+                         f"        if ($action->offset === 0) {{ $this->apply_{target}($child_{prop}, $step->references, $step, $row); }}"]
             else:
                 code.append(f"        {dest} = {load};")
             code.append("        break;")

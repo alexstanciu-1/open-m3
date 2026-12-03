@@ -3,6 +3,7 @@
   namespace: "HotelRead",
   storage: { table: "HotelFacilities" },
   properties: {
-    Name: { type: "string", required: true }
+    Name: { type: "string", required: true },
+    Labels: { type: "FacilityLabel", "type.list": true, storage: { oneToMany: "FacilityId" } }
   }
 }

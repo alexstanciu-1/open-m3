@@ -46,12 +46,13 @@ with tempfile.TemporaryDirectory(prefix="om3-read-plan-") as directory:
     def compile_native(source, binary, libraries=()):
         subprocess.run(["clang++", "-std=c++23", "-stdlib=libc++", "-O2",
                         "-I", compiler / "runtime/generated/public", "-I", work, "-I", cpp,
-                        "-I", repo / "modules/orm/read", source,
+                        "-I", here.parents[1] / "bench/native_reader", source,
                         *(cpp / unit for unit in bundle["sources"].values() if unit not in included),
                         *bundle["link_inputs"], *libraries, "-o", binary], check=True)
 
-    compile_native(here / "read_plan.cpp", work / "read-plan")
-    subprocess.run([work / "read-plan"], check=True)
+    if args.db or args.bench or not args.profile:
+        compile_native(here / "read_plan.cpp", work / "read-plan")
+        subprocess.run([work / "read-plan"], check=True)
 
     if args.bench:
         subprocess.run([work / "read-plan", "--bench"], check=True)
@@ -68,8 +69,8 @@ with tempfile.TemporaryDirectory(prefix="om3-read-plan-") as directory:
             cli = ["mariadb", "--no-defaults", f"--socket={socket}", "-uroot", "-BN"]
             subprocess.run(cli, input="""CREATE DATABASE sample;
                 USE sample;
-                CREATE TABLE Invoices (Id INT PRIMARY KEY, Number TEXT, IssueDate DATE);
-                CREATE TABLE InvoiceItems (Id INT PRIMARY KEY, InvoiceId INT, Description TEXT, Quantity DECIMAL(20,4));
+                CREATE TABLE Invoices (Id INT UNSIGNED PRIMARY KEY, Number TEXT, IssueDate DATE);
+                CREATE TABLE InvoiceItems (Id INT UNSIGNED PRIMARY KEY, InvoiceId INT UNSIGNED, Description TEXT, Quantity DECIMAL(20,4));
                 INSERT INTO Invoices VALUES (1,'A',NULL),(2,'B','2026-01-03');
                 INSERT INTO InvoiceItems VALUES (42,1,'Paper',1),(43,1,'Ink',2);""", text=True, check=True)
 
@@ -102,6 +103,11 @@ with tempfile.TemporaryDirectory(prefix="om3-read-plan-") as directory:
                 reference = subprocess.check_output([executor, socket, "--notes"], text=True)
                 actual = subprocess.check_output([compiled, socket, "--notes"], text=True)
                 assert actual == reference, (actual, reference)
+                mixed = subprocess.check_output([compiled, socket, "--mixed"], text=True)
+                oracle = subprocess.check_output([executor, socket, "--mixed"], text=True)
+                assert mixed == oracle == ("2 B filtered complete 0\n1 A filtered complete 1 42 Paper 43 Ink\n--\n"
+                                           "3 C filtered complete 0\n--\n--\n--\n"), (mixed, oracle)
+                subprocess.run([compiled, socket, "--boundaries"], check=True)
                 subprocess.run([*cli, "sample"], input="UPDATE Invoices SET Number='can''t' WHERE Id=2;", text=True, check=True)
                 pages = subprocess.check_output([compiled, socket, "--literals"], text=True)
                 native_pages = subprocess.check_output([executor, socket, "--literals"], text=True)

@@ -139,7 +139,9 @@ function openm3_sql_integer(int $value): string
 
 function openm3_sql_decimal(float $value): string
 {
-	return json_encode($value);
+	// Match a bound double even when its round-trip spelling has extra decimal digits.
+	$number = json_encode($value);
+	return str_contains($number, "e") ? $number : $number . "e0";
 }
 
 /** Complete a scalar or row predicate, including its empty-set case. */

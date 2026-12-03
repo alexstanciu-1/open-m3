@@ -1,5 +1,5 @@
 #pragma once
-#include "mariadb_statement.hpp"
+#include "../bench/native_reader/mariadb_statement.hpp"
 #include <unordered_map>
 
 // Compile with the generated invoice model definitions and query parser in scope.

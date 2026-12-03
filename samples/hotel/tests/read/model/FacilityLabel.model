@@ -1,0 +1,8 @@
+{
+  name: "FacilityLabel",
+  namespace: "HotelRead",
+  storage: { table: "FacilityLabels" },
+  properties: {
+    FacilityId: { type: "integer", required: true }
+  }
+}

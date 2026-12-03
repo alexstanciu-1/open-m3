@@ -79,7 +79,8 @@ def protocol(provider, app):
             ("Customer.{Name ORDER BY Id}", "Id", "requires a collection"),
             ("Items.{Description ORDER BY Id LIMIT 2}", "}", "expected PER OWNER"),
             ("Customer.{Name LIMIT 1 PER OWNER}", "1", "requires a collection"),
-            ("Id WHERE Items.Quantity IN ($ids)", "Quantity", "Graph IN requires a mapped integer identity"),
+            ("Id LIMIT 9223372036854775808", "9223372036854775808", "signed 64-bit"),
+            ("Items.Description,Items.{Quantity WHERE Id=2}", "Items.{", "Conflicting repeated relationship"),
             ("Id WHERE (Id,Missing) IN ((7,'Seven'))", "Missing", "Expected a mapped scalar"),
             ("Id WHERE (Id,Number) IN (('7','Seven'))", "'7'", "Incompatible row literal"),
             ("Id WHERE (Id,Number) IN ((7))", "))", "too few cells"),
@@ -99,6 +100,13 @@ def protocol(provider, app):
             request("source", path, text=source, flavor="php")
             error = request("parse", path, opening=0)["error"]
             assert error["offset"] == source.index(token) and message in error["message"], error
+        path = "merged-items"
+        source = "{ Invoices.{Items.Description,Items.Quantity LIMIT 9223372036854775807} }"
+        request("source", path, text=source, flavor="php")
+        parsed = request("parse", path, opening=0)
+        body = request("generate", path, handle=parsed["handle"], parameters=[], site=path,
+                       return_type=parsed["root_type"], body_flavor="php", result_property="Invoices")["body"]
+        assert body.count("FROM `InvoiceItems`") == 1 and "`Description`" in body and "`Quantity`" in body, body
         graph_literals = []
         for site, parameter, field in [("first", "price", "Number"), ("second", "minimum", "Number"),
                                        ("different", "price", "CustomerName")]:
@@ -175,6 +183,11 @@ def main():
         result = project()
         assert result.returncode and f":2:{line.index('$labels') + 1}:" in result.stderr, result
         assert "Expected string vector" in result.stderr, result
+        line = "$rows = query { Invoices.{Id WHERE Items.Quantity IN ($values)} };"
+        entry.write_text('$values vector<int> = [2];\n' + line + "\nreturn 0;\n")
+        result = project()
+        assert result.returncode and f":2:{line.index('$values') + 1}:" in result.stderr, result
+        assert "Expected decimal vector" in result.stderr, result
         line = "$rows = query { Invoices.{Id WHERE (Id,Number) IN ((7,$wrong))} };"
         entry.write_text("$wrong = 11;\n" + line + "\nreturn 0;\n")
         result = project()

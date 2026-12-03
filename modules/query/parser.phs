@@ -553,6 +553,12 @@ class QueryParser {
 			for ($i = $this->start; $i < $this->end; $i++) {
 				if (!query_digit($this->byte($i))) { $this->fail("expected an unsigned integer"); }
 			}
+			$first = $this->start;
+			while ($first < $this->end && $this->byte($first) === 48) { $first++; }
+			$digits = $this->end - $first;
+			if ($digits > 19 || ($digits === 19 && strcmp(substr($this->source, $first, 19), "9223372036854775807") > 0)) {
+				$this->fail("pagination exceeds signed 64-bit range");
+			}
 		}
 		$value = new QueryPageValue($this->span(), $index);
 		$this->advance();

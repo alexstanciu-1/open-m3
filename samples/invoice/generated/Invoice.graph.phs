@@ -22,7 +22,7 @@ class OpenM3Read_Invoice extends OpenM3GraphExecution {
       switch ($action->edge) {
       case 0:
         $owner->orm_load_relation("Customer", $action->filtered ? "filtered" : "complete");
-        if ($row->is_null($action->offset)) { $owner->Customer = null; break; }
+        if ($action->offset < 0 || $row->is_null($action->offset)) { $owner->Customer = null; break; }
         $read_Customer = $this->map_Customer;
         if ($read_Customer === null) {
           $read_Customer = new OpenM3Read_Customer();
@@ -32,7 +32,7 @@ class OpenM3Read_Invoice extends OpenM3GraphExecution {
         break;
       case 2:
         $owner->orm_load_relation("DeliveryNote", $action->filtered ? "filtered" : "complete");
-        if ($row->is_null($action->offset)) { $owner->DeliveryNote = null; break; }
+        if ($action->offset < 0 || $row->is_null($action->offset)) { $owner->DeliveryNote = null; break; }
         $read_DeliveryNote = $this->map_DeliveryNote;
         if ($read_DeliveryNote === null) {
           $read_DeliveryNote = new OpenM3Read_DeliveryNote();

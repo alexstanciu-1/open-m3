@@ -38,7 +38,7 @@ hydration, and database access are outside the measurement.
 
 ## Prepare a MariaDB read
 
-The native ORM reads the typed parser tree and the application's generated
+The standalone invoice C++ reference reader reads the typed parser tree and the application's generated
 `openm3_storage.hpp`. This header binds the shared storage mapping to
 `openm3_reflection.hpp` at compile time. The invoice consumer in
 `samples/invoice/tests/query/read_plan.cpp` uses both generated interfaces:
@@ -81,8 +81,10 @@ singular reads use the child identity as the owner key.
 
 ## Execute an invoice page
 
+Application code uses compiled `query {}` sites with typed captures. The following sample C++ API retains runtime selector strings, positional values, and selection metadata on empty results. The [retirement plan](../../docs/native-reader-retirement-plan.md) records the API decisions.
+
 Include `samples/invoice/app/invoice_reader.hpp` after the compiled model and
-parser definitions, with `modules/orm/read` on the include path. Keep the
+parser definitions, using the sample’s bundled benchmark headers. Keep the
 MariaDB connection alive for the lifetime of the reader.
 
 ```cpp
@@ -260,7 +262,8 @@ as decimal literals, and streams typed output slots by column position. Empty
 IN is false and empty NOT IN is true, including inside grouped conditions.
 Flat reads also accept `Number IN ($numbers)` and `Number NOT IN ($numbers)`
 when the mapped field is a string and the capture is a `vector<string>`.
-Each element uses the existing UTF-8 hex literal encoder, including an empty
+Date fields also accept string vectors. Integer and decimal fields accept integer and floating-point vectors respectively, including in scoped child and related-field predicates. Floating-point list values use SQL approximate-number literals to match the bound-double comparison.
+Each string element uses the existing UTF-8 hex literal encoder, including an empty
 string or a value containing a quote. Empty vectors follow the same empty-set
 rules as ID vectors. Repeated values preserve SQL membership semantics. Ordinary scalar-only reads
 remain eligible for prepared execution. Future dynamic SQL blocks should clear
@@ -465,7 +468,7 @@ accept a literal count or an integer capture. MariaDB filters the child rows,
 then ranks the selected rows within each owner using the requested order and
 the child identity as a tie-breaker. The typed cursor receives the usual
 columns. A limited collection has state `filtered`, including when it is empty.
-Plain child LIMIT, child offsets, graph grouping and traversal beyond a joined singular reference remain open.
+Root predicates can cross several mapped edges. A singular target with selected relationships gets a batched step so its ID can drive the next traversal. Repeated unfiltered paths such as `Items.Description,Items.Quantity` share one step. Plain child LIMIT, child offsets and graph grouping remain open.
 The [Hotel read parity test](../../samples/hotel/tests/read/README.md) compares
 a paged graph against the archived QQuery implementation.
 

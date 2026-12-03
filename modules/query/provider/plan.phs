@@ -38,6 +38,38 @@ class ProviderPlan {
 	}
 
 	/** METHODS */
+	/** Combine repeated unfiltered paths before allocating relationship steps. */
+	private function merge_paths(QuerySelection $parent, int &$at): void
+	{
+		$paths hash<QuerySelection,string> = [];
+		$unique vector<QuerySelection> = [];
+		foreach ($parent->children as $child) {
+			if (count($child->children) === 0) { $unique[] = $child; continue; }
+			$name = provider_text($this->tree->source, $child->name);
+			if (!hash_contains($paths, $name)) {
+				$paths[$name] = $child;
+				$unique[] = $child;
+				continue;
+			}
+			$first = $paths[$name];
+			if ($this->qualified_path($first) || $this->qualified_path($child)) {
+				$at = $child->name->start;
+				throw new Exception("Conflicting repeated relationship " . $name);
+			}
+			foreach ($child->children as $field) { $first->children[] = $field; }
+		}
+		$parent->children = $unique;
+		foreach ($unique as $child) {
+			if (count($child->children) > 0) { $this->merge_paths($child, $at); }
+		}
+	}
+
+	private function qualified_path(QuerySelection $node): bool
+	{
+		return count($node->conditions) > 0 || count($node->ordering) > 0 || $node->limit !== null ||
+			count($node->grouping) > 0 || $node->having !== null || $node->alias !== null;
+	}
+
 	/** Resolve the result columns and predicate operands before the compiler supplies the host types. */
 	public function prepare(string $path, ModelDefinition $entry, int &$at): void
 	{
@@ -45,6 +77,7 @@ class ProviderPlan {
 		$this->source_path = $path;
 		$tree = $this->tree;
 		$selection = $tree->root;
+		$this->merge_paths($selection, $at);
 		$at = $selection->name->start;
 		$this->property = provider_text($tree->source, $selection->name);
 		$route = $entry->name . "." . $this->property;
@@ -230,11 +263,7 @@ class ProviderPlan {
 		$at = $term->path[0]->start;
 		$key = provider_text($this->tree->source, $term->path[0]);
 		$column = provider_column($occ, $key);
-		$is_id = $key === $occ->identity && $column->kind === "i";
-		$is_string = provider_string_field($occ, $key, $column);
-		if ($term->expression !== null || (!$is_id && !$is_string)) {
-			throw new Exception("IN list requires a mapped string field or integer identity");
-		}
+		if ($term->expression !== null) { throw new Exception("IN list requires a mapped field"); }
 		$operator = " IN (";
 		$empty = "0=1";
 		if ($term->op === QueryOperator::not_in) {
@@ -244,7 +273,7 @@ class ProviderPlan {
 		$list = '$list' . (string)$term->bind_index;
 		$this->append_direct_value("openm3_membership(" . $list . ", " .
 			provider_literal($column->sql . $operator) . ", " . provider_literal($empty) . ")");
-		$this->capture_types[] = $is_string ? "string_list" : "id_list";
+		$this->capture_types[] = provider_list_kind($column);
 	}
 
 	/** Insert one typed SQL expression between literal pieces at a parser-resolved position. */
@@ -371,6 +400,27 @@ class ProviderPlan {
 	/** Emit a typed root graph using the parameter names assigned by the compiler. */
 	public function body(json_node $parameters, int &$at, bool $typed_pair): string
 	{
+		$body = $this->emit_body($parameters, $at, $typed_pair);
+		return $this->page_guards($this->tree->root, $parameters) . $body;
+	}
+
+	private function page_guards(QuerySelection $node, json_node $parameters): string
+	{
+		$code = $this->page_guard($node->limit, $parameters) . $this->page_guard($node->offset, $parameters);
+		foreach ($node->children as $child) { $code .= $this->page_guards($child, $parameters); }
+		return $code;
+	}
+
+	private function page_guard(?QueryPageValue $value, json_node $parameters): string
+	{
+		if ($value === null || $value->bind_index < 0) { return ""; }
+		$p json_node = json_node_at($parameters, $value->bind_index);
+		return 'if ($' . request_string($p, "name") . ' < 0) { throw new Exception("pagination requires a nonnegative integer"); }' . "\n";
+	}
+
+	/** Validate the compiler signature and lower the resolved query to a companion body. */
+	private function emit_body(json_node $parameters, int &$at, bool $typed_pair): string
+	{
 		if (json_node_size($parameters) !== count($this->capture_types)) { throw new Exception("Capture count mismatch"); }
 		$code = '$values dynamic = [];' . "\n";
 		$direct = !$this->tree->supports_prepared;
@@ -399,13 +449,17 @@ class ProviderPlan {
 					$rows . ' .= "(" . ' . $this->record_rows[$index] . ' . ")";' . "\n}\n";
 				continue;
 			}
-			if ($expected === "id_list" || $expected === "string_list")
+			if ($expected === "id_list" || $expected === "string_list" || $expected === "decimal_list")
 			{
 				$item = '$entry' . (string)$index;
 				$encoded = '(string)(int)' . $item;
 				if ($expected === "string_list") {
 					if ($type !== "vector<string>") { throw new Exception("Expected string vector for $capture, got $type"); }
 					$encoded = 'openm3_sql_text(' . $item . ')';
+				}
+				else if ($expected === "decimal_list") {
+					if ($type !== "vector<float64>") { throw new Exception("Expected decimal vector for $capture, got $type"); }
+					$encoded = 'openm3_sql_decimal(' . $item . ')';
 				}
 				else if ($type !== "vector<int64>" && $type !== "vector<int32>" && $type !== "vector<uint32>") {
 					throw new Exception("Expected integer ID vector for $capture, got $type");
@@ -425,7 +479,7 @@ class ProviderPlan {
 			if ($direct_capture) {
 				$literal = '(string)(int)$' . $name;
 				if ($expected === "s") { $literal = 'openm3_sql_text($' . $name . ')'; }
-				if ($expected === "d") { $literal = 'json_encode($' . $name . ')'; }
+				if ($expected === "d") { $literal = 'openm3_sql_decimal($' . $name . ')'; }
 				$code .= '$literal' . (string)$index . ' = ' . $literal . ";\n";
 				continue;
 			}

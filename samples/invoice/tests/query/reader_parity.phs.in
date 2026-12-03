@@ -20,10 +20,117 @@ function filtered_notes(int $minimum): vector<ReadInvoice>
 	return query { Invoices.{Id, DeliveryNote.{Text WHERE Id>$minimum} ORDER BY Id} };
 }
 
+function mixed_page(int $a, int $b, string $pattern, vector<int> $ids, int $limit, int $offset): vector<ReadInvoice>
+{
+	return query { Invoices.{Number,DeliveryNote.Text,Items.{Description WHERE Id=$a OR Id=$b}
+		WHERE (Number LIKE $pattern OR IssueDate IS NOT NULL) AND Id IN ($ids) ORDER BY IssueDate DESC LIMIT $limit OFFSET $offset} };
+}
+
+function check_page(vector<ReadInvoice> $rows): void
+{
+	foreach ($rows as $invoice) {
+		echo $invoice->Id ?? 0, " ", $invoice->Number, " ", $invoice->orm_relation_state("Items"), " ", $invoice->orm_relation_state("DeliveryNote");
+		$note = $invoice->DeliveryNote;
+		echo " ", $note === null ? 0 : ($note->Id ?? 0);
+		foreach ($invoice->Items as $item) { echo " ", $item->Id ?? 0, " ", $item->Description; }
+		echo "\n";
+	}
+	echo "--\n";
+}
+
+function child_page(int $size): vector<ReadInvoice>
+{
+	return query { Invoices.{Items.{Id LIMIT $size PER OWNER} WHERE Id=0} };
+}
+
+function load_numbers(): vector<ReadInvoice>
+{
+	return query { Invoices.{Number,Items.Description,Items.Quantity ORDER BY Id} };
+}
+
 $args = cli_arguments();
 $socket string = $args[1];
 $db = new mysqli("localhost", "root", "", "sample", 0, $socket);
-OpenM3Query::use_connection($db);
+if ($args[2] !== "--boundaries") { OpenM3Query::use_connection($db); }
+if ($args[2] === "--mixed") {
+	$ids vector<int> = [1,2,3];
+	check_page(mixed_page(42,43,"%",$ids,2,0));
+	check_page(mixed_page(42,43,"%",$ids,2,2));
+	$empty vector<int> = [];
+	check_page(mixed_page(42,43,"%",$empty,2,0));
+	check_page(mixed_page(42,43,"%",$ids,0,0));
+	return 0;
+}
+if ($args[2] === "--boundaries") {
+	// No session is installed while the invalid captures are checked.
+	$ids vector<int> = [];
+	for ($i = 0; $i < 3; $i++) {
+		$failed = false;
+		try {
+			if ($i === 0) { child_page(-1); }
+			else { mixed_page(42,43,"%",$ids,$i === 1 ? -1 : 0,$i === 2 ? -1 : 0); }
+		} catch (Exception $error) { $failed = $error->get_message() === "pagination requires a nonnegative integer"; }
+		if (!$failed) { throw new Exception("Invalid page reached execution"); }
+	}
+	OpenM3Query::use_connection($db);
+	if (!$db->begin_transaction()) { throw new Exception($db->error); }
+	$db->query("UPDATE Invoices SET Number=NULL WHERE Id=1");
+	$failed = false;
+	try { load_numbers(); } catch (Exception $error) { $failed = $error->get_message() === "SQL NULL for required graph field"; }
+	$state mysqli_result = $db->query("SELECT @@in_transaction");
+	$row = $state->fetch_row();
+	if (!$failed || (int)$row[0] !== 1 || !$db->rollback()) { throw new Exception("Reader lost caller transaction"); }
+	$loaded = load_numbers();
+	if (count($loaded) !== 3 || $loaded[0]->Number !== "A" || count($loaded[0]->Items) !== 2 ||
+		$loaded[0]->Items[0]->Description !== "Paper" || $loaded[0]->Items[0]->Quantity !== 1.0) {
+		throw new Exception("Repeated occurrence or failed cursor recovery");
+	}
+	$db->begin_transaction();
+	$db->query("INSERT INTO Invoices VALUES (4294967295,'',NULL)");
+	$db->query("INSERT INTO InvoiceItems VALUES (4294967295,4294967295,'',0.1)");
+	$amount = 0.1;
+	$amounts vector<float> = [$amount];
+	$bound = query { Invoices.{Id WHERE Items.Quantity=$amount} };
+	if (count($bound) !== 1 || $bound[0]->Id !== 4294967295) { throw new Exception("Bound double comparison"); }
+	$page = query { Invoices.{Number,IssueDate,Items.{InvoiceId,Quantity WHERE Quantity IN ($amounts)} WHERE Items.Quantity IN ($amounts)} };
+	if (count($page) !== 1) { throw new Exception("Decimal membership lost invoice"); }
+	if ($page[0]->Id !== 4294967295 || $page[0]->Number !== "" || $page[0]->IssueDate !== null ||
+		count($page[0]->Items) !== 1 || $page[0]->Items[0]->Id !== 4294967295 || (int)$page[0]->Items[0]->InvoiceId !== 4294967295 ||
+		$page[0]->Items[0]->Quantity !== 0.1) { throw new Exception("Unsigned owner, decimal or nullable date"); }
+	$persisted = $page[0];
+	$persisted->Id = 1;
+	$failed = false;
+	try { $persisted->orm_check_id("Invoice"); } catch (Exception $error) { $failed = true; }
+	if (!$failed || !$db->rollback()) { throw new Exception("Lost persisted identity"); }
+	$dates vector<string> = ["2026-01-03"];
+	$dated = query { Invoices.{Id WHERE IssueDate IN ($dates)} };
+	$numbers vector<string> = ["B"];
+	$named = query { Invoices.{Id,Items.Id WHERE Number IN ($numbers)} };
+	$names vector<string> = ["Ink"];
+	$withItem = query { Invoices.{Id WHERE Items.Description IN ($names)} };
+	$owners vector<int> = [1];
+	$items = query { Invoices.{Items.{Id WHERE InvoiceId IN ($owners)} WHERE Id=1} };
+	if (count($dated) !== 1 || $dated[0]->Id !== 2 || count($named) !== 1 || $named[0]->Id !== 2 ||
+		count($withItem) !== 1 || $withItem[0]->Id !== 1 || count($items[0]->Items) !== 2) { throw new Exception("Mapped list types"); }
+	$layout = new mysqli_layout("d");
+	if ($db->open_typed_cursor("SELECT 1,2",$layout) !== false) { throw new Exception("Wrong result width accepted"); }
+	$samples vector<string> = ["-0.0000","99999999999.9999","0.00000000000001","-1.2345","1234567890123456.7890","1e-8",".2","15."];
+	$expected vector<float> = [-0.0,99999999999.9999,0.00000000000001,-1.2345,1234567890123456.7890,0.00000001,0.2,15.0];
+	foreach ($samples as $index => $sample) {
+		$valid mysqli_cursor = $db->open_typed_cursor("SELECT " . openm3_sql_text($sample),$layout);
+		if ($valid->advance() !== 1 || $valid->get_float(0) !== $expected[$index] || !$valid->close()) {
+			throw new Exception("Decimal conversion failed for " . $sample);
+		}
+	}
+	$invalid vector<string> = ["",".","1..2","1x"];
+	foreach ($invalid as $sample) {
+		$cursor mysqli_cursor = $db->open_typed_cursor("SELECT " . openm3_sql_text($sample),$layout);
+		if ($cursor->advance() !== -1 || $cursor->errno === 0) { throw new Exception("Malformed decimal accepted"); }
+		$cursor->close();
+	}
+	if (count(load_numbers()) !== 3) { throw new Exception("Failed conversion prevented reuse"); }
+	return 0;
+}
 if ($args[2] === "--literals") {
 	$first = query { Invoices.{Number WHERE Number='A' OR Number='can''t' LIMIT 0,1} };
 	$second = query { Invoices.{Number WHERE Number='A' OR Number='can''t' LIMIT 1,1} };

@@ -43,6 +43,31 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+    if (argc == 3 && std::string_view(argv[2]) == "--mixed") {
+        InvoiceReader page(db.get(), "Invoices.{Number,DeliveryNote.Text,Items.{Description WHERE Id=? OR Id=?} "
+                           "WHERE (Number LIKE ? OR IssueDate IS NOT NULL) AND Id IN (?) ORDER BY IssueDate DESC LIMIT ? OFFSET ?}");
+        const auto& fields = App::selected::reflect<model::Invoice>();
+        for (int pass = 0; pass < 4; ++pass) {
+            std::vector<Scalar> ids{1,2,3};
+            if (pass == 2) ids.clear();
+            std::vector<Argument> inputs{Scalar(42),Scalar(43),Scalar(std::string("%")),ids,Scalar(pass == 3 ? 0 : 2),Scalar(pass == 1 ? 2 : 0)};
+            auto result = page.run(inputs);
+            assert(result.selected(fields.property_Items) == Membership::filtered);
+            assert(result.selected(fields.property_DeliveryNote) == Membership::complete);
+            for (size_t i = 0; i < result.graph.Invoices.size(); ++i) {
+                auto invoice = result.graph.Invoices.at(i);
+                std::cout << invoice->Id.value() << ' ' << std::string_view(invoice->Number.data(), invoice->Number.size())
+                          << " filtered complete " << (invoice->DeliveryNote ? invoice->DeliveryNote->Id.value() : 0);
+                for (size_t j = 0; j < invoice->Items.size(); ++j) {
+                    auto item = invoice->Items.at(j);
+                    std::cout << ' ' << item->Id.value() << ' ' << std::string_view(item->Description.data(), item->Description.size());
+                }
+                std::cout << '\n';
+            }
+            std::cout << "--\n";
+        }
+        return 0;
+    }
     if (argc == 3) {
         auto result = InvoiceReader(db.get(), "Invoices.{Recipients.Name,DeliveryNote.Text ORDER BY Id DESC}").run();
         assert(result.graph.Invoices.size() == 1000);
