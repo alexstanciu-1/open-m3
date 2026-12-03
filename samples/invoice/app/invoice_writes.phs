@@ -1239,7 +1239,7 @@ class Orm {
 	public const string MERGE = "merge";
 	public const string REPLACE = "replace";
 
-	/** Require creation when saving an item, delivery note or customer. */
+	/** Require a new row when saving the record. */
 	public static function create_only(StoredRecord $item): void
 	{
 		self::set_expected_identity($item, false);
@@ -1263,8 +1263,11 @@ class Orm {
 		else if ($record instanceof AuthoredCustomer) {
 			object_cast($record, AuthoredCustomer::class)->orm_set_expected_identity($existing);
 		}
+		else if ($record instanceof AuthoredInvoice) {
+			object_cast($record, AuthoredInvoice::class)->orm_set_expected_identity($existing);
+		}
 		else {
-			throw new Exception("Explicit write intent requires an item, delivery note or customer");
+			throw new Exception("Explicit write intent requires an invoice, item, delivery note or customer");
 		}
 	}
 
@@ -1448,7 +1451,7 @@ class OrmTransaction {
 					}
 				}
 				foreach ($graph->Invoices as $record) {
-					$record->orm_check_id("App.Invoices.Id");
+					$record->orm_check_write_id("App.Invoices.Id");
 					$id = $record->Id;
 					if ($selection->recipient_scalars && count($record->Recipients) > 0) {
 						if ($customers === null) { $customers = PendingCustomers::begin($tx); }

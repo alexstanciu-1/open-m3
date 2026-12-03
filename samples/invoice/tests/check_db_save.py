@@ -476,7 +476,7 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             query(f"DELETE FROM InvoiceItems WHERE InvoiceId={root}")
             query(f"DELETE FROM Invoices WHERE Id={root}")
         print("Verified selected create-only and update-only items, rollback, null Id and same-object retry.")
-        for mode, count in [("commit", 2), ("retry", 500)]:
+        for mode, count in [("commit", 2), ("retry", 500), ("intent-commit", 2), ("intent-retry", 2)]:
             root, = query("INSERT INTO Invoices (Number,CustomerName) VALUES ('Root original','Existing') RETURNING Id")
             edit, sibling = query(f"INSERT INTO InvoiceItems (InvoiceId,Description,Quantity) VALUES "
                                   f"({root},'Edit',2),({root},'Sibling',3) RETURNING Id")
@@ -485,6 +485,10 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             invalid = subprocess.run([*args, "excluded"], cwd=work, capture_output=True, text=True)
             assert invalid.returncode and "Missing App.Invoices.CustomerName" in invalid.stdout, invalid
             assert invoice_rows() == before
+            if mode == "intent-commit":
+                conflict = subprocess.run([*args, "intent-conflict"], cwd=work, capture_output=True, text=True)
+                assert conflict.returncode and "Create-only requires a missing Id at App.Invoices.Id" in conflict.stdout, conflict
+                assert invoice_rows() == before
             new, extra, *children = subprocess.check_output([*args, mode], cwd=work, text=True).splitlines()
             assert new != root and len(set(children + [extra])) == count + 1 and len(children) == count
             assert query("SELECT Id,CustomerName,TaxRate,CustomerId FROM Invoices WHERE Number='Root created'") == [
@@ -498,7 +502,7 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             assert query(f"SELECT COUNT(*) FROM InvoiceRecipients WHERE InvoiceId={new}") == ["0"]
             query(f"DELETE FROM InvoiceItems WHERE InvoiceId IN ({root},{new})")
             query(f"DELETE FROM Invoices WHERE Id IN ({root},{new})")
-        print("Verified selected new and existing roots, all item owners, rollback before ID publication and same-object retry.")
+        print("Verified mixed merge and explicit root intents, all item owners, omitted siblings, rollback and same-object retry.")
         first, other = query("INSERT INTO Invoices (Number,CustomerName) VALUES "
                              "('Keep number','First'),('Other number','Other') RETURNING Id")
         query(f"INSERT INTO InvoiceDeliveryNotes VALUES ({first},'Original'),({other},'Other note')")

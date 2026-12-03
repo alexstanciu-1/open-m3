@@ -472,7 +472,9 @@ function save_selected_roots(mysqli $db, int $id, int $item_id, string $mode): v
 {
 	$app = new AuthoredApp();
 	$existing = new AuthoredInvoice();
-	$existing->Id = $id;
+	if ($mode !== "intent-retry") {
+		$existing->Id = $id;
+	}
 	$existing->set_Number("Root edited");
 	$edit = new AuthoredInvoiceItem();
 	$edit->Id = $item_id;
@@ -482,6 +484,13 @@ function save_selected_roots(mysqli $db, int $id, int $item_id, string $mode): v
 	$extra->Quantity = 4.0;
 	$existing->Items = [$edit, $extra];
 	$new = new AuthoredInvoice();
+	if (str_starts_with($mode, "intent-")) {
+		Orm::create_only($new);
+		Orm::update_only($existing);
+	}
+	if ($mode === "intent-conflict") {
+		$new->Id = $id;
+	}
 	$new->Number = "Root created";
 	$new->CustomerName = "Selected root";
 	$new->TaxRate = 9.0;
@@ -502,14 +511,21 @@ function save_selected_roots(mysqli $db, int $id, int $item_id, string $mode): v
 		Orm::db_save($db, $app, Orm::MERGE, $selectors->number_items);
 		return;
 	}
-	if ($mode === "retry")
+	if ($mode === "retry" || $mode === "intent-retry")
 	{
-		try {
-			Orm::db_save($db, $app, Orm::MERGE, $selectors->invoice_items);
-			throw new Exception("Expected missing final item quantity");
+		$expected = $mode === "retry" ? "Missing App.Invoices.Items.Quantity" : "Missing App.Invoices.Id";
+		try
+		{
+			q_transaction($db, function(OrmTransaction $tx) use ($app, $selectors, $id): void {
+				$prior = new AppData();
+				$prior->set_invoice_number($id, "Should roll back");
+				$tx->db_save($prior);
+				$tx->db_save($app, Orm::MERGE, $selectors->invoice_items);
+			});
+			throw new Exception("Expected selected graph validation failure");
 		}
 		catch (Exception $error) {
-			if ($error->get_message() !== "Missing App.Invoices.Items.Quantity") { throw $error; }
+			if ($error->get_message() !== $expected) { throw $error; }
 		}
 		if ($new->Id !== null || $extra->Id !== null) { throw new Exception("Published rolled-back identity"); }
 		foreach ($new->Items as $line) {
@@ -520,8 +536,13 @@ function save_selected_roots(mysqli $db, int $id, int $item_id, string $mode): v
 			. " - (SELECT COUNT(*) FROM Invoices WHERE Number='Root created')"
 			. " - (SELECT COUNT(*) FROM InvoiceItems WHERE Description='Existing addition' OR Description LIKE 'Root item %')");
 		if ((int)$rows->fetch_row()[0] !== 2) { throw new Exception("Selected graph failed to roll back"); }
-		$last = $new->Items[$count - 1];
-		$last->Quantity = 1.0;
+		if ($mode === "intent-retry") {
+			$existing->Id = $id;
+		}
+		else {
+			$last = $new->Items[$count - 1];
+			$last->Quantity = 1.0;
+		}
 	}
 	Orm::db_save($db, $app, Orm::MERGE, $selectors->invoice_items);
 	echo (string)$new->Id, "\n", (string)$extra->Id, "\n";
