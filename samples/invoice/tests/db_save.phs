@@ -846,6 +846,42 @@ function selected_customer_save(mysqli $db, int $owner, int $sibling, int $targe
 	Orm::db_save($db, $app, Orm::MERGE, $selectors->customer_id);
 }
 
+/** Force the final note write to fail, then reuse the same invoice and customer objects. */
+function reassign_shared_new_customer(mysqli $db, int $first_id, int $second_id, bool $retry): void
+{
+	$app = new AuthoredApp();
+	$customer = new AuthoredCustomer();
+	$customer->Name = "Shared reassignment $first_id";
+	foreach ([$first_id, $second_id] as $id) {
+		$invoice = new AuthoredInvoice();
+		$invoice->Id = $id;
+		$invoice->set_Customer($customer);
+		$app->Invoices[] = $invoice;
+	}
+	$note = new AuthoredDeliveryNote();
+	$note->set_Text("reject-shared-customer-note");
+	$app->Invoices[1]->set_DeliveryNote($note);
+	try {
+		Orm::db_save($db, $app);
+		throw new Exception("Expected note constraint failure");
+	}
+	catch (Exception $error) {
+		if (!str_contains($error->get_message(), "reject_shared_note")) { throw $error; }
+	}
+	if ($customer->Id !== null) { throw new Exception("Published rolled-back customer Id"); }
+	if ($retry) {
+		$note->set_Text("Retried shared reassignment");
+		Orm::db_save($db, $app);
+		if ($customer->Id === null) { throw new Exception("Missing committed customer Id"); }
+	}
+	echo (string)($customer->Id ?? 0), "\n";
+	$stats mysqli_result = $db->query("SHOW SESSION STATUS WHERE Variable_name IN ('Com_insert','Com_update','Com_commit','Com_rollback')");
+	for ($i = 0; $i < $stats->num_rows; $i += 1) {
+		$row = $stats->fetch_row();
+		echo (string)$row[0], " ", (string)$row[1], "\n";
+	}
+}
+
 /** Save two new invoices sharing one customer, with an optional failing delivery note. */
 function shared_customer_save(mysqli $db, string $scenario): void
 {
@@ -1025,6 +1061,10 @@ try {
 	}
 	if (count($args) === 7 && $args[2] === "--recipient-email") {
 		save_recipient_email($db, (int)$args[3], (int)$args[4], (int)$args[5], $args[6] === "missing");
+		return 0;
+	}
+	if (count($args) === 6 && $args[2] === "--shared-reassignment") {
+		reassign_shared_new_customer($db, (int)$args[3], (int)$args[4], $args[5] === "retry");
 		return 0;
 	}
 	if (count($args) === 7 && $args[2] === "--customer-target") {

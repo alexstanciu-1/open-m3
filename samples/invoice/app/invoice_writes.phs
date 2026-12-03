@@ -199,6 +199,7 @@ class PendingCustomers
 	private hash<bool,int> $roots;
 	private hash<bool,int> $references;
 	private hash<int,int> $new_links;
+	private hash<int,int> $reassignments;
 	private hash<int,int> $existing_links;
 	private hash<bool,int> $lock_ids;
 	private hash<bool,int> $root_ids;
@@ -280,6 +281,27 @@ class PendingCustomers
 			return;
 		}
 
+		$slot = $this->claim_new($customer);
+		if ($invoice_slot === 0) {
+			$this->roots[$slot] = true;
+		}
+		else {
+			$this->references[$slot] = true;
+			$this->new_links[$invoice_slot] = $slot;
+		}
+	}
+
+	/** Record a locked invoice whose new customer will receive its identity later in this save. */
+	public function reassign_new(int $invoice_id, AuthoredCustomer $customer): void
+	{
+		$slot = $this->claim_new($customer);
+		$this->references[$slot] = true;
+		$this->reassignments[$invoice_id] = $slot;
+	}
+
+	/** Share one insert slot across every occurrence of the same unsaved object. */
+	private function claim_new(AuthoredCustomer $customer): int
+	{
 		$slot = count($this->records);
 		if ($customer->orm_claim_insert()) {
 			$this->records[] = $customer;
@@ -297,13 +319,7 @@ class PendingCustomers
 				throw new Exception("Customer already pending in another save");
 			}
 		}
-		if ($invoice_slot === 0) {
-			$this->roots[$slot] = true;
-		}
-		else {
-			$this->references[$slot] = true;
-			$this->new_links[$invoice_slot] = $slot;
-		}
+		return $slot;
 	}
 
 	/** Check existing references before a new customer can acquire a stale supplied ID. */
@@ -403,6 +419,25 @@ class PendingCustomers
 				$batch->values = [];
 			}
 		}
+		if (count($this->reassignments) > 0) {
+			$this->write_reassignments($statements->db(), $model);
+		}
+	}
+
+	/** Bind generated identities to the locked invoices in bounded CASE updates. */
+	private function write_reassignments(mysqli $db, InvoiceWriteModel $model): void
+	{
+		$column = $model->customer_reference->reference_column;
+		$update = new ScalarColumnUpdate();
+		foreach ($this->reassignments as $invoice_id => $slot)
+		{
+			$key = (string)$invoice_id;
+			$update->cases[] = "WHEN $key THEN ?";
+			$update->pairs[] = $key;
+			$update->values[] = (string)$this->ids[$slot];
+			if (count($update->pairs) === 500) { $update->flush($db, $model->invoice, $column); }
+		}
+		if (count($update->pairs) > 0) { $update->flush($db, $model->invoice, $column); }
 	}
 
 	public function has_links(): bool
@@ -712,7 +747,8 @@ function reconcile_recipients(mysqli $db, WriterOccurrence $relation, hash<Recip
 
 /** Merge supplied fields and reconcile the requested collection memberships. */
 function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice> $records, AppData $edits,
-	bool $replace_items, bool $replace_recipients, InvoiceSaveSelection $selection, hash<int,int> &$expected_customers): void
+	bool $replace_items, bool $replace_recipients, InvoiceSaveSelection $selection, hash<int,int> &$expected_customers,
+	DatabaseTransaction $tx, ?PendingCustomers &$customers): void
 {
 	$db = $statements->db();
 	$model = InvoiceWriteModel::get();
@@ -750,18 +786,25 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 		}
 		if ($selection->customer_id && $record->orm_has("Customer"))
 		{
-			$value ?string = null;
-			if ($customer !== null)
-			{
-				$target = $customer->Id;
-				if ($target === null || $target < 1 || $target > OrmIdentity::MAX_ID) {
-					throw new Exception("Expected an existing Id at " . $model->customer_reference->path . "." . $model->customer_reference->identity);
-				}
-				$key int = $target;
-				$customer_ids[$key] = true;
-				$value = (string)$key;
+			if ($customer !== null && $customer->Id === null && $selection->unrestricted) {
+				if ($customers === null) { $customers = PendingCustomers::begin($tx); }
+				$customers->reassign_new($id, $customer);
 			}
-			$supplied_fields["Customer"] = new ItemFieldValue($value);
+			else
+			{
+				$value ?string = null;
+				if ($customer !== null)
+				{
+					$target = $customer->Id;
+					if ($target === null || $target < 1 || $target > OrmIdentity::MAX_ID) {
+						throw new Exception("Expected an existing Id at " . $model->customer_reference->path . "." . $model->customer_reference->identity);
+					}
+					$key int = $target;
+					$customer_ids[$key] = true;
+					$value = (string)$key;
+				}
+				$supplied_fields["Customer"] = new ItemFieldValue($value);
+			}
 		}
 		foreach ($supplied_fields as $field => $entry) {
 			if (!hash_contains($groups, $field)) { $groups[$field] = new ScalarColumnUpdate(); }
@@ -1242,13 +1285,13 @@ class OrmTransaction {
 				$batch_records[] = $record;
 				if (count($batch_records) === 500) {
 					merge_invoice_batch($statements, $batch_records, $merge, $replace_items, $replace_recipients,
-						$selection, $expected_customers);
+						$selection, $expected_customers, $tx, $customers);
 					$batch_records = [];
 				}
 			}
 			if (count($batch_records) > 0) {
 				merge_invoice_batch($statements, $batch_records, $merge, $replace_items, $replace_recipients,
-					$selection, $expected_customers);
+					$selection, $expected_customers, $tx, $customers);
 			}
 			if ($customers !== null) {
 				$customers->write($statements, $invoices, $merge, $data);

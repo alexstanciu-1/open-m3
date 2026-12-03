@@ -797,6 +797,36 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             assert query(item_sql) == items[:1]
             print(f"Verified independent membership modes, isolation, zero-write replay and rollback on {junction}.")
 
+            query(f"UPDATE {invoices} SET {reference}={other} WHERE Id={first}")
+            parent_rows = f"SELECT Id,{reference} FROM {invoices} ORDER BY Id"
+            prior_parents = query(parent_rows)
+            prior_customers = query(f"SELECT * FROM {customers} ORDER BY Id")
+            notes = "InvoiceDeliveryNotes" if invoices == "Invoices" else "Dispatch"
+            note_rows = f"SELECT Id,Text FROM {notes} ORDER BY Id"
+            prior_notes = query(note_rows)
+            for mode in ("fail", "retry"):
+                output = subprocess.check_output([work / "native/program", socket, "--shared-reassignment",
+                                                  str(first), str(second), mode], text=True).splitlines()
+                generated = int(output[0])
+                counts = dict(line.split() for line in output[1:])
+                # Each attempt inserts the customer, updates both invoices, then attempts the note INSERT.
+                attempts = 1 if mode == "fail" else 2
+                assert counts == {"Com_insert": str(2 * attempts), "Com_update": str(attempts),
+                                  "Com_commit": str(attempts - 1), "Com_rollback": "1"}, counts
+                if mode == "fail":
+                    assert generated == 0
+                    assert query(parent_rows) == prior_parents and query(note_rows) == prior_notes
+                    assert query(f"SELECT * FROM {customers} ORDER BY Id") == prior_customers
+                else:
+                    assert generated > 0
+                    assert query(f"SELECT Id FROM {customers} WHERE Name='Shared reassignment {first}'") == [str(generated)]
+                    assert query(f"SELECT * FROM {customers} WHERE Id<>{generated} ORDER BY Id") == prior_customers
+                    assert query(parent_rows) == [
+                        f"{owner}\t{generated}" if int(owner) in (first, second) else f"{owner}\t{target}"
+                        for owner, target in (line.split("\t") for line in prior_parents)]
+                    assert query(f"SELECT Text FROM {notes} WHERE Id={second}") == ["Retried shared reassignment"]
+            print(f"Verified one shared customer insert, one batched {reference} update and same-object retry.")
+
         query("ALTER TABLE InvoiceDeliveryNotes ADD CONSTRAINT reject_shared_note "
               "CHECK (Text <> 'reject-shared-customer-note')")
         before_shared = invoice_rows()
