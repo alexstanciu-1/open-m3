@@ -847,15 +847,20 @@ function selected_customer_save(mysqli $db, int $owner, int $sibling, int $targe
 }
 
 /** Force the final note write to fail, then reuse the same invoice and customer objects. */
-function reassign_shared_new_customer(mysqli $db, int $first_id, int $second_id, bool $retry): void
+function share_new_customer(mysqli $db, int $first_id, int $second_id, bool $retry, bool $recipient): void
 {
 	$app = new AuthoredApp();
 	$customer = new AuthoredCustomer();
-	$customer->Name = "Shared reassignment $first_id";
+	$customer->Name = $recipient ? "Shared recipient $first_id" : "Shared reassignment $first_id";
 	foreach ([$first_id, $second_id] as $id) {
 		$invoice = new AuthoredInvoice();
 		$invoice->Id = $id;
-		$invoice->set_Customer($customer);
+		if ($recipient) {
+			$invoice->Recipients[] = $customer;
+		}
+		else {
+			$invoice->set_Customer($customer);
+		}
 		$app->Invoices[] = $invoice;
 	}
 	$note = new AuthoredDeliveryNote();
@@ -870,7 +875,7 @@ function reassign_shared_new_customer(mysqli $db, int $first_id, int $second_id,
 	}
 	if ($customer->Id !== null) { throw new Exception("Published rolled-back customer Id"); }
 	if ($retry) {
-		$note->set_Text("Retried shared reassignment");
+		$note->set_Text($recipient ? "Retried shared recipient" : "Retried shared reassignment");
 		Orm::db_save($db, $app);
 		if ($customer->Id === null) { throw new Exception("Missing committed customer Id"); }
 	}
@@ -1063,8 +1068,8 @@ try {
 		save_recipient_email($db, (int)$args[3], (int)$args[4], (int)$args[5], $args[6] === "missing");
 		return 0;
 	}
-	if (count($args) === 6 && $args[2] === "--shared-reassignment") {
-		reassign_shared_new_customer($db, (int)$args[3], (int)$args[4], $args[5] === "retry");
+	if (count($args) === 6 && ($args[2] === "--shared-reassignment" || $args[2] === "--shared-recipient")) {
+		share_new_customer($db, (int)$args[3], (int)$args[4], $args[5] === "retry", $args[2] === "--shared-recipient");
 		return 0;
 	}
 	if (count($args) === 7 && $args[2] === "--customer-target") {

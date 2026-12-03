@@ -827,6 +827,34 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
                     assert query(f"SELECT Text FROM {notes} WHERE Id={second}") == ["Retried shared reassignment"]
             print(f"Verified one shared customer insert, one batched {reference} update and same-object retry.")
 
+            # Give both invoices an existing link so omission during merge is observable.
+            query(f"INSERT INTO {junction} (InvoiceId,CustomerId) VALUES ({first},{other})")
+            prior_links = set(query(links))
+            prior_parents = query(parent_rows)
+            prior_customers = query(f"SELECT * FROM {customers} ORDER BY Id")
+            prior_notes = query(note_rows)
+            for mode in ("fail", "retry"):
+                output = subprocess.check_output([work / "native/program", socket, "--shared-recipient",
+                                                  str(first), str(second), mode], text=True).splitlines()
+                generated = int(output[0])
+                counts = dict(line.split() for line in output[1:])
+                attempts = 1 if mode == "fail" else 2
+                # One customer INSERT, one junction INSERT for both owners, one final note INSERT per attempt.
+                assert counts == {"Com_insert": str(3 * attempts), "Com_update": "0",
+                                  "Com_commit": str(attempts - 1), "Com_rollback": "1"}, counts
+                assert query(parent_rows) == prior_parents
+                if mode == "fail":
+                    assert generated == 0 and query(note_rows) == prior_notes
+                    assert query(f"SELECT * FROM {customers} ORDER BY Id") == prior_customers
+                    assert set(query(links)) == prior_links
+                else:
+                    assert generated > 0
+                    assert query(f"SELECT Id FROM {customers} WHERE Name='Shared recipient {first}'") == [str(generated)]
+                    assert query(f"SELECT * FROM {customers} WHERE Id<>{generated} ORDER BY Id") == prior_customers
+                    assert set(query(links)) == prior_links | {f"{first}\t{generated}", f"{second}\t{generated}"}
+                    assert query(f"SELECT Text FROM {notes} WHERE Id={second}") == ["Retried shared recipient"]
+            print(f"Verified one shared customer insert, one two-row {junction} insert and same-object retry.")
+
         query("ALTER TABLE InvoiceDeliveryNotes ADD CONSTRAINT reject_shared_note "
               "CHECK (Text <> 'reject-shared-customer-note')")
         before_shared = invoice_rows()

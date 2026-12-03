@@ -140,6 +140,7 @@ class InvoiceWriteModel {
 	public WriterOccurrence $customer_reference;
 	public CustomerResolvedScalars $reference_scalars;
 	public WriterOccurrence $recipients;
+	public CustomerResolvedScalars $recipient_scalars;
 	public DeliveryNoteResolvedScalars $note_scalars;
 	public WriterOccurrence $note;
 	public vector<string> $invoice_columns;
@@ -161,6 +162,7 @@ class InvoiceWriteModel {
 		$this->customer_reference = writer_occurrence("App.Invoices.Customer");
 		$this->reference_scalars = new CustomerResolvedScalars($this->customer_reference);
 		$this->recipients = writer_occurrence("App.Invoices.Recipients");
+		$this->recipient_scalars = new CustomerResolvedScalars($this->recipients);
 		$this->note = writer_occurrence("App.Invoices.DeliveryNote");
 		$this->note_scalars = new DeliveryNoteResolvedScalars($this->note);
 	}

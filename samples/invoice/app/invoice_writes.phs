@@ -190,6 +190,11 @@ class CustomerColumnMerge {
 	public hash<ItemFieldValue,int> $rows;
 }
 
+/** Invoice membership edits waiting for the same generated customer identity. */
+class PendingRecipientLinks {
+	public hash<InvoiceRecipientEdit,int> $owners;
+}
+
 /** Customer object slots and reference bindings private to one graph save. */
 class PendingCustomers
 {
@@ -200,6 +205,7 @@ class PendingCustomers
 	private hash<bool,int> $references;
 	private hash<int,int> $new_links;
 	private hash<int,int> $reassignments;
+	private hash<PendingRecipientLinks,int> $recipient_links;
 	private hash<int,int> $existing_links;
 	private hash<bool,int> $lock_ids;
 	private hash<bool,int> $root_ids;
@@ -299,6 +305,17 @@ class PendingCustomers
 		$this->reassignments[$invoice_id] = $slot;
 	}
 
+	/** Attach a generated target to each invoice's existing merge edit once its Id is known. */
+	public function link_new(AuthoredCustomer $customer, InvoiceRecipientEdit $edit): void
+	{
+		$slot = $this->claim_new($customer);
+		if (!hash_contains($this->recipient_links, $slot)) {
+			$this->recipient_links[$slot] = new PendingRecipientLinks();
+		}
+		$links = $this->recipient_links[$slot];
+		$links->owners[$edit->invoice_id] = $edit;
+	}
+
 	/** Share one insert slot across every occurrence of the same unsaved object. */
 	private function claim_new(AuthoredCustomer $customer): int
 	{
@@ -377,16 +394,14 @@ class PendingCustomers
 			$fields = new CustomerWriteFields();
 			$fields->copy_fields($customer);
 			$batch->values[] = null;
-			if (hash_contains($this->references, $slot))
-			{
-				$fields->bind_fields($model->reference_scalars, $batch);
-				if (hash_contains($this->roots, $slot)) {
-					$validation = new InvoiceInsertBatch($model->customers->table, $columns);
-					$fields->bind_fields($model->customer_scalars, $validation);
-				}
-			}
-			else {
-				$fields->bind_fields($model->customer_scalars, $batch);
+			$routes vector<CustomerResolvedScalars> = [];
+			if (hash_contains($this->references, $slot)) { $routes[] = $model->reference_scalars; }
+			if (hash_contains($this->roots, $slot)) { $routes[] = $model->customer_scalars; }
+			if (hash_contains($this->recipient_links, $slot)) { $routes[] = $model->recipient_scalars; }
+			$fields->bind_fields($routes[0], $batch);
+			for ($route = 1; $route < count($routes); $route += 1) {
+				$validation = new InvoiceInsertBatch($model->customers->table, $columns);
+				$fields->bind_fields($routes[$route], $validation);
 			}
 			$slot += 1;
 			$rows += 1;
@@ -417,6 +432,12 @@ class PendingCustomers
 				}
 				$rows = 0;
 				$batch->values = [];
+			}
+		}
+		foreach ($this->recipient_links as $customer_slot => $links) {
+			$generated_id = $this->ids[$customer_slot];
+			foreach ($links->owners as $edit) {
+				$edit->add[] = $generated_id;
 			}
 		}
 		if (count($this->reassignments) > 0) {
@@ -861,10 +882,16 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 		}
 		if (!$selection->recipients_id) { continue; }
 		$recipients vector<int> = [];
-		foreach ($record->Recipients as $customer) {
+		$new_recipients vector<AuthoredCustomer> = [];
+		foreach ($record->Recipients as $customer)
+		{
 			$customer->orm_check_id("App.Invoices.Recipients.Id");
 			$customer_id = $customer->Id;
-			if ($customer_id === null) { throw new Exception("Missing App.Invoices.Recipients.Id"); }
+			if ($customer_id === null) {
+				if (!$selection->unrestricted || $replace_recipients) { throw new Exception("Missing App.Invoices.Recipients.Id"); }
+				$new_recipients[] = $customer;
+				continue;
+			}
 			$recipients[] = $customer_id;
 		}
 		if ($replace_recipients)
@@ -886,8 +913,14 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 				$membership[$id] = $intent;
 			}
 		}
-		else if (count($recipients) > 0) {
-			$edits->RecipientEdits[] = new InvoiceRecipientEdit($id, [], $recipients);
+		else if (count($record->Recipients) > 0)
+		{
+			$edit = new InvoiceRecipientEdit($id, [], $recipients);
+			foreach ($new_recipients as $customer) {
+				if ($customers === null) { $customers = PendingCustomers::begin($tx); }
+				$customers->link_new($customer, $edit);
+			}
+			$edits->RecipientEdits[] = $edit;
 		}
 	}
 	reconcile_recipients($db, $model->recipients, $membership, $edits);
