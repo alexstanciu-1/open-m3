@@ -31,39 +31,34 @@ def execution_members(name, models, qualified):
     targets = {target for relations in owners.values() for _, _, target, _ in relations}
     for target in sorted(targets - {name}):
         code.append(f"  private ?OpenM3Read_{target} $map_{target};")
-    for text in (False, True):
-        code.extend(row_consumer(name, qualified, owners, text))
+    code.extend(row_consumer(name, qualified, owners))
     return code
 
 
-def row_consumer(name, qualified, owners, text):
-    """Emit the same attachment operations for typed cursors and text-protocol rows."""
-    suffix = "_text" if text else ""
-    row_type = "dynamic" if text else "mysqli_cursor"
-    owner_id = "(int)$row[$step->owner]" if text else "$row->get_int($step->owner)"
-    missing = "is_null($row[$action->offset])" if text else "$row->is_null($action->offset)"
-    code = [f"  private function owner{suffix}(int $index, OpenM3GraphStep $step, {row_type} $row): {qualified[name]} {{",
-             f"    if ($index !== 0) {{ return $this->objects[{owner_id}]; }}",
-             f"    $owner = $this->load{suffix}($row, 0, $step->layout);", "    $this->roots[] = $owner;",
+def row_consumer(name, qualified, owners):
+    """Emit attachment operations for typed cursor rows."""
+    code = [f"  private function owner(int $index, OpenM3GraphStep $step, mysqli_cursor $row): {qualified[name]} {{",
+             "    if ($index !== 0) { return $this->objects[$row->get_int($step->owner)]; }",
+             "    $owner = $this->load($row, 0, $step->layout);", "    $this->roots[] = $owner;",
              "    return $owner;", "  }"]
-    code.append(f"  public override function consume{suffix}(int $index, OpenM3GraphStep $step, {row_type} $row): void {{")
+    code.append("  public override function consume(int $index, OpenM3GraphStep $step, mysqli_cursor $row): void {")
     for parent, relations in owners.items():
         if parent == name or not any(many for _, _, _, many in relations):
             continue
         code += [f'    if ($step->producer > 0 && $step->owner_model === "{parent}") {{',
                  f"      $map = $this->map_{parent};",
                  '      if ($map === null) { throw new Exception("Missing collection owner map"); }',
-                 f"      $this->apply_{parent}{suffix}($map->objects[{owner_id}], $step->actions, $step, $row);",
+                 f"      $this->apply_{parent}($map->objects[$row->get_int($step->owner)], $step->actions, $step, $row);",
                  "      return;", "    }"]
-    code.append(f"    $owner = $this->owner{suffix}($index, $step, $row);")
+    code.append("    $owner = $this->owner($index, $step, $row);")
     if owners[name]:
-        code.append(f"    $this->apply_{name}{suffix}($owner, $step->actions, $step, $row);")
+        code.append(f"    $this->apply_{name}($owner, $step->actions, $step, $row);")
     code.append("  }")
     for parent, relations in owners.items():
         if not relations:
             continue
-        code += [f"  private function apply_{parent}{suffix}({qualified[parent]} $owner, const vector<OpenM3GraphAction> &$actions,"
-                 f" OpenM3GraphStep $step, {row_type} $row): void {{",
+        code += [f"  private function apply_{parent}({qualified[parent]} $owner, const vector<OpenM3GraphAction> &$actions,"
+                 " OpenM3GraphStep $step, mysqli_cursor $row): void {",
                  "    foreach ($actions as $action) {", "      switch ($action->edge) {"]
         for slot, prop, target, many in relations:
             code.append(f"      case {slot}:")
@@ -73,14 +68,14 @@ def row_consumer(name, qualified, owners, text):
                          f'          $owner->orm_load_relation("{prop}", $state);', "          break;", "        }"]
             else:
                 code += [f'        $owner->orm_load_relation("{prop}", $action->filtered ? "filtered" : "complete");',
-                         f"        if ({missing}) {{ $owner->{prop} = null; break; }}"]
+                         f"        if ($row->is_null($action->offset)) {{ $owner->{prop} = null; break; }}"]
             lines, reader = map_for(name, target, "        ")
             code.extend(lines)
-            load = f"{reader}->load{suffix}($row, $action->offset, $action->layout)"
+            load = f"{reader}->load($row, $action->offset, $action->layout)"
             dest = f"$owner->{prop}" + ("[]" if many else "")
             if many and owners[target]:
                 code += [f"        $child_{prop} = {load};", f"        {dest} = $child_{prop};",
-                         f"        $this->apply_{target}{suffix}($child_{prop}, $step->references, $step, $row);"]
+                         f"        $this->apply_{target}($child_{prop}, $step->references, $step, $row);"]
             else:
                 code.append(f"        {dest} = {load};")
             code.append("        break;")
@@ -110,31 +105,26 @@ def graph_models(models, identities):
                 '  public function __construct() {', '    $this->objects->reserve(16);', '  }']
         if name in roots:
             code.extend(execution_members(name, by_type, qualified_types))
-        for text in (False, True):
-            method = "load_text" if text else "load"
-            row_type = "dynamic" if text else "mysqli_cursor"
-            read_id = "(int)$row[$offset]" if text else "$row->get_int($offset)"
-            missing = "is_null($row[$column])" if text else "$row->is_null($column)"
-            code += [
-                     f'  public function {method}({row_type} $row, int $offset, OpenM3GraphLayout $layout): {qualified} {{',
-                     f'    $id = {read_id};',
-                     '    $object = hash_get_or_null($this->objects, $id);',
-                     '    if ($object === null) {',
-                     f'      $object = new {qualified}();',
-                     f'      $object->{identity} = $id;',
-                     '      $object->orm_remember_id();',
-                     '      $this->objects[$id] = $object;',
-                     '    }',
-                     '    foreach ($layout->slots as $i => $slot) {', '      $column = $offset + $i + 1;', f'      $missing = {missing};',
-                     '      if ($slot < 0) {', '        $slot = -1 - $slot;',
-                     '        if ($missing) { throw new Exception("SQL NULL for required graph field"); }', '      }', '      switch ($slot) {']
-            for slot, key, kind, required in fields:
-                code.append(f'      case {slot}:')
-                cast = "(uint32)" if model["properties"][key]["type"] == "uint32" and required else ""
-                null = f'throw new Exception("SQL NULL for {name}.{key}");' if required else f'$object->{key} = null;'
-                read = f"({kind})$row[$column]" if text else f"$row->get_{kind}($column)"
-                code += [f'        if ($missing) {{ {null} }}',
-                         f'        else {{ $object->{key} = {cast}{read}; }}', '        break;']
-            code += ['      default: throw new Exception("Invalid graph field slot");', '      }', '    }', '    return $object;', '  }']
+        code += [
+            f'  public function load(mysqli_cursor $row, int $offset, OpenM3GraphLayout $layout): {qualified} {{',
+            '    $id = $row->get_int($offset);',
+            '    $object = hash_get_or_null($this->objects, $id);',
+            '    if ($object === null) {',
+            f'      $object = new {qualified}();',
+            f'      $object->{identity} = $id;',
+            '      $object->orm_remember_id();',
+            '      $this->objects[$id] = $object;',
+            '    }',
+            '    foreach ($layout->slots as $i => $slot) {', '      $column = $offset + $i + 1;', '      $missing = $row->is_null($column);',
+            '      if ($slot < 0) {', '        $slot = -1 - $slot;',
+            '        if ($missing) { throw new Exception("SQL NULL for required graph field"); }', '      }', '      switch ($slot) {']
+        for slot, key, kind, required in fields:
+            code.append(f'      case {slot}:')
+            cast = "(uint32)" if model["properties"][key]["type"] == "uint32" and required else ""
+            null = f'throw new Exception("SQL NULL for {name}.{key}");' if required else f'$object->{key} = null;'
+            read = f"$row->get_{kind}($column)"
+            code += [f'        if ($missing) {{ {null} }}',
+                     f'        else {{ $object->{key} = {cast}{read}; }}', '        break;']
+        code += ['      default: throw new Exception("Invalid graph field slot");', '      }', '    }', '    return $object;', '  }']
         code.append("}")
         yield f"{name}.graph.phs", "\n".join(code) + "\n"

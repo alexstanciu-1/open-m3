@@ -3,16 +3,6 @@ abstract class OpenM3GraphExecution {
 	public hash<string,int> $direct_suffixes;
 	public hash<string,int> $direct_prefixes;
 
-	public virtual function consume_text(int $index, OpenM3GraphStep $step, dynamic $row): void
-	{
-		throw new Exception("Missing direct graph decoder");
-	}
-
-	public virtual function consume_root(OpenM3GraphStep $step, dynamic $row): void
-	{
-		$this->consume_text(0, $step, $row);
-	}
-
 	public abstract function consume(int $index, OpenM3GraphStep $step, mysqli_cursor $row): void;
 }
 
@@ -81,6 +71,7 @@ class OpenM3GraphStep
 	public readonly int $owner;
 	public readonly int $producer;
 	public readonly int $join_count;
+	public function<bool(mysqli_stmt,const vector<int>&,int,int,dynamic)> $bind_slice;
 	public readonly string $owner_model;
 	public readonly OpenM3GraphLayout $layout;
 	public readonly vector<OpenM3GraphAction> $actions;
@@ -118,6 +109,19 @@ class OpenM3GraphStep
 			return $session->unbound_cursor($this->prefix . $this->suffix, $this->output);
 		}
 		$sql = $this->prefix;
+		if ($size > 0) {
+			$sql .= "(?" . str_repeat(",?", $size - 1) . ")";
+			$bind = $this->bind_slice;
+			if ($this->types === "" || isset($bind)) {
+				$stmt = $session->statement($sql . $this->suffix);
+				$ok = false;
+				if ($this->types === "") { $ok = $stmt->execute_id_slice($owners, $start, $size, ""); }
+				else { $ok = $bind($stmt, $owners, $start, $size, $values); }
+				if (!$ok) { throw new Exception($stmt->error); }
+				return $session->open_output($stmt, $this->output);
+			}
+		}
+		// Root captures and older handwritten plans use the ordinary scalar binder.
 		$args dynamic = [];
 		$types = str_repeat("i", $size) . $this->types;
 		for ($i = 0; $i < $this->join_count; $i++) { $args[] = $values[$this->captures[$i]]; }
@@ -125,7 +129,6 @@ class OpenM3GraphStep
 			$types = substr($this->types, 0, $this->join_count) . str_repeat("i", $size) . substr($this->types, $this->join_count);
 		}
 		if ($size > 0) {
-			$sql .= "(?" . str_repeat(",?", $size - 1) . ")";
 			for ($i = $start; $i < $start + $size; $i++) { $args[] = $owners[$i]; }
 		}
 		for ($i = $this->join_count; $i < count($this->captures); $i++) { $args[] = $values[$this->captures[$i]]; }
@@ -144,6 +147,12 @@ function openm3_read_batch(OpenM3GraphStep $step, OpenM3QuerySession $session, O
 	dynamic $values, OpenM3GraphOwners $input, ?OpenM3GraphOwners $output, int $start, int $size): void
 {
 	$cursor = $step->cursor($session, $values, $input->ids, $start, $size);
+	openm3_consume_batch($step, $run, $index, $output, $cursor);
+}
+
+function openm3_consume_batch(OpenM3GraphStep $step, OpenM3GraphExecution $run, int $index,
+	?OpenM3GraphOwners $output, mysqli_cursor $cursor): void
+{
 	while (openm3_advance($cursor)) {
 		if ($output !== null) {
 			$id = $cursor->get_int(0);
@@ -171,6 +180,7 @@ class OpenM3GraphPlan
 	/** PROPERTIES */
 	private readonly vector<OpenM3GraphStep> $steps;
 	private readonly vector<int> $producers;
+	private bool $slice_binders_set;
 
 	/** CONSTRUCTOR */
 	/** Decode this shape on its first use. */
@@ -221,6 +231,18 @@ class OpenM3GraphPlan
 	}
 
 	/** METHODS */
+	public function has_slice_binders(): bool
+	{
+		return $this->slice_binders_set;
+	}
+
+	public function set_slice_binder(int $index, function<bool(mysqli_stmt,const vector<int>&,int,int,dynamic)> $bind): void
+	{
+		$step = $this->steps[$index];
+		$step->bind_slice = $bind;
+		$this->slice_binders_set = true;
+	}
+
 	/** Run all steps against the same snapshot with execution-local owner keys. */
 	public function execute(OpenM3GraphExecution $run, dynamic $values, string $direct_root = ""): void
 	{
@@ -247,21 +269,22 @@ class OpenM3GraphPlan
 			foreach ($this->steps as $index => $step) {
 				$output = hash_get_or_null($keys, $index);
 				if ($index === 0 && $direct_root !== "") {
-					$this->read_text($direct_root, $step, $run, $output, 0);
+					openm3_consume_batch($step, $run, 0, $output, $active->direct_cursor($direct_root, $step->output));
 					continue;
 				}
 				if ($index > 0 && $step->direct) {
 					$this->direct_children($step, $run, $keys[$step->producer], $output, $index);
 					continue;
 				}
-				$session = $active->graph_step($step->statement_key);
 				if ($index === 0) {
+					$session = $active->graph_step($step->statement_key);
 					openm3_read_batch($step, $session, $run, $index, $values, $empty, $output, 0, 0);
 				} else {
 					$input = $keys[$step->producer];
 					for ($start = 0; $start < count($input->ids); $start += 500) {
 						$size = count($input->ids) - $start;
 						if ($size > 500) { $size = 500; }
+						$session = $active->graph_step((string)$size . ":" . $step->statement_key);
 						openm3_read_batch($step, $session, $run, $index, $values, $input, $output, $start, $size);
 					}
 				}
@@ -277,6 +300,7 @@ class OpenM3GraphPlan
 	private function direct_children(OpenM3GraphStep $step, OpenM3GraphExecution $run, OpenM3GraphOwners $input,
 		?OpenM3GraphOwners $output, int $index): void
 	{
+		$session = OpenM3Query::active_session();
 		$suffix = $run->direct_suffixes[$index];
 		$prefix = $step->prefix;
 		if ($step->join_count > 0) { $prefix = $run->direct_prefixes[$index]; }
@@ -290,26 +314,8 @@ class OpenM3GraphPlan
 				if ($i > $start) { $owners .= ","; }
 				$owners .= (string)$input->ids[$i];
 			}
-			$this->read_text($prefix . "(" . $owners . ")" . $suffix, $step, $run, $output, $index);
-		}
-	}
-
-	/** Decode text-protocol rows and collect distinct owners for dependent collection steps. */
-	private function read_text(string $sql, OpenM3GraphStep $step, OpenM3GraphExecution $run, ?OpenM3GraphOwners $output, int $index): void
-	{
-		$result = openm3_direct_rows($sql);
-		for ($i = 0; $i < $result->num_rows; $i++) {
-			$row = $result->fetch_row();
-			if ($output !== null) {
-				$id = (int)$row[0];
-				if ($index === 0) { $output->ids[] = $id; }
-				else if (!hash_contains($output->seen, $id)) {
-					$output->seen[$id] = true;
-					$output->ids[] = $id;
-				}
-			}
-			if ($index === 0) { $run->consume_root($step, $row); }
-			else { $run->consume_text($index, $step, $row); }
+			$sql = $prefix . "(" . $owners . ")" . $suffix;
+			openm3_consume_batch($step, $run, $index, $output, $session->direct_cursor($sql, $step->output));
 		}
 	}
 

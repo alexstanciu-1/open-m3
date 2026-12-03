@@ -6,13 +6,19 @@
 |---|---|---|
 | 1 | Lazy identity-map lookup or insert returning the stored shared handle in one probe | A miss calls the factory once. Repeated IDs return the same object and allow additional selected fields to be populated. Verify a Customer shared between two invoice relationships. |
 | 2 | Typed operations by reflected slot and discovery of concrete descendant types | Prepare a polymorphic relationship once and hydrate it without per-row name lookup. See requests 2 and 4 below. |
-| 3 | Execute a cached prepared SELECT with a borrowed slice of integer owner IDs followed by scalar filter captures | Bind owners in `[start, start + count)` to successive placeholders, then bind captures in plan order. Consume inputs synchronously so the same statement can be reused with new IDs. Return statement errors before opening the existing typed output cursor. |
+
+
+Simple C++ `6f41cceb5` delivered borrowed owner-ID slices with trailing scalar values. The graph reader uses a connection-local cached statement for each resident SQL shape and width. Its invoice regression changes the owner IDs and filter values and checks that the full and tail batches reuse both statements. [Graph executor](../modules/query/provider/graph_runtime.phs) · [Invoice regression](../samples/invoice/tests/query/provider/main.phs)
 
 The OpenM3 pin `7fc9accb5` includes typed hash `reserve(expected_entries)`. The hint covers the total live entries and the lookup index. Choosing bounded estimates for filtered collections is now reader work. See the [public API experiment](../samples/invoice/bench/qquery/README.md#published-hash-reservation).
 
 Simple C++ `46a03cdcd` implements explicit whole-field borrows for direct synchronous calls and the `SCPP_EXPLAIN_FIELD_BORROWS` diagnostic. On the invoice reader the existing layout parameter retains a shared handle and the decoder iterates its slot vector in place. Passing the vector field by explicit read-only reference retains the enclosing plan object during the call. See the [reader comparison](../samples/invoice/bench/qquery/README.md#explicit-field-borrowing-and-identity-hash-capacity).
 
 Typed output slots shipped in `36474bbf3`. OpenM3 now uses them for model-returning queries. The [invoice page measurements](../samples/invoice/bench/qquery/README.md#typed-cursor-output-slots) compare both cursor modes on that compiler.
+
+Simple C++ `433ea63a5` also provides a connection-level typed cursor for direct SQL.
+Flat and graph model reads reuse the prepared-path decoders for these results.
+See the [100-invoice comparison](../samples/invoice/bench/qquery/README.md#direct-typed-cursor-on-the-100-invoice-page).
 
 The prepared streaming cursor shipped in `5524a021e`. Connection status is also
 available through `db_transaction_status`; adopting its SQL fallback policy is

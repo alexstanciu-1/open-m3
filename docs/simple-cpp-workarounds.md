@@ -248,8 +248,8 @@ Resolved in the [upstream fix](https://github.com/alexstanciu-1/simplecpp/commit
 At `5524a021e`, calling `$run->consume($index, $this, $row)` inside an
 `OpenM3GraphStep` method fails with “Owning this values for classes are deferred”.
 The consumer needs the live step handle for its relationship layout. In
-`modules/query/provider/graph_runtime.phs`, `openm3_read_batch` accepts the
-step handle explicitly and scopes the cursor to one batch. Retest the direct
+`modules/query/provider/graph_runtime.phs`, `openm3_consume_batch` accepts the
+step handle explicitly and consumes either typed cursor through EOF. Retest the direct
 method call when owning class receivers are supported. The loop may then move
 onto the step while retaining cursor cleanup before rollback.
 

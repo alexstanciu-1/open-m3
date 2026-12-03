@@ -69,7 +69,7 @@ def protocol(provider, app):
         assert parsed["captures"] == [nested.index("$n")]
         body = request("generate", "nested", handle=parsed["handle"], parameters=[dict(name="arg0", capture="n", type="string")],
                        site="nested", return_type=parsed["root_type"], body_flavor="php", result_property="Invoices")["body"]
-        assert "openm3_direct_rows(" in body and "((`Id`, `Number`), (`Id`, (`Number`, `CustomerName`))) NOT IN" in body, body
+        assert "$session->direct_cursor(" in body and "fetch_row" not in body and "((`Id`, `Number`), (`Id`, (`Number`, `CustomerName`))) NOT IN" in body, body
         for i, (projection, token, message) in enumerate([
             ("COUNT(*) AS N, Number", "Number", "Ungrouped result column"),
             ("Number AS Label, LENGTH(Number) AS label", "label", "Duplicate projection alias"),
@@ -108,9 +108,10 @@ def protocol(provider, app):
             body = request("generate", site, handle=parsed["handle"], site=site, return_type=parsed["root_type"],
                            result_property="Invoices", body_flavor="php",
                            parameters=[dict(name="arg0", capture=parameter, type="float64")])["body"]
-            literal = re.search(r"OpenM3GraphPlan::get\(('.*')\)->execute", body)
+            literal = re.search(r"OpenM3GraphPlan::get\(('.*')\);", body)
             assert literal and "new OpenM3GraphStep" not in body and "function(" not in body, body
             steps = json.loads(literal[1][1:-1].replace("\\\\", "\\"))[1]
+            assert "execute_id_slice($ids, $start, $count, 'd', (float)$values[0])" in body, body
             assert [step[8] for step in steps] == ["is", "isi"], steps
             graph_literals.append(literal[1])
         first, second, different = graph_literals

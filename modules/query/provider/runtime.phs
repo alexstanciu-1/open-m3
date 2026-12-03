@@ -17,7 +17,7 @@ class OpenM3QuerySession
 
 	/** METHODS */
 	/** Get the prepared handle for this SQL on the session connection. */
-	private function statement(string $sql): mysqli_stmt
+	public function statement(string $sql): mysqli_stmt
 	{
 		$cached = $this->last_statement;
 		if ($cached === null || $this->last_sql !== $sql) {
@@ -46,7 +46,7 @@ class OpenM3QuerySession
 		return $stmt;
 	}
 
-	/** Retain the last concrete batch width for each graph step on this connection. */
+	/** Cache concrete graph statement shapes on this connection. */
 	public function graph_step(string $key): OpenM3QuerySession
 	{
 		if (!hash_contains($this->graph_steps, $key)) {
@@ -100,7 +100,16 @@ class OpenM3QuerySession
 		return $this->open_output($stmt, $output);
 	}
 
-	private function open_output(mysqli_stmt $stmt, mysqli_layout $output): mysqli_cursor
+	public function direct_cursor(string $sql, mysqli_layout $output): mysqli_cursor
+	{
+		$db = $this->database();
+		$opened = $db->open_typed_cursor($sql, $output);
+		if ($opened === false) { throw new Exception($db->error); }
+		$cursor mysqli_cursor = $opened;
+		return $cursor;
+	}
+
+	public function open_output(mysqli_stmt $stmt, mysqli_layout $output): mysqli_cursor
 	{
 		$opened = $stmt->open_typed_cursor($output);
 		if ($opened === false) { throw new Exception($stmt->error); }
@@ -152,16 +161,6 @@ function openm3_id_membership(string $ids, string $prefix, string $empty_predica
 function openm3_sql_text(string $text): string
 {
 	return "CONVERT(X'" . bin2hex($text) . "' USING utf8mb4)";
-}
-
-/** Execute a compiled SELECT whose syntax requires the text protocol. */
-function openm3_direct_rows(string $sql): mysqli_result
-{
-	$db = OpenM3Query::active_session()->database();
-	$result = $db->query($sql);
-	if ($db->errno !== 0) { throw new Exception($db->error); }
-	$rows mysqli_result = $result;
-	return $rows;
 }
 
 /** Return false only for clean exhaustion. */

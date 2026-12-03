@@ -18,6 +18,11 @@ function compiled_graph(float $price, float $quantity): vector<ReadInvoice>
 	return query { Invoices.{Number, Customer.{Name}, Recipients.{Name, Email}, Items.{* WHERE UnitPrice>$price} WHERE Items.Quantity>$quantity} };
 }
 
+function slice_page(string $label, int $itemFloor, int $offset): vector<ReadInvoice>
+{
+	return query { Invoices.{Id, Items.{Id WHERE Description=$label AND Id>$itemFloor} ORDER BY Id DESC LIMIT 501 OFFSET $offset} };
+}
+
 function second_graph_site(float $minPrice, float $minQuantity): vector<ReadInvoice>
 {
 	return query { Invoices.{
@@ -81,6 +86,23 @@ try {
 	$rejected = $error->get_message() === "SQL NULL for App.Invoices.Number";
 }
 if (!$rejected || jsLookup(7) !== "Seven") { throw new Exception("Expected recovery after NULL invoice number"); }
+$binaryIds vector<int> = [13];
+$binaryPage = query { Invoices.{Number WHERE Id IN ($binaryIds)} };
+if (count($binaryPage) !== 1 || $binaryPage[0]->Number !== $long) { throw new Exception("Direct cursor lost invoice bytes"); }
+$invalidIds vector<int> = [14, 15];
+for ($pass = 0; $pass < 2; $pass++) {
+	$rejected = false;
+	try {
+		if ($pass === 1) {
+			$badGraph = query { Invoices.{Number, Items.{Id} WHERE Id IN ($invalidIds)} };
+		} else {
+			$badFlat = query { Invoices.{Number WHERE Id IN ($invalidIds)} };
+		}
+	} catch (Exception $error) {
+		$rejected = str_contains($error->get_message(), "SQL NULL");
+	}
+	if (!$rejected || jsLookup(7) !== "Seven") { throw new Exception("Expected reusable connection after direct decode failure"); }
+}
 $id = 16;
 $computed = query { Invoices.{Number, LENGTH(Number) AS NumberBytes, CONCAT(Number, '-', CustomerName) AS Label WHERE Id=$id} };
 if (!$computed->next() || $computed->integer($computed->slot("NumberBytes")) !== 2 ||
@@ -193,8 +215,21 @@ if (graph_counter($db, "Com_stmt_execute") !== $executed + 5) { throw new Except
 if (count($many) !== 503 || count($many[502]->Items) !== 1 || $many[502]->Customer !== $many[0]->Customer) {
 	throw new Exception("Cross-batch graph membership or identity");
 }
+$preparedBefore = prepared_count($db);
+$fullAndTail = slice_page("batch", 0, 0);
+if (prepared_count($db) !== $preparedBefore + 3 || count($fullAndTail) !== 501 ||
+	$fullAndTail[0]->Items[0]->Id !== 1501 || $fullAndTail[499]->Items[0]->Id !== 1002 ||
+	$fullAndTail[500]->Items[0]->Id !== 1001) { throw new Exception("Owner-ID slice width or descending attachment"); }
+$shifted = slice_page("batch", 1001, 1);
+$noMatches = slice_page("missing", 0, 0);
+if (prepared_count($db) !== $preparedBefore + 3 || count($shifted) !== 501 ||
+	$shifted[0]->Items[0]->Id !== 1500 || $shifted[499]->Id !== 1001 || count($shifted[499]->Items) !== 0 ||
+	$shifted[500]->Id !== 16 || count($shifted[500]->Items) !== 0 || count($noMatches[0]->Items) !== 0) {
+	throw new Exception("Cached slice statements must rebind the current owner IDs and scalar tails");
+}
+$beforeEmpty = graph_counter($db, "Com_stmt_execute");
 if (!$db->rollback()) { throw new Exception($db->error); }
-if (count(compiled_graph(10.0, 4.0)) !== 0 || graph_counter($db, "Com_stmt_execute") !== $executed + 6) { throw new Exception("Caller rollback or capture reuse failed"); }
+if (count(compiled_graph(10.0, 4.0)) !== 0 || graph_counter($db, "Com_stmt_execute") !== $beforeEmpty + 1) { throw new Exception("Caller rollback or capture reuse failed"); }
 // A shared session may change policy between reads, including disabling autocommit.
 $db->query("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED");
 $isolated = compiled_graph(10.0, 3.0);

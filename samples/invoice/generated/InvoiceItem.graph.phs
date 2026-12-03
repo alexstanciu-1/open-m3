@@ -41,42 +41,4 @@ class OpenM3Read_InvoiceItem {
     }
     return $object;
   }
-  public function load_text(dynamic $row, int $offset, OpenM3GraphLayout $layout): Omi\OpenM3\InvoiceProject\InvoiceItem {
-    $id = (int)$row[$offset];
-    $object = hash_get_or_null($this->objects, $id);
-    if ($object === null) {
-      $object = new Omi\OpenM3\InvoiceProject\InvoiceItem();
-      $object->Id = $id;
-      $object->orm_remember_id();
-      $this->objects[$id] = $object;
-    }
-    foreach ($layout->slots as $i => $slot) {
-      $column = $offset + $i + 1;
-      $missing = is_null($row[$column]);
-      if ($slot < 0) {
-        $slot = -1 - $slot;
-        if ($missing) { throw new Exception("SQL NULL for required graph field"); }
-      }
-      switch ($slot) {
-      case 0:
-        if ($missing) { throw new Exception("SQL NULL for InvoiceItem.Description"); }
-        else { $object->Description = (string)$row[$column]; }
-        break;
-      case 1:
-        if ($missing) { throw new Exception("SQL NULL for InvoiceItem.InvoiceId"); }
-        else { $object->InvoiceId = (uint32)(int)$row[$column]; }
-        break;
-      case 2:
-        if ($missing) { $object->Quantity = null; }
-        else { $object->Quantity = (float)$row[$column]; }
-        break;
-      case 3:
-        if ($missing) { $object->UnitPrice = null; }
-        else { $object->UnitPrice = (float)$row[$column]; }
-        break;
-      default: throw new Exception("Invalid graph field slot");
-      }
-    }
-    return $object;
-  }
 }

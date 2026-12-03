@@ -137,6 +137,7 @@ class ProviderGraph {
 	private ParsedQuery $tree;
 	private StorageMapping $mapping;
 	private string $child_sql;
+	private string $slice_binders;
 
 	/** CONSTRUCTOR */
 	public function __construct(ParsedQuery $tree, StorageMapping $mapping)
@@ -373,12 +374,23 @@ class ProviderGraph {
 					if ($col === $owner) { $owner_slot = $slot; break; }
 				}
 				if ($owner_slot === count($child_cols)) { $child_cols[] = $owner; $output->output_types .= "i"; }
-				$from = " FROM " . $this->source($occ, $alias) . $child_joins . " WHERE " . $owner . " IN ";
+				$source = $this->source($occ, $alias);
+				$direct = str_contains($before->types . $filter->types, "L");
+				$after_owners = "";
+				$from = " FROM " . $source . $child_joins . " WHERE " . $owner . " IN ";
+				if (!$direct && $before->types !== "") {
+					// Restrict the physical owner rows before joins so ID placeholders lead.
+					$table = $occ->junction === "" ? $occ->table : $occ->junction;
+					$scoped = mysql_identifier($table);
+					$from = " FROM (SELECT * FROM " . $scoped . " WHERE " . mysql_identifier($occ->owner_column) . " IN ";
+					$after_owners = ")" . substr($source, strlen($scoped)) . $child_joins . " WHERE 1=1";
+				}
 				$order = $this->order_terms($child, $occ, $alias, $at);
 				$prefix = "";
 				$suffix = "";
 				$this->child_listing($child, $child_cols, $from, $owner, $owner_slot, $order, $filter, $prefix, $suffix);
-				if (str_contains($before->types . $filter->types, "L")) {
+				$suffix = $after_owners . $suffix;
+				if ($direct) {
 					if ($before->types !== "") {
 						$this->child_sql .= '$run->direct_prefixes[' . (string)$child_index . '] = ' .
 							$this->direct_sql($prefix, $before) . ";\n";
@@ -386,12 +398,29 @@ class ProviderGraph {
 					$this->child_sql .= '$run->direct_suffixes[' . (string)$child_index . '] = ' .
 						$this->direct_sql($suffix, $filter) . ";\n";
 				}
-				$join_count = count($before->indexes);
+				$join_count = $direct ? count($before->indexes) : 0;
 				$before->append_binds($filter);
+				if (!$direct && $before->types !== "") {
+					$this->slice_binders .= $this->slice_binder($child_index, $before);
+				}
 				$steps[$child_index] = $this->step($prefix, $suffix, $before, $owner_slot, [], [$this->action($edge, 0, $output->fields, false)], $references, $output->output_types, $parent_index, $parent->occ->model->name, $join_count);
 			}
 		}
 		return $actions;
+	}
+
+	/** Install a stateless, fixed-arity mysqli call once for this step's trailing captures. */
+	private function slice_binder(int $step, GraphFilter $filter): string
+	{
+		$args = "";
+		foreach ($filter->indexes as $slot => $capture) {
+			$kind = string_byte_at($filter->types, $slot);
+			$cast = $kind === 105 ? "int" : ($kind === 100 ? "float" : "string");
+			$args .= ", (" . $cast . ')$values[' . $capture . ']';
+		}
+		return '$plan->set_slice_binder(' . (string)$step .
+			', fn($stmt, const &$ids, $start, $count, $values) => $stmt->execute_id_slice($ids, $start, $count, ' .
+			provider_literal($filter->types) . $args . "));\n";
 	}
 
 	/** Substitute compiler-owned capture expressions only at unquoted step SQL placeholders. */
@@ -444,7 +473,11 @@ class ProviderGraph {
 		$steps[0] = $this->step($sql, "", $filter, -1, $root->fields, $actions, [], $root->output_types, -1, "");
 		$shape = "[" . json_encode($root_type . "." . $property) . ",[" . implode(",", $steps) . "]]";
 		$this->code = '$run = new OpenM3Read_' . $base->model->name . "();\n" . $this->child_sql .
-			'OpenM3GraphPlan::get(' . provider_literal($shape) . ')->execute($run, $values' . $root_argument . ');' . "\n" .
+			'$plan = OpenM3GraphPlan::get(' . provider_literal($shape) . ");\n";
+		if ($this->slice_binders !== "") {
+			$this->code .= 'if (!$plan->has_slice_binders()) {' . "\n" . $this->slice_binders . "}\n";
+		}
+		$this->code .= '$plan->execute($run, $values' . $root_argument . ');' . "\n" .
 			'$root = new ' . $root_type . "();\n" . '$root->' . $property . ' = $run->roots;' . "\n" . 'return $root;';
 	}
 }

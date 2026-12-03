@@ -107,11 +107,6 @@ class ProviderPlan {
 			$this->kinds .= provider_output_kind($type);
 			$missing = '$cursor->is_null(' . (string)$index . ')';
 			$assign = '$item->' . $key . ' = ' . $cast . '$cursor->get_' . $type . '(' . (string)$index . ');';
-			if (!$tree->supports_prepared) {
-				$cell = '$row[' . (string)$index . ']';
-				$missing = 'is_null(' . $cell . ')';
-				$assign = '$item->' . $key . ' = ' . $cast . '(' . $type . ')' . $cell . ';';
-			}
 			if ($key === $occ->identity) { $assign .= ' $item->orm_remember_id();'; }
 			if ($optional) { $assign = "if (!" . $missing . ") { " . $assign . " }"; }
 			else {
@@ -440,13 +435,6 @@ class ProviderPlan {
 			$code .= '$values[' . $slot . '] = ' . $cast . '$' . $name . ";\n";
 		}
 		if ($this->graph_body !== "") { return $code . $this->graph_body; }
-		if ($direct) {
-			return $code . '$root = new ' . $this->root_type . "();\n" .
-				'$result = openm3_direct_rows(' . $this->direct_sql_expression . provider_literal($this->sql) . ");\n" .
-				'for ($i = 0; $i < $result->num_rows; $i++) {' . "\n" .
-				'$row = $result->fetch_row();' . "\n" . '$item = new ' . $this->item_type . "();\n" .
-				$this->hydrate . '$root->' . $this->property . '[] = $item;' . "\n}\n" . 'return $root;';
-		}
 		if ($this->projected) {
 			return $code . 'return openm3_project(' . provider_literal($this->sql) . ", " . provider_literal($this->bindings) .
 				', $values, ' . provider_literal(implode(",", $this->labels)) . ", " . provider_literal($this->kinds) . ');';
@@ -466,7 +454,9 @@ class ProviderPlan {
 				'$root->' . $this->property . '[] = $item;' . "\n" . 'return $root;';
 		}
 		$call = '$session->typed_cursor(' . provider_literal($this->sql) . ", " . provider_literal($this->bindings) . ', $values, ';
-		if ($this->bindings === "") {
+		if ($direct) {
+			$call = '$session->direct_cursor(' . $this->direct_sql_expression . provider_literal($this->sql) . ', ';
+		} else if ($this->bindings === "") {
 			$code = "";
 			$call = '$session->unbound_cursor(' . provider_literal($this->sql) . ', ';
 		}

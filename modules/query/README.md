@@ -256,7 +256,7 @@ tests and scalar ordering. Flat model reads accept `Id IN ($ids)` and
 The capture can be a vector of int (int64), int32 or uint32. The parser marks the entire compiled query
 ineligible for prepared statements when it sees either membership operator.
 For supported flat reads the provider emits a direct SELECT, renders integer IDs
-as decimal literals, and decodes the buffered result by column position. Empty
+as decimal literals, and streams typed output slots by column position. Empty
 IN is false and empty NOT IN is true, including inside grouped conditions.
 Flat reads also accept `Number IN ($numbers)` and `Number NOT IN ($numbers)`
 when the mapped field is a string and the capture is a `vector<string>`.
@@ -268,11 +268,12 @@ the same parser flag when their syntax is introduced.
 
 Compiled graph reads also accept an integer vector on the root identity, for
 example `Invoices.{Number, Items.{Description} WHERE Id IN ($ids)}`. The root
-SELECT uses direct SQL within the graph snapshot. Its buffered rows populate
-the same execution-local model maps used by the typed child cursors. Returned
+SELECT uses direct SQL within the graph snapshot. Its typed cursor feeds the same graph decoder and execution-local model maps as prepared child cursors. Returned
 owner IDs drive the prepared child batches. An empty IN predicate qualifies
 no owners on its own, so the executor issues no child SELECT. An empty NOT IN
 predicate allows all otherwise qualifying owners.
+
+Prepared child batches use `execute_id_slice(ownerIds, offset, count, scalarFormat, ...)`. The type string covers only the trailing captures. For a filtered singular join in a child step the planner restricts the owner table first, keeping the ID placeholders ahead of the joined predicate. The plan retains the scalar binding operation, and each connection caches the full and tail statement shapes within its bounded graph cache. Attachment uses the owner column's compiled ordinal. An empty owner page schedules no child statement.
 
 A list on a collection's mapped identity filters its returned members:
 `Invoices.{Items.{Id WHERE Id IN ($itemIds)} WHERE Id IN ($invoiceIds)}`.
@@ -445,7 +446,7 @@ earlier step that loaded its owners. When a room appears in a selected property,
 for example, its ID feeds the rate-index step. A shared room contributes its ID
 once to that occurrence. Leaf steps retain no list of output IDs. Each execution shares a single identity map per
 model across all occurrences and batches, so selecting additional fields
-through a second route enriches the same object. Each graph step opens a prepared-result cursor and hydrates rows through EOF before executing the next batch. A fetch or hydration error releases the cursor on stack unwind before the executor rolls back an owned snapshot. SQL projections remain buffered so callers can retain or interleave them. The model's `orm_relation_state("Items")` reports
+through a second route enriches the same object. Each graph step opens a direct or prepared typed cursor and hydrates rows through EOF before executing the next batch. A fetch or hydration error releases the cursor on stack unwind before the executor rolls back an owned snapshot. SQL projections remain buffered so callers can retain or interleave them. The model's `orm_relation_state("Items")` reports
 `filtered`, `complete` or `unloaded` independently of the collection size.
 
 This path supports sibling relationships, scalar wildcards and local or

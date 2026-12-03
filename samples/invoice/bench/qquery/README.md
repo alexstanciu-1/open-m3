@@ -428,3 +428,25 @@ across runs and neither position strategy won consistently. With sparse IDs
 direct addressing initializes 405,505 slots for 100 parents and won one total
 trial. Hash positions avoid the range-sized allocation but showed no repeatable
 end-to-end benefit here.
+
+## Direct typed cursor on the 100-invoice page
+
+The comparison uses the `page.py` seed and selector with 100 invoices, 1,782 selected items and one empty Items collection. For the direct variant, add `AND Id NOT IN ($excluded)` to the Items predicate and `WHERE Id NOT IN ($excluded)` before root ordering, with `$excluded = [99999999]`. This forces both SELECTs through the text protocol and preserves the exact result and ordering.
+
+| Transport for root and items | Buffered-direct implementation, ms/page | Shared typed decoder, ms/page | Change in total | New faster / 16 pairs |
+|---|---:|---:|---:|---:|
+| Direct SQL | 4.717 | 3.139 | −33.5% | 16 |
+| Prepared control | 2.953 | 2.986 | +1.1% | 7 |
+
+Uninstrumented end-to-end medians from 16 alternating pairs, 10 warmups and 50 measured reads per process. Both applications were compiled with Simple C++ `433ea63a5`; the baseline used OpenM3 `0302e56`. Both ran on the same MariaDB 10.11.14 Unix socket. The benchmark checked ordered IDs and field values before timing and counted 5,000 returned invoices per timed run. The server log showed one transaction-state SELECT, snapshot start and commit in each variant, plus two direct SELECTs or two prepared executions respectively. The original prepared page showed no consistent latency improvement.
+
+## Prepared child owner-ID slices
+
+On the same 100-invoice page, compare the pre-slice reader at Simple C++ `433ea63a5` with the reader using `6f41cceb5`. The latter borrows the 100 owner IDs for the prepared child SELECT. Both implementations use typed output cursors. The same fixture, Unix socket, transaction scope and timing procedure as the direct cursor comparison above were used in a fresh paired run.
+
+| Root and child transport | Previous binder, ms/page | Owner-slice build, ms/page | Change in median total | Slice build faster / 16 pairs |
+|---|---:|---:|---:|---:|
+| Prepared | 2.988 | 2.920 | −2.3% | 11 |
+| Direct control | 3.077 | 3.052 | −0.8% | 10 |
+
+Each prepared read still executed two SELECT statements and returned 100 invoices and 1,782 items. This page fits in a single owner batch. The separate 501-owner regression covers statement caching across a 500-ID batch and a one-ID tail. These timings include the compiler revision change and normal run-to-run variation.

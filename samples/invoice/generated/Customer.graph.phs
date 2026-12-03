@@ -13,15 +13,6 @@ class OpenM3Read_Customer extends OpenM3GraphExecution {
   public override function consume(int $index, OpenM3GraphStep $step, mysqli_cursor $row): void {
     $owner = $this->owner($index, $step, $row);
   }
-  private function owner_text(int $index, OpenM3GraphStep $step, dynamic $row): Omi\OpenM3\InvoiceProject\Customer {
-    if ($index !== 0) { return $this->objects[(int)$row[$step->owner]]; }
-    $owner = $this->load_text($row, 0, $step->layout);
-    $this->roots[] = $owner;
-    return $owner;
-  }
-  public override function consume_text(int $index, OpenM3GraphStep $step, dynamic $row): void {
-    $owner = $this->owner_text($index, $step, $row);
-  }
   public function load(mysqli_cursor $row, int $offset, OpenM3GraphLayout $layout): Omi\OpenM3\InvoiceProject\Customer {
     $id = $row->get_int($offset);
     $object = hash_get_or_null($this->objects, $id);
@@ -50,40 +41,6 @@ class OpenM3Read_Customer extends OpenM3GraphExecution {
       case 2:
         if ($missing) { $object->TaxId = null; }
         else { $object->TaxId = $row->get_string($column); }
-        break;
-      default: throw new Exception("Invalid graph field slot");
-      }
-    }
-    return $object;
-  }
-  public function load_text(dynamic $row, int $offset, OpenM3GraphLayout $layout): Omi\OpenM3\InvoiceProject\Customer {
-    $id = (int)$row[$offset];
-    $object = hash_get_or_null($this->objects, $id);
-    if ($object === null) {
-      $object = new Omi\OpenM3\InvoiceProject\Customer();
-      $object->Id = $id;
-      $object->orm_remember_id();
-      $this->objects[$id] = $object;
-    }
-    foreach ($layout->slots as $i => $slot) {
-      $column = $offset + $i + 1;
-      $missing = is_null($row[$column]);
-      if ($slot < 0) {
-        $slot = -1 - $slot;
-        if ($missing) { throw new Exception("SQL NULL for required graph field"); }
-      }
-      switch ($slot) {
-      case 0:
-        if ($missing) { $object->Email = null; }
-        else { $object->Email = (string)$row[$column]; }
-        break;
-      case 1:
-        if ($missing) { throw new Exception("SQL NULL for Customer.Name"); }
-        else { $object->Name = (string)$row[$column]; }
-        break;
-      case 2:
-        if ($missing) { $object->TaxId = null; }
-        else { $object->TaxId = (string)$row[$column]; }
         break;
       default: throw new Exception("Invalid graph field slot");
       }
