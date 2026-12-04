@@ -1,0 +1,4 @@
+namespace OpenM3\Model {
+	/** Marker interface for stored records. */
+	interface StoredRecord {}
+}
