@@ -7,8 +7,10 @@ function writer_occurrence(string $path): WriterOccurrence {
     if ($path === 'App.Invoices.Recipients') { return new WriterOccurrence('App.Invoices.Recipients', 'Customers', 'Id', 'InvoiceId', 'InvoiceRecipients', 'CustomerId', '', '', true, 'Address|Address||part|0;Name|string|VARCHAR(255)|scalar|1;Email|string|VARCHAR(255)|scalar|0;TaxId|string|VARCHAR(255)|scalar|0'); }
     if ($path === 'App.Invoices.Customer') { return new WriterOccurrence('App.Invoices.Customer', 'Customers', 'Id', '', '', '', 'CustomerId', '', true, 'Address|Address||part|0;Name|string|VARCHAR(255)|scalar|1;Email|string|VARCHAR(255)|scalar|0;TaxId|string|VARCHAR(255)|scalar|0'); }
     if ($path === 'App.Invoices.DeliveryNote') { return new WriterOccurrence('App.Invoices.DeliveryNote', 'InvoiceDeliveryNotes', 'Id', 'Id', '', '', '', '', false, 'Text|string|VARCHAR(255)|scalar|1'); }
-    if ($path === 'App.Customers.Address') { return new WriterOccurrence('App.Customers.Address', 'Customers_Address', 'Id', 'CustomerId', '', '', '', 'Address_Id_seq', false, 'Street|string|VARCHAR(255)|scalar|0'); }
-    if ($path === 'App.Invoices.Address') { return new WriterOccurrence('App.Invoices.Address', 'Invoices_Address', 'Id', 'InvoiceId', '', '', '', 'Address_Id_seq', false, 'Street|string|VARCHAR(255)|scalar|0'); }
+    if ($path === 'App.Customers.Address') { return new WriterOccurrence('App.Customers.Address', 'Customers_Address', 'Id', 'CustomerId', '', '', '', 'Address_Id_seq', false, 'Street|string|VARCHAR(255)|scalar|0;City|string|VARCHAR(255)|scalar|0;PostalCode|string|VARCHAR(255)|scalar|0;Notes|AddressNote||list|0'); }
+    if ($path === 'App.Invoices.Address') { return new WriterOccurrence('App.Invoices.Address', 'Invoices_Address', 'Id', 'InvoiceId', '', '', '', 'Address_Id_seq', false, 'Street|string|VARCHAR(255)|scalar|0;City|string|VARCHAR(255)|scalar|0;PostalCode|string|VARCHAR(255)|scalar|0;Notes|AddressNote||list|0'); }
+    if ($path === 'App.Customers.Address.Notes') { return new WriterOccurrence('App.Customers.Address.Notes', 'Customers_Address_Notes', 'Id', 'AddressId', '', '', '', 'AddressNote_Id_seq', false, 'Text|string|VARCHAR(255)|scalar|1'); }
+    if ($path === 'App.Invoices.Address.Notes') { return new WriterOccurrence('App.Invoices.Address.Notes', 'Invoices_Address_Notes', 'Id', 'AddressId', '', '', '', 'AddressNote_Id_seq', false, 'Text|string|VARCHAR(255)|scalar|1'); }
     throw new Exception("Unknown writer occurrence $path");
 }
 function entry_supplied_fields(Omi\OpenM3\InvoiceProject\App $source, SaveFieldMask $mask): hash<ItemFieldValue,string> {
@@ -120,7 +122,13 @@ class OwnedOneRoutes {
     private function bind_Address(Omi\OpenM3\InvoiceProject\Address $source, int $owner, WriterOccurrence $route, SaveFieldMask $mask, DatabaseTransaction $tx): OwnedOneEdit {
         $source->orm_check_write_id($route->path . '.Id');
         $row = new OwnedOneEdit($owner, $source->Id);
-        if (($mask->word(0) & 1) !== 0 && ($row->id === null || $source->orm_has('Street'))) {
+        if (($mask->word(0) & 1) !== 0 && ($row->id === null || $source->orm_has('City'))) {
+            $row->fields['City'] = new ItemFieldValue($source->City);
+        }
+        if (($mask->word(0) & 4) !== 0 && ($row->id === null || $source->orm_has('PostalCode'))) {
+            $row->fields['PostalCode'] = new ItemFieldValue($source->PostalCode);
+        }
+        if (($mask->word(0) & 8) !== 0 && ($row->id === null || $source->orm_has('Street'))) {
             $row->fields['Street'] = new ItemFieldValue($source->Street);
         }
         if ($row->id === null) {

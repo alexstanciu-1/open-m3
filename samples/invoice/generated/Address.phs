@@ -46,10 +46,25 @@ data class Address {
     return 0;
   }
   public function orm_has(string $field): bool {
-    if ($field === 'Street') { return ($this->orm_supplied_0 & 1) !== 0; }
+    if ($field === 'Street') { return ($this->orm_supplied_0 & 8) !== 0; }
+    if ($field === 'City') { return ($this->orm_supplied_0 & 1) !== 0; }
+    if ($field === 'PostalCode') { return ($this->orm_supplied_0 & 4) !== 0; }
+    if ($field === 'Notes') { return ($this->orm_supplied_0 & 2) !== 0; }
     return false;
   }
+  private hash<string,string> $orm_loaded_relations;
+  public function orm_load_relation(string $field, string $state): void { $this->orm_loaded_relations[$field] = $state; }
+  public function orm_relation_state(string $field): string {
+    if (!hash_contains($this->orm_loaded_relations, $field)) { return "unloaded"; }
+    return $this->orm_loaded_relations[$field];
+  }
   public nullable<string> $Street;
-  public function set_Street(nullable<string> $value): void { $this->Street = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 1; }
+  public function set_Street(nullable<string> $value): void { $this->Street = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 8; }
+  public nullable<string> $City;
+  public function set_City(nullable<string> $value): void { $this->City = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 1; }
+  public nullable<string> $PostalCode;
+  public function set_PostalCode(nullable<string> $value): void { $this->PostalCode = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 4; }
+  public vector<AddressNote> $Notes;
+  public function set_Notes(vector<AddressNote> $value): void { $this->Notes = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 2; }
 }
 }

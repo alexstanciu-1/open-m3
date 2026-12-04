@@ -103,10 +103,11 @@ with tempfile.TemporaryDirectory() as tmp:
                                *sources, *flags], capture_output=True, text=True)
 
     customer = invoice.parent / "customer.model"
-    missing = root_check("missing", [customer, invoice.parent / "address.model"])
+    customer_models = [customer, invoice.parent / "address.model", invoice.parent / "address_note.model"]
+    missing = root_check("missing", customer_models)
     assert missing.returncode and "orm.entry; found none" in missing.stderr, missing.stderr
     assert not (Path(tmp) / "missing/openm3_reflection.hpp").exists()
-    library = root_check("library", [customer, invoice.parent / "address.model"], "--library")
+    library = root_check("library", customer_models, "--library")
     assert library.returncode == 0, library.stderr
     assert "entry_model" not in (Path(tmp) / "library/openm3_reflection.hpp").read_text()
 

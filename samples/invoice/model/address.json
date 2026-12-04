@@ -4,6 +4,17 @@
   "properties": {
     "Street": {
       "type": "string"
+    },
+    "City": {
+      "type": "string"
+    },
+    "PostalCode": {
+      "type": "string"
+    },
+    "Notes": {
+      "type": "AddressNote",
+      "type.list": true,
+      "struct.sub": true
     }
   }
 }

@@ -365,8 +365,8 @@ class InvoiceSaveSelectors {
         $this->number_recipients_email = new InvoiceSaveSelection(false, [128], [0], [], [2], false, false, false, false);
         $this->number_recipients_id = new InvoiceSaveSelection(false, [128], [0], [], [], false, false, false, true);
         $this->owned_addresses = new InvoiceSaveSelection(false, [0], [0], [], [], false, false, false, false, true, new SaveFieldMask(false, [0]));
-        $this->owned_addresses->set_owned_mask('App.Customers.Address', [1]);
-        $this->owned_addresses->set_owned_mask('App.Invoices.Address', [1]);
+        $this->owned_addresses->set_owned_mask('App.Customers.Address', [8]);
+        $this->owned_addresses->set_owned_mask('App.Invoices.Address', [8]);
         $this->recipients_email = new InvoiceSaveSelection(false, [0], [0], [], [2], false, false, false, false);
         $this->recipients_id = new InvoiceSaveSelection(false, [0], [0], [], [], false, false, false, true);
         $this->recipients_id_name = new InvoiceSaveSelection(false, [0], [0], [], [4], false, false, false, true);
