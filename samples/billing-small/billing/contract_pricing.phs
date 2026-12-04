@@ -1,0 +1,174 @@
+namespace OpenM3\Billing {
+	/** Establish the negotiated rate lines from the signed quote at the time the contract is opened. */
+	function contract_from_offer(Quote $quote, string $number, string $from, nullable<string> $until): Contract
+	{
+		$acceptance = $quote->Acceptance;
+		if ($quote->Status !== "accepted" || $acceptance === null || $acceptance->AcceptedRevision !== $quote->Revision
+			|| $acceptance->AcceptedDate > $from || ($until !== null && $until < $from) || $number === ""
+			|| count($quote->Lines) === 0) {
+			throw new Exception("Contract requires a valid accepted quote revision and service dates");
+		}
+		$contract Contract = {
+			Number: $number, Revision: 1, Status: "active", Seller: $quote->Seller, Customer: $quote->Customer,
+			Currency: $quote->Currency, EffectiveFrom: $from, EndDate: $until, SignedQuote: $quote
+		};
+		$positions hash<bool,int> = [];
+		foreach ($quote->Lines as $offered)
+		{
+			if (hash_contains($positions, $offered->Position) || $offered->UnitPrice < 0.0 || $offered->BaseQuantity <= 0.0
+				|| $offered->UnitCode === "" || ($offered->ServiceStart !== null && $offered->ServiceEnd !== null
+				&& $offered->ServiceEnd < $offered->ServiceStart)) {
+				throw new Exception("Invalid offered rate or service interval");
+			}
+			$positions[$offered->Position] = true;
+			$rate ContractRate = {
+				LineNumber: $offered->Position, Product: $offered->Product, UnitPrice: $offered->UnitPrice,
+				RateCode: $offered->ItemCode, UnitCode: $offered->UnitCode, PricingBasis: "quantity",
+				BaseQuantity: $offered->BaseQuantity, EffectiveFrom: $offered->ServiceStart,
+				EffectiveTo: $offered->ServiceEnd
+			};
+			$contract->Rates[] = $rate;
+		}
+		return $contract;
+	}
+
+	/** Read a dated contract line, including the latest effective signed price and minimum-charge amendments. */
+	function contract_tariff(Contract $contract, int $position, string $date): ContractRate
+	{
+		if (!effective_on($date, $contract->EffectiveFrom, $contract->EndDate)) {
+			throw new Exception("Date outside contract term");
+		}
+		$selected nullable<ContractRate> = null;
+		foreach ($contract->Rates as $rate)
+		{
+			if ($rate->LineNumber !== $position || !effective_on($date, $rate->EffectiveFrom, $rate->EffectiveTo)) {
+				continue;
+			}
+			if ($selected !== null) {
+				throw new Exception("Overlapping contract rates for one line");
+			}
+			$selected = $rate;
+		}
+		if ($selected === null || $selected->UnitPrice === null || $selected->UnitPrice < 0.0
+			|| ($selected->BaseQuantity ?? 1.0) <= 0.0) {
+			throw new Exception("No usable contract price on service date");
+		}
+		$resolved ContractRate = {
+			LineNumber: $position, Product: $selected->Product, UnitPrice: $selected->UnitPrice,
+			BaseQuantity: $selected->BaseQuantity, MinimumCharge: $selected->MinimumCharge, MaximumCharge: $selected->MaximumCharge,
+			IncludedQuantity: $selected->IncludedQuantity, UnitCode: $selected->UnitCode, RateCode: $selected->RateCode,
+			PricingBasis: $selected->PricingBasis, EffectiveFrom: $selected->EffectiveFrom, EffectiveTo: $selected->EffectiveTo,
+			TierLowerBound: $selected->TierLowerBound, TierUpperBound: $selected->TierUpperBound, ResetFrequency: $selected->ResetFrequency
+		};
+		$lastPrice = "";
+		$lastMinimum = "";
+		foreach ($contract->Amendments as $amendment)
+		{
+			if ($amendment->SignedDate === null || $amendment->EffectiveDate > $date
+				|| !effective_on($date, $amendment->EffectiveDate, $amendment->ExpiryDate)) {
+				continue;
+			}
+			foreach ($amendment->RateChanges as $change)
+			{
+				$effective = $change->EffectiveDate ?? $amendment->EffectiveDate;
+				if ($change->LineNumber !== $position || $effective > $date) {
+					continue;
+				}
+				if ($effective === $lastPrice) {
+					throw new Exception("Ambiguous contract amendment precedence");
+				}
+				if ($effective > $lastPrice) {
+					$resolved->set_UnitPrice($change->NewUnitPrice);
+					$resolved->set_BaseQuantity($change->BaseQuantity);
+					$lastPrice = $effective;
+				}
+				if ($change->NewMinimumCharge !== null && $effective > $lastMinimum) {
+					$resolved->set_MinimumCharge($change->NewMinimumCharge);
+					$lastMinimum = $effective;
+				}
+			}
+		}
+		return $resolved;
+	}
+
+	/** Validate a signed revision against the preceding price basis before recording it. */
+	function record_price_amendment(Contract $contract, Amendment $amendment): void
+	{
+		if ($contract->Status !== "active" || $amendment->SignedDate === null || $amendment->Reason === ""
+			|| ($amendment->AmendmentNumber ?? "") === "" || count($amendment->RateChanges) === 0
+			|| $amendment->PreviousRevision !== $contract->Revision || $amendment->Revision !== $contract->Revision + 1
+			|| $amendment->SignedDate > $amendment->EffectiveDate
+			|| !effective_on($amendment->EffectiveDate, $contract->EffectiveFrom, $contract->EndDate)
+			|| ($amendment->ExpiryDate !== null && $amendment->ExpiryDate < $amendment->EffectiveDate)) {
+			throw new Exception("Invalid signed contract revision");
+		}
+		foreach ($contract->Amendments as $existing) {
+			if ($existing->AmendmentNumber === $amendment->AmendmentNumber || $existing->EffectiveDate >= $amendment->EffectiveDate) {
+				throw new Exception("Duplicate or out-of-order price amendment");
+			}
+		}
+		$changed hash<bool,int> = [];
+		foreach ($amendment->RateChanges as $change)
+		{
+			$date = $change->EffectiveDate ?? $amendment->EffectiveDate;
+			if ($date !== $amendment->EffectiveDate || hash_contains($changed, $change->LineNumber)) {
+				throw new Exception("Expected one rate change per line at the amendment date");
+			}
+			$current = contract_tariff($contract, $change->LineNumber, $date);
+			if ($change->Currency !== $contract->Currency || $change->BaseQuantity !== ($current->BaseQuantity ?? 1.0)
+				|| $change->PreviousUnitPrice !== $current->UnitPrice || $change->NewUnitPrice < 0.0
+				|| ($change->Product !== null && $change->Product !== $current->Product)
+				|| ($change->UnitCode !== null && $change->UnitCode !== $current->UnitCode)
+				|| ($change->PreviousMinimumCharge !== null && $change->PreviousMinimumCharge !== ($current->MinimumCharge ?? 0.0))
+				|| ($change->NewMinimumCharge ?? 0.0) < 0.0
+				|| ($current->MaximumCharge !== null && ($change->NewMinimumCharge ?? 0.0) > $current->MaximumCharge)) {
+				throw new Exception("Amendment disagrees with the negotiated contract rate");
+			}
+			$changed[$change->LineNumber] = true;
+		}
+		$signed Amendment = {
+			Revision: $amendment->Revision, PreviousRevision: $amendment->PreviousRevision, SignedDate: $amendment->SignedDate,
+			EffectiveDate: $amendment->EffectiveDate, ExpiryDate: $amendment->ExpiryDate, Reason: $amendment->Reason,
+			AmendmentNumber: $amendment->AmendmentNumber, ChangeCategory: $amendment->ChangeCategory,
+			CustomerReference: $amendment->CustomerReference, RequestedBy: $amendment->RequestedBy, ApprovedBy: $amendment->ApprovedBy,
+			NoticeDate: $amendment->NoticeDate, Copy: $amendment->Copy
+		};
+		foreach ($amendment->RateChanges as $change)
+		{
+			$signedLine RateChange = {
+				LineNumber: $change->LineNumber, Product: $change->Product, PreviousUnitPrice: $change->PreviousUnitPrice,
+				NewUnitPrice: $change->NewUnitPrice, Currency: $change->Currency, BaseQuantity: $change->BaseQuantity,
+				EffectiveDate: $change->EffectiveDate, UnitCode: $change->UnitCode, ChangeReason: $change->ChangeReason,
+				PreviousMinimumCharge: $change->PreviousMinimumCharge, NewMinimumCharge: $change->NewMinimumCharge,
+				IndexReference: $change->IndexReference, ApprovalReference: $change->ApprovalReference
+			};
+			$signed->RateChanges[] = $signedLine;
+		}
+		$contract->Amendments[] = $signed;
+		$contract->set_Revision($amendment->Revision);
+	}
+
+	/** Price one measured service quantity at the applicable dated tariff and its contractual bounds. */
+	function contract_line_net(Contract $contract, int $position, float $quantity, string $unit, string $date): float
+	{
+		$rate = contract_tariff($contract, $position, $date);
+		if ($rate->UnitCode !== $unit || $quantity < 0.0 || ($rate->PricingBasis ?? "quantity") !== "quantity"
+			|| $quantity < ($rate->TierLowerBound ?? 0.0) || $quantity > ($rate->TierUpperBound ?? $quantity)) {
+			throw new Exception("Contract rate does not cover this quantity or unit");
+		}
+		$billable = $quantity - ($rate->IncludedQuantity ?? 0.0);
+		$amount = ($billable > 0.0 ? $billable : 0.0) * ($rate->UnitPrice ?? 0.0) / ($rate->BaseQuantity ?? 1.0);
+		$minimum = $rate->MinimumCharge ?? 0.0;
+		$maximum = $rate->MaximumCharge;
+		if ($minimum < 0.0 || ($rate->IncludedQuantity ?? 0.0) < 0.0 || ($maximum !== null && $maximum < $minimum)) {
+			throw new Exception("Invalid contract billing bounds");
+		}
+		if ($amount < $minimum) {
+			$amount = $minimum;
+		}
+		if ($maximum !== null && $amount > $maximum) {
+			$amount = $maximum;
+		}
+		return cents($amount) / 100.0;
+	}
+}

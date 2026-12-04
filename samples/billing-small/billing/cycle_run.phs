@@ -1,0 +1,107 @@
+namespace OpenM3\Billing {
+	/** Run calendar-month billing for one seller and retain a decision for each candidate. */
+	function close_billing_month(Party $seller, string $key, string $from, string $until, string $date,
+		vector<Subscription> $candidates, vector<UsageRun> $usage, vector<BillingRun> $history,
+		string $taxCategory, float $taxRate): BillingRun
+	{
+		calendar_month_days($from, $until);
+		if ($date < $until || $key === "" || $taxRate < 0.0) {
+			throw new Exception("Invalid billing run header");
+		}
+		$attempts hash<int,string> = [];
+		$issued hash<Invoice,string> = [];
+		foreach ($history as $previous)
+		{
+			if ($previous->Seller !== $seller) {
+				continue;
+			}
+			if ($previous->RunKey === $key) {
+				throw new Exception("Billing run key already used");
+			}
+			if ($previous->PeriodStart !== $from || $previous->PeriodEnd !== $until) {
+				continue;
+			}
+			foreach ($previous->Outcomes as $decision)
+			{
+				$subscription = $decision->Subscription;
+				if ($subscription === null) {
+					throw new Exception("Missing subscription in billing history");
+				}
+				$code = $subscription->Code;
+				$attempt = $decision->AttemptNumber ?? 0;
+				if (!hash_contains($attempts, $code) || $attempt > $attempts[$code]) {
+					$attempts[$code] = $attempt;
+				}
+				if ($decision->State === "issued")
+				{
+					$invoice = $decision->Invoice;
+					if ($invoice === null || hash_contains($issued, $code)) {
+						throw new Exception("Inconsistent issued invoice history");
+					}
+					$issued[$code] = $invoice;
+				}
+			}
+		}
+		$run BillingRun = {
+			Seller: $seller, RunKey: $key, BillingDate: $date, PeriodStart: $from, PeriodEnd: $until,
+			CandidateCount: count($candidates), RunMode: "calendar_month"
+		};
+		$seen hash<bool,string> = [];
+		$created = 0;
+		$skipped = 0;
+		$failed = 0;
+		foreach ($candidates as $service)
+		{
+			$code = $service->Code;
+			if ($service->Contract->Seller !== $seller || $code === "" || hash_contains($seen, $code)) {
+				throw new Exception("Expected distinct subscriptions belonging to the billing seller");
+			}
+			$seen[$code] = true;
+			$attempt = 1;
+			if (hash_contains($attempts, $code)) {
+				$attempt += $attempts[$code];
+			}
+			$outcome BillingOutcome = {
+				Subscription: $service, CycleKey: $from . "/" . $until, AttemptNumber: $attempt,
+				BillableFrom: $from, BillableUntil: $until, CompletedDate: $date, State: "skipped"
+			};
+			if (hash_contains($issued, $code)) {
+				$outcome->set_ReasonCode("already_issued");
+				$outcome->set_Invoice($issued[$code]);
+				$skipped++;
+			}
+			else if (($service->NextBillDate !== null && $service->NextBillDate > $date)
+				|| ($service->StartDate !== null && $service->StartDate > $until)
+				|| ($service->EndDate !== null && $service->EndDate < $from)) {
+				$outcome->set_ReasonCode("not_due");
+				$skipped++;
+			}
+			else
+			{
+				try
+				{
+					$number = (string)strlen($key) . "-" . $key . "-" . $code;
+					$invoice = monthly_service_invoice($service, $from, $until, $date, $number, $usage, $taxCategory, $taxRate);
+					$outcome->set_State("issued");
+					$outcome->set_Invoice($invoice);
+					$outcome->set_Currency($invoice->Currency);
+					$outcome->set_ItemCount(count($invoice->Lines));
+					$outcome->set_ComputedNetAmount($invoice->NetAmount);
+					$created++;
+				}
+				catch (Exception $error) {
+					$outcome->set_State("failed");
+					$outcome->set_ReasonCode("invoice_generation_failed");
+					$failed++;
+				}
+			}
+			$run->Outcomes[] = $outcome;
+		}
+		$run->set_InvoiceCount($created);
+		$run->set_FailedCount($failed);
+		$run->set_SkippedCount($skipped);
+		$run->set_Status($failed === 0 ? "completed" : "completed_with_failures");
+		$run->set_CompletedDate($date);
+		return $run;
+	}
+}

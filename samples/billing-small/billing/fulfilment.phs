@@ -1,0 +1,104 @@
+namespace OpenM3\Billing {
+	/** Confirm the accepted quote and freeze each line's price per base quantity. */
+	function confirm_order(Quote $quote, string $number, string $date): SalesOrder
+	{
+		if ($quote->Status !== "accepted" || count($quote->Lines) === 0) {
+			throw new Exception("Order requires an accepted quote with lines");
+		}
+		$order SalesOrder = {
+			Number: $number, Quote: $quote, Customer: $quote->Customer, Seller: $quote->Seller,
+			OrderDate: $date, Status: "confirmed", Currency: $quote->Currency
+		};
+		$positions hash<bool,int> = [];
+		foreach ($quote->Lines as $line)
+		{
+			if (hash_contains($positions, $line->Position) || $line->Quantity <= 0.0
+				|| $line->BaseQuantity <= 0.0 || $line->UnitPrice < 0.0) {
+				throw new Exception("Invalid quoted line");
+			}
+			$positions[$line->Position] = true;
+			$agreed SalesOrderLine = {
+				Position: $line->Position, QuotedLineNumber: $line->Position, Product: $line->Product,
+				Description: $line->ItemName, UnitCode: $line->UnitCode, Quantity: $line->Quantity,
+				UnitPrice: $line->UnitPrice, BaseQuantity: $line->BaseQuantity,
+				TaxCategory: $line->TaxCategory, TaxRate: $line->TaxRate
+			};
+			$order->Lines[] = $agreed;
+		}
+		return $order;
+	}
+
+	/** Resolve a shipment's commercial line by its declared order position. */
+	function order_line(SalesOrder $order, int $position): SalesOrderLine
+	{
+		foreach ($order->Lines as $line) {
+			if ($line->Position === $position) {
+				return $line;
+			}
+		}
+		throw new Exception("Unknown order line");
+	}
+
+	/** Dispatch a quantity against the remaining balance using the earlier dispatches. */
+	function ship_line(SalesOrder $order, int $position, float $quantity, vector<Shipment> $history,
+		string $number, string $date): Shipment
+	{
+		$line = order_line($order, $position);
+		$remaining = $line->Quantity;
+		foreach ($history as $shipment)
+		{
+			if ($shipment->Order !== $order) {
+				continue;
+			}
+			foreach ($shipment->Lines as $prior) {
+				if ($prior->OrderLineNumber === $position) {
+					$remaining -= $prior->ShippedQuantity;
+				}
+			}
+		}
+		if ($quantity <= 0.0 || $quantity > $remaining) {
+			throw new Exception("Dispatch exceeds available order quantity or is not positive");
+		}
+		$shipment Shipment = {
+			Order: $order, Customer: $order->Customer, Seller: $order->Seller,
+			Number: $number, DespatchDate: $date, Status: "dispatched"
+		};
+		$sent ShipmentLine = {
+			Position: 1, OrderLineNumber: $position, Product: $line->Product, UnitCode: $line->UnitCode,
+			OrderedQuantity: $line->Quantity, ShippedQuantity: $quantity, OutstandingQuantity: $remaining - $quantity
+		};
+		$shipment->Lines[] = $sent;
+		return $shipment;
+	}
+
+	/** Bill the dispatched quantities at the unit prices confirmed on the order. */
+	function invoice_shipment(Shipment $shipment, string $number, string $date): Invoice
+	{
+		$order = $shipment->Order;
+		if ($order === null || count($shipment->Lines) === 0) {
+			throw new Exception("Expected a shipment against an order");
+		}
+		$invoice Invoice = {
+			Customer: $order->Customer, Seller: $order->Seller, BuyerName: $order->Customer->DisplayName,
+			Number: $number, Kind: "invoice", Status: "open", IssueDate: $date, Currency: $order->Currency
+		};
+		foreach ($shipment->Lines as $sent)
+		{
+			$line = order_line($order, $sent->OrderLineNumber ?? 0);
+			$base = $line->BaseQuantity ?? 1.0;
+			if ($base <= 0.0) {
+				throw new Exception("Invalid order price basis");
+			}
+			$item InvoiceLine = {
+				Position: $sent->Position, Product: $line->Product, ItemName: $line->Description, UnitCode: $line->UnitCode,
+				Quantity: $sent->ShippedQuantity, UnitPrice: $line->UnitPrice, BaseQuantity: $base,
+				TaxCategory: $line->TaxCategory ?? "", TaxRate: $line->TaxRate,
+				NetAmount: cents($sent->ShippedQuantity * $line->UnitPrice / $base) / 100.0
+			};
+			$invoice->Lines[] = $item;
+		}
+		total_invoice($invoice);
+		freeze_invoice_parties($invoice);
+		return $invoice;
+	}
+}

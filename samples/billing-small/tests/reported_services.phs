@@ -1,0 +1,38 @@
+namespace OpenM3\Billing {
+	/** Bill measured work across a change in tariff after buyer signoff. */
+	function check_reported_services(Contract $contract): void
+	{
+		$report = start_service_report($contract, "SR1", "2026-12-31", "2027-01-01", null);
+		$base = $contract->Rates[0];
+		$first ServiceEntry = {
+			WorkerCode: "E1", Position: 1, Product: $base->Product, ServiceCode: $base->RateCode,
+			WorkDate: "2026-12-31", BillableQuantity: 6.0, UnitCode: "EA", TicketReference: "TK-1"
+		};
+		$second ServiceEntry = {
+			WorkerCode: "E1", Position: 2, Product: $base->Product, ServiceCode: $base->RateCode,
+			WorkDate: "2027-01-01", BillableQuantity: 6.0, UnitCode: "EA", TicketReference: "TK-2"
+		};
+		$report->set_Lines([$first, $second]);
+		submit_service_report($report, "2027-01-02");
+		$inspector Contact = {Name: "Inspector"};
+		$denied = false;
+		try {
+			approve_service_report($report, $inspector, "2027-01-02", "AUTH1");
+		}
+		catch (Exception $error) {
+			$denied = true;
+		}
+		if (!$denied || $report->ApprovedDate !== null) {
+			throw new Exception("Unappointed approver signed service report");
+		}
+		assign_account_contact($contract->Customer, $inspector, "service_approver", "2027-01-01", null, "", "", 1);
+		approve_service_report($report, $inspector, "2027-01-02", "AUTH1");
+		$invoice = invoice_services($report, "SVC1", "2027-01-03", "S", 20.0);
+		check_project_acceptance($contract, $inspector);
+		if ($invoice->NetAmount !== 102.0 || $invoice->TaxAmount !== 20.4 || $report->Status !== "invoiced"
+			|| $invoice->Lines[0]->NetAmount !== 48.0 || $invoice->Lines[1]->NetAmount !== 54.0
+			|| $invoice->Lines[1]->Detail->Evidence[0]->ReceiptNumber !== "AUTH1") {
+			throw new Exception("Wrong work-date basis or service evidence");
+		}
+	}
+}

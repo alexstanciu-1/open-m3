@@ -13,15 +13,49 @@ Both the default benchmark and the invoice workflow run with **compiler reflecti
 | Build option | What compiles and runs |
 | --- | --- |
 | Default | The model classes, typed exports and a minimal linked entry. |
-| `--workload` | The same sources with invoice, payment and CSV assertions in the entry. |
+| `--workload` | The same sources plus the handwritten billing operations and their offline tests. |
 | `--model-only` | Just the model classes and a minimal entry, for isolating generation and native build costs. |
 | `--reflection` | Explicit opt-in to emit the Simple C++ attributes and native reflection header for comparison. Can be combined with any build mode. |
 
-The workload issues invoices from an accepted quote, prices a line sold per ten units, groups VAT by category and rate, and checks that issued names survive edits to the source records. It applies a EUR 200 receipt across two invoices. The first is paid in full at EUR 180.50 and the second has EUR 161.00 outstanding. It exports both invoices and verifies CSV row boundaries and quoting. [Workflow](workload/main.phs) · [Typed export generator](csv_export.py)
+The workload issues invoices from an accepted quote, prices a line sold per ten units, groups VAT by category and rate, and checks that issued names survive edits to the source records. It applies a EUR 200 receipt across two invoices. The first is paid in full at EUR 180.50 and the second has EUR 161.00 outstanding. It exports both invoices and verifies CSV row boundaries and quoting. A second sale confirms ten units at EUR 80 per ten and bills two dispatches of six and four. After the first dispatch, the catalogue price changes to EUR 120 per ten. Both invoices retain the confirmed price and a single EUR 80 receipt settles them. Business source size counts the handwritten files in `billing/`. Fixtures and assertions live in `tests/`, and `workload/main.phs` is the runner. [Billing operations](billing/) · [Sale test](tests/partial_sale.phs) · [Workflow](workload/main.phs) · [Typed export generator](csv_export.py)
+
+The recurring example imports meter readings keyed by source and external event ID.
+An exact replay adds no units. A conflicting reading or register mismatch produces
+an exception with its input row. For 30 GB consumed and 20 GB included, the sample
+charges 10 GB at EUR 1.75. An upgrade from one to two seats halfway through November
+adds EUR 90 in monthly charges. The invoice is EUR 129 including the sample's 20%
+tax rate. A separate billing run retries a failed subscription while preserving a
+previously issued invoice. These operations use caller-supplied in-memory history.
+The monthly pricing example uses calendar months, actual service days and permanent
+quantity or price changes. [Recurring sale test](tests/usage_intake.phs)
+
+The merchandise return example authorizes three of six invoiced units and receives
+two damaged units. Closing inspection releases the short-delivered unit. Two credit
+notes cover the original EUR 48 sale. Partial credits allocate the original taxable
+base cumulatively so a sequence of small returns preserves the original tax cents.
+[Return workflow test](tests/return_sale.phs)
+
+The account example converts two qualified leads for the same buyer to one
+customer. A registration and tax review opens the credit facility. Outstanding
+invoices and credit notes determine the available amount. Dated contact roles
+route invoices across a staff handover and statements to the configured mailbox.
+[Account workflow test](tests/customer_onboarding.phs)
+
+The settlement example applies USD receipts to a EUR invoice at the published fixing
+on the receipt date. It reconciles both currency legs, unapplied cash and net card
+proceeds after fees. Installments allocate cents cumulatively, then age unpaid
+balances against each due date and grace period. A separate sale applies its
+eligible early payment discount. The money examples use two-decimal currencies.
+[Settlement test](tests/currency_settlement.phs) · [Installment test](tests/installments.phs)
+
+The contract example freezes rates from an accepted offer and applies a signed
+temporary amendment. It checks pricing before the amendment, during its term and
+after expiry. A later index review uses the signed base price and the contract's
+indexed share, lag and cap. [Contract test](tests/contract_changes.phs)
 
 ## WSL cold build baseline
 
-Three alternating runs of each configuration on AMD Ryzen 5 PRO 4650G, Simple C++ c1f3c8010, Clang 18.1.3, libc++ and Ninja 1.11.1 at -O2. Each run started with empty generated, C++ and native directories. Times cover model generation through linking. The prebuilt model-reader, runtime libraries and filesystem cache were reused. The executable ran successfully after each timed build. A database is unnecessary.
+Historical baseline before adding partial dispatches. Three alternating runs of each configuration on AMD Ryzen 5 PRO 4650G, Simple C++ c1f3c8010, Clang 18.1.3, libc++ and Ninja 1.11.1 at -O2. Each run started with empty generated, C++ and native directories. Times cover model generation through linking. The prebuilt model-reader, runtime libraries and filesystem cache were reused. The executable ran successfully after each timed build. A database is unnecessary.
 
 | Ninja jobs | Reflection off | Three builds (s) | Median (s) |
 | ---: | --- | --- | ---: |

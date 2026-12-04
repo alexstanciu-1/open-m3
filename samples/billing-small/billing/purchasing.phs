@@ -1,0 +1,107 @@
+namespace OpenM3\Billing {
+	/** Cumulative ordered units and net cents consumed against a buyer line. */
+	class PurchaseCommitment {
+		public float $units = 0.0;
+		public int $netCents = 0;
+	}
+
+	/** Match an order line to a single permitted product or broader product group. */
+	function purchase_limit(PurchaseAuthorization $approval, SalesOrderLine $line, string $delivery): PurchaseLimit
+	{
+		$product = $line->Product;
+		$selected nullable<PurchaseLimit> = null;
+		$rank = 0;
+		$ambiguous = false;
+		foreach ($approval->Lines as $limit)
+		{
+			if (($limit->Product !== null && $limit->Product !== $product)
+				|| ($limit->CategoryCode !== null && ($product === null || $product->ProductGroup !== $limit->CategoryCode))
+				|| ($limit->UnitCode !== null && $limit->UnitCode !== $line->UnitCode)
+				|| !effective_on($delivery, $limit->DeliveryFrom, $limit->DeliveryUntil)) {
+				continue;
+			}
+			$specificity = 1;
+			if ($limit->Product !== null) {
+				$specificity = 3;
+			}
+			else if ($limit->CategoryCode !== null) {
+				$specificity = 2;
+			}
+			if ($specificity >= $rank) {
+				$ambiguous = $specificity === $rank;
+				$rank = $specificity;
+				$selected = $limit;
+			}
+		}
+		if ($selected === null || $ambiguous) {
+			throw new Exception("Buyer authorization has no unique line covering the order");
+		}
+		return $selected;
+	}
+
+	/** Check cumulative net commitments, then attach the buyer's authorization number to this order. */
+	function authorize_purchase(SalesOrder $order, PurchaseAuthorization $approval, vector<SalesOrder> $prior): void
+	{
+		if ($approval->Status !== "approved" || $approval->Number === "" || $order->Customer !== $approval->Customer
+			|| $order->Seller !== $approval->Seller || $order->Currency !== $approval->Currency
+			|| ($approval->Contract !== null && $order->Contract !== $approval->Contract)
+			|| !effective_on($order->OrderDate, $approval->ValidFrom, $approval->ValidUntil)
+			|| ($order->BuyerOrderNumber !== null && $order->BuyerOrderNumber !== $approval->Number)) {
+			throw new Exception("Order is outside the buyer authorization");
+		}
+		$orders vector<SalesOrder> = [$order];
+		foreach ($prior as $previous)
+		{
+			if ($previous === $order || $previous->BuyerOrderNumber !== $approval->Number
+				|| $previous->Seller !== $order->Seller || $previous->Customer !== $order->Customer
+				|| $previous->Status === "cancelled") {
+				continue;
+			}
+			if ($previous->Currency !== $order->Currency) {
+				throw new Exception("Historical commitment has a conflicting currency");
+			}
+			$orders[] = $previous;
+		}
+		$seen hash<bool,string> = [];
+		$usage hash<PurchaseCommitment,int> = [];
+		$committed = 0;
+		foreach ($orders as $committedOrder)
+		{
+			if (hash_contains($seen, $committedOrder->Number)) {
+				throw new Exception("Duplicate order in authorization history");
+			}
+			$seen[$committedOrder->Number] = true;
+			foreach ($committedOrder->Lines as $line)
+			{
+				$base = $line->BaseQuantity ?? 1.0;
+				if ($base <= 0.0 || $line->Quantity <= 0.0 || $line->UnitPrice < 0.0) {
+					throw new Exception("Invalid purchase commitment");
+				}
+				$unitPrice = $line->UnitPrice / $base;
+				$net = cents($unitPrice * $line->Quantity);
+				$committed += $net;
+				if (count($approval->Lines) === 0) {
+					continue;
+				}
+				$delivery = $line->ConfirmedDate ?? $line->RequestedDate ?? $committedOrder->RequestedDate ?? $committedOrder->OrderDate;
+				$limit = purchase_limit($approval, $line, $delivery);
+				$key = $limit->Position;
+				if (!hash_contains($usage, $key)) {
+					$usage[$key] = new PurchaseCommitment();
+				}
+				$balance = $usage[$key];
+				$balance->units += $line->Quantity;
+				$balance->netCents += $net;
+				if (($limit->MaximumQuantity !== null && $balance->units > $limit->MaximumQuantity)
+					|| ($limit->MaximumNetAmount !== null && $balance->netCents > cents($limit->MaximumNetAmount))
+					|| ($limit->UnitPriceCap !== null && $unitPrice > $limit->UnitPriceCap)) {
+					throw new Exception("Order exceeds a buyer line limit");
+				}
+			}
+		}
+		if ($approval->AuthorizedAmount !== null && $committed > cents($approval->AuthorizedAmount)) {
+			throw new Exception("Order exceeds the authorized net amount");
+		}
+		$order->set_BuyerOrderNumber($approval->Number);
+	}
+}

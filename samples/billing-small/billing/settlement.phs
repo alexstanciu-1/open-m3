@@ -1,0 +1,162 @@
+namespace OpenM3\Billing {
+	/** Select a published fixing from the requested source and normalize it to destination units per source unit. */
+	function settlement_rate(vector<ExchangeRate> $rates, string $source, string $kind, string $date,
+		string $from, string $to): float
+	{
+		if ($from === "" || $to === "" || $date === "") {
+			throw new Exception("Missing settlement currency or value date");
+		}
+		if ($from === $to) {
+			return 1.0;
+		}
+		$selected nullable<ExchangeRate> = null;
+		$latest = "";
+		$direct = false;
+		$ambiguous = false;
+		foreach ($rates as $fixing)
+		{
+			$forward = $fixing->BaseCurrency === $from && $fixing->QuoteCurrency === $to;
+			$reverse = $fixing->BaseCurrency === $to && $fixing->QuoteCurrency === $from;
+			if ((!$forward && !$reverse) || $fixing->Source !== $source || ($fixing->RateType ?? "spot") !== $kind
+				|| !effective_on($date, $fixing->EffectiveDate, $fixing->ValidUntil)
+				|| ($fixing->PublishedDate !== null && $fixing->PublishedDate > $date)
+				|| $fixing->EffectiveDate < $latest) {
+				continue;
+			}
+			if ($fixing->EffectiveDate === $latest && $direct && !$forward) {
+				continue;
+			}
+			$ambiguous = $selected !== null && $latest === $fixing->EffectiveDate && $direct === $forward;
+			$direct = $forward;
+			$selected = $fixing;
+			$latest = $fixing->EffectiveDate;
+		}
+		if ($selected === null || $ambiguous) {
+			throw new Exception("No unique published settlement rate for the currency pair");
+		}
+		$base = $selected->BaseQuantity ?? 1.0;
+		if ($selected->Rate <= 0.0 || $base <= 0.0) {
+			throw new Exception("Invalid settlement fixing or base quantity");
+		}
+		return $direct ? $selected->Rate / $base : $base / $selected->Rate;
+	}
+
+	/** Reconcile the cash leg to the original receipt before extending or settling it. */
+	function receipt_cash_balance(Payment $payment): int
+	{
+		if ($payment->Amount < 0.0 || $payment->UnappliedAmount < 0.0) {
+			throw new Exception("Invalid incoming receipt amount");
+		}
+		$balance = cents($payment->Amount);
+		foreach ($payment->Allocations as $entry)
+		{
+			if ($entry->Amount <= 0.0 || ($entry->SettlementCurrency ?? $payment->Currency) !== $payment->Currency
+				|| $entry->Invoice->Seller !== $payment->Seller) {
+				throw new Exception("Invalid existing receipt allocation");
+			}
+			$balance -= cents($entry->Amount);
+		}
+		if ($balance !== cents($payment->UnappliedAmount)) {
+			throw new Exception("Allocated and unapplied cash do not reconcile to the receipt");
+		}
+		return $balance;
+	}
+
+	/** Apply cash at a normalized fixing, rounding once per currency leg and retaining the applied rate. */
+	function allocate_receipt(Payment $payment, Invoice $invoice, float $rate, int $discount = 0): void
+	{
+		if ($rate <= 0.0 || ($payment->Currency === $invoice->Currency && $rate !== 1.0)
+			|| $payment->Seller !== $invoice->Seller || ($payment->Payer !== null && $payment->Payer !== $invoice->Customer->Party)
+			|| $invoice->Kind !== "invoice" || $invoice->OpenAmount < 0.0 || $payment->ReceivedDate < $invoice->IssueDate) {
+			throw new Exception("Receipt does not match invoice or settlement terms");
+		}
+		$available = receipt_cash_balance($payment);
+		$open = cents($invoice->OpenAmount);
+		if ($discount < 0 || ($discount > 0 && ($discount >= $open || $payment->Currency !== $invoice->Currency
+			|| $available < $open - $discount))) {
+			throw new Exception("Cash discount requires a closing allocation in invoice currency");
+		}
+		$cashDue = $open - $discount;
+		if ($available === 0 || $open === 0) {
+			return;
+		}
+		$cash = $available;
+		$covered = cents(($cash / 100.0) * $rate);
+		if ($covered >= $cashDue)
+		{
+			$cash = cents(($cashDue / 100.0) / $rate);
+			if ($cash === 0 || $cash > $available) {
+				throw new Exception("Closing allocation is not representable in receipt currency");
+			}
+			$covered = $cashDue;
+		}
+		if ($covered === 0) {
+			return;
+		}
+		$entry PaymentAllocation = {
+			Invoice: $invoice, AppliedDate: $payment->ReceivedDate, Amount: $cash / 100.0, InvoiceCurrencyAmount: $covered / 100.0,
+			ExchangeRate: $rate, SettlementCurrency: $payment->Currency, InvoiceCurrency: $invoice->Currency,
+			AllocationSequence: count($payment->Allocations) + 1
+		};
+		if ($discount > 0) {
+			$entry->set_CashDiscountAmount($discount / 100.0);
+		}
+		$payment->Allocations[] = $entry;
+		$payment->set_UnappliedAmount(($available - $cash) / 100.0);
+		$invoice->set_OpenAmount(($cashDue - $covered) / 100.0);
+		if ($covered === $cashDue) {
+			$invoice->set_Status("paid");
+		}
+	}
+
+	/** Use the receipt value date to apply a payment across two currencies. */
+	function apply_converted_receipt(Payment $payment, Invoice $invoice, vector<ExchangeRate> $rates, string $source): void
+	{
+		$rate = settlement_rate($rates, $source, "spot", $payment->ReceivedDate, $payment->Currency, $invoice->Currency);
+		allocate_receipt($payment, $invoice, $rate);
+	}
+
+	/** Attach the reconciled net card proceeds, keeping processor fees separate from customer cash. */
+	function reconcile_card_capture(Payment $payment, ProcessorSettlement $advice): void
+	{
+		$currency = $advice->SettlementCurrency ?? "";
+		$gross = $advice->GrossSettlement;
+		$net = $advice->NetSettlement;
+		$fee = $advice->ProcessorFee ?? 0.0;
+		$tax = $advice->FeeTax ?? 0.0;
+		if ($currency === "" || $gross === null || $net === null || $gross < 0.0 || $net < 0.0 || $fee < 0.0 || $tax < 0.0
+			|| ($advice->CaptureReference ?? "") === "" || ($advice->ProcessorName ?? "") === ""
+			|| ($advice->MerchantAccount ?? "") === "" || ($advice->SettlementDate ?? "") < $payment->ReceivedDate) {
+			throw new Exception("Incomplete or invalid processor settlement advice");
+		}
+		$conversion = $advice->ConversionRate ?? 1.0;
+		if (($currency !== $payment->Currency && $advice->ConversionRate === null)
+			|| ($currency === $payment->Currency && $conversion !== 1.0) || $conversion <= 0.0
+			|| cents($payment->Amount * $conversion) !== cents($gross)
+			|| cents($gross) - cents($fee) - cents($tax) !== cents($net)) {
+			throw new Exception("Processor gross, fees and net do not reconcile");
+		}
+		$existing = $payment->Processor;
+		if ($existing !== null)
+		{
+			if ($existing->ProcessorName !== $advice->ProcessorName || $existing->MerchantAccount !== $advice->MerchantAccount
+				|| $existing->CaptureReference !== $advice->CaptureReference || $existing->ClearingBatch !== $advice->ClearingBatch
+				|| $existing->SettlementCurrency !== $currency || $existing->SettlementDate !== $advice->SettlementDate
+				|| $existing->GrossSettlement !== $gross || $existing->NetSettlement !== $net
+				|| ($existing->ProcessorFee ?? 0.0) !== $fee || ($existing->FeeTax ?? 0.0) !== $tax
+				|| $existing->PayoutReference !== $advice->PayoutReference) {
+				throw new Exception("Receipt already reconciled to different processor advice");
+			}
+			return;
+		}
+		$record ProcessorSettlement = {
+			ProcessorName: $advice->ProcessorName, MerchantAccount: $advice->MerchantAccount,
+			MerchantReference: $advice->MerchantReference, AuthorizationCode: $advice->AuthorizationCode,
+			CaptureReference: $advice->CaptureReference, ClearingBatch: $advice->ClearingBatch,
+			SettlementDate: $advice->SettlementDate, SettlementCurrency: $currency, GrossSettlement: $gross,
+			ProcessorFee: $fee, FeeTax: $tax, NetSettlement: $net, ConversionRate: $conversion,
+			PayoutReference: $advice->PayoutReference, PaymentNetwork: $advice->PaymentNetwork
+		};
+		$payment->set_Processor($record);
+	}
+}

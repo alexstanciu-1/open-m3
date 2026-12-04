@@ -1,0 +1,155 @@
+namespace OpenM3\Billing {
+	/** Days in the named calendar month, including the Gregorian century rule. */
+	function month_length(int $year, int $month): int
+	{
+		if ($month < 1 || $month > 12 || $year < 1 || $year > 9999) {
+			throw new Exception("Invalid billing month");
+		}
+		if ($month === 2) {
+			return ($year % 400 === 0 || ($year % 4 === 0 && $year % 100 !== 0)) ? 29 : 28;
+		}
+		return ($month === 4 || $month === 6 || $month === 9 || $month === 11) ? 30 : 31;
+	}
+
+	/** Determine the length of a complete calendar-month billing period from ISO dates. */
+	function calendar_month_days(string $from, string $until): int
+	{
+		$prefix = substr($from, 0, 8);
+		$year = (int)substr($from, 0, 4);
+		$month = (int)substr($from, 5, 2);
+		$days = month_length($year, $month);
+		$yearText = (string)$year;
+		$monthText = (string)$month;
+		$expected = str_repeat("0", 4 - strlen($yearText)) . $yearText . "-"
+			. str_repeat("0", 2 - strlen($monthText)) . $monthText . "-";
+		if ($prefix !== $expected || $from !== $prefix . "01" || $until !== $prefix . (string)$days) {
+			throw new Exception("Expected a complete calendar month");
+		}
+		return $days;
+	}
+
+	/** Price a recurring component on actual service days, applying permanent changes on their effective day. */
+	function monthly_service_charge(Subscription $service, SubscriptionComponent $component, string $from,
+		string $until, int $position, string $category, float $taxRate): nullable<InvoiceLine>
+	{
+		$days = calendar_month_days($from, $until);
+		if (($component->BillingInterval ?? "monthly") !== "monthly" || ($component->BillingAnchorDay ?? 1) !== 1) {
+			throw new Exception("Calendar-month settlement requires a monthly component anchored on day one");
+		}
+		$quantity = $component->Quantity;
+		$price = $component->UnitPrice ?? 0.0;
+		$changes hash<SubscriptionChange,string> = [];
+		$previousQuantityDate = "";
+		$previousPriceDate = "";
+		foreach ($service->Changes as $change)
+		{
+			if ($change->ComponentCode !== $component->ComponentCode || $change->EffectiveDate > $until) {
+				continue;
+			}
+			if ($change->EffectiveUntil !== null || ($change->Currency !== null && $change->Currency !== $service->Contract->Currency)
+				|| ($change->NewQuantity === null && $change->NewPrice === null)
+				|| ($change->NewQuantity ?? 0.0) < 0.0 || ($change->NewPrice ?? 0.0) < 0.0) {
+				throw new Exception("Unsupported recurring tariff change");
+			}
+			$key = $change->EffectiveDate;
+			if (hash_contains($changes, $key)) {
+				throw new Exception("Ambiguous same-day component changes");
+			}
+			$changes[$key] = $change;
+			if ($key < $from && $key > $previousQuantityDate && $change->NewQuantity !== null) {
+				$quantity = $change->NewQuantity;
+				$previousQuantityDate = $key;
+			}
+			if ($key < $from && $key > $previousPriceDate && $change->NewPrice !== null) {
+				$price = $change->NewPrice;
+				$previousPriceDate = $key;
+			}
+		}
+		if ($quantity < 0.0 || $price < 0.0 || $taxRate < 0.0 || ($component->MinimumMonthlyCharge ?? 0.0) < 0.0) {
+			throw new Exception("Invalid monthly tariff");
+		}
+		$prefix = substr($from, 0, 8);
+		$dailySum = 0.0;
+		$activeDays = 0;
+		$first = "";
+		$last = "";
+		for ($day = 1; $day <= $days; $day++)
+		{
+			$date = $prefix . ($day < 10 ? "0" : "") . (string)$day;
+			if (hash_contains($changes, $date))
+			{
+				$change = $changes[$date];
+				if (($change->OldQuantity !== null && $change->OldQuantity !== $quantity)
+					|| ($change->PreviousPrice !== null && $change->PreviousPrice !== $price)) {
+					throw new Exception("Subscription change disagrees with the preceding tariff");
+				}
+				$quantity = $change->NewQuantity ?? $quantity;
+				$price = $change->NewPrice ?? $price;
+			}
+			if (!effective_on($date, $service->StartDate, $service->EndDate)
+				|| !effective_on($date, $service->Contract->EffectiveFrom, $service->Contract->EndDate)
+				|| !effective_on($date, $component->ServiceFrom, $component->ServiceTo)) {
+				continue;
+			}
+			if ($first === "") {
+				$first = $date;
+			}
+			$last = $date;
+			$activeDays++;
+			$dailySum += $quantity * $price;
+		}
+		$floor = $activeDays * ($component->MinimumMonthlyCharge ?? 0.0);
+		$amount = cents(($dailySum < $floor ? $floor : $dailySum) / $days) / 100.0;
+		if ($amount === 0.0) {
+			return null;
+		}
+		$detail LineDetail = {ServiceFrom: $first, ServiceTo: $last, CostCentre: $component->CostCentre};
+		$line InvoiceLine = {
+			Position: $position, ItemCode: $component->ComponentCode, ItemName: $component->ComponentCode . " monthly service",
+			Product: $component->Product, UnitCode: "MONTH", Quantity: 1.0, BaseQuantity: 1.0, UnitPrice: $amount,
+			NetAmount: $amount, TaxCategory: $category, TaxRate: $taxRate, Detail: $detail
+		};
+		return $line;
+	}
+
+	/** Close the monthly service charges and metered overage on a single invoice. */
+	function monthly_service_invoice(Subscription $service, string $from, string $until, string $date,
+		string $number, vector<UsageRun> $usage, string $category, float $taxRate): Invoice
+	{
+		calendar_month_days($from, $until);
+		if ($date < $until || $number === "") {
+			throw new Exception("Invalid closing date or invoice number");
+		}
+		$contract = $service->Contract;
+		$invoice Invoice = {
+			Number: $number, Kind: "invoice", IssueDate: $date, Status: "open", Seller: $contract->Seller,
+			Contract: $contract, Customer: $contract->Customer, BuyerName: $contract->Customer->DisplayName,
+			Currency: $contract->Currency
+		};
+		$codes hash<bool,string> = [];
+		foreach ($service->Components as $component)
+		{
+			if (hash_contains($codes, $component->ComponentCode)) {
+				throw new Exception("Duplicate subscription component code");
+			}
+			$codes[$component->ComponentCode] = true;
+			$fixed = monthly_service_charge($service, $component, $from, $until, count($invoice->Lines) + 1, $category, $taxRate);
+			if ($fixed !== null) {
+				$invoice->Lines[] = $fixed;
+			}
+			if ($component->UsageMeterCode !== null)
+			{
+				$extra = usage_charge($service, $component, $from, $until, $usage, count($invoice->Lines) + 1, $category, $taxRate);
+				if ($extra !== null) {
+					$invoice->Lines[] = $extra;
+				}
+			}
+		}
+		if (count($invoice->Lines) === 0) {
+			throw new Exception("No billable service in the period");
+		}
+		total_invoice($invoice);
+		freeze_invoice_parties($invoice);
+		return $invoice;
+	}
+}

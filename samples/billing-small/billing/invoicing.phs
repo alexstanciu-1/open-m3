@@ -1,0 +1,81 @@
+namespace OpenM3\Billing {
+	/** Round a nonnegative EUR amount to cents for this fixture. */
+	function cents(float $amount): int
+	{
+		return (int)($amount * 100.0 + 0.5);
+	}
+
+	/** Copy the commercial terms and aggregate tax on each category's taxable base. */
+	function issue_invoice(Quote $quote, string $number, string $date): Invoice
+	{
+		if ($quote->Status !== "accepted" || count($quote->Lines) === 0) {
+			throw new Exception("Expected an accepted quote with lines");
+		}
+		$invoice Invoice = {
+			Seller: $quote->Seller, Customer: $quote->Customer, BuyerName: $quote->Customer->DisplayName,
+			Number: $number, Kind: "invoice", Status: "open", IssueDate: $date, Currency: $quote->Currency,
+			NetAmount: 0.0, TaxAmount: 0.0, GrossAmount: 0.0, AmountDueAtIssue: 0.0, OpenAmount: 0.0
+		};
+		foreach ($quote->Lines as $offered)
+		{
+			$category = $offered->TaxCategory ?? "";
+			$rate = $offered->TaxRate ?? 0.0;
+			if ($offered->BaseQuantity <= 0.0 || $offered->UnitPrice < 0.0 || $offered->Quantity < 0.0) {
+				throw new Exception("Invalid offered quantity or price");
+			}
+			$lineCents = cents($offered->Quantity * $offered->UnitPrice / $offered->BaseQuantity);
+			$line InvoiceLine = {
+				Position: $offered->Position, ItemName: $offered->ItemName, UnitCode: $offered->UnitCode,
+				Quantity: $offered->Quantity, UnitPrice: $offered->UnitPrice, BaseQuantity: $offered->BaseQuantity,
+				TaxCategory: $category, TaxRate: $rate, NetAmount: $lineCents / 100.0
+			};
+			$invoice->Lines[] = $line;
+		}
+		total_invoice($invoice);
+		freeze_invoice_parties($invoice);
+		return $invoice;
+	}
+
+	/** Calculate invoice totals and VAT from the issued lines of a fresh invoice. */
+	function total_invoice(Invoice $invoice): void
+	{
+		$netCents = 0;
+		$taxCents = 0;
+		$groups hash<TaxSubtotal,string> = [];
+		foreach ($invoice->Lines as $line)
+		{
+			$category = $line->TaxCategory;
+			$rate = $line->TaxRate ?? 0.0;
+			$netCents += cents($line->NetAmount);
+			$key = $category . "/" . (string)$rate;
+			if (!hash_contains($groups, $key))
+			{
+				$group TaxSubtotal = {Category: $category, Rate: $rate, TaxableAmount: 0.0, TaxAmount: 0.0};
+				$groups[$key] = $group;
+				$invoice->TaxBreakdown[] = $group;
+			}
+			$subtotal = $groups[$key];
+			$subtotal->set_TaxableAmount($subtotal->TaxableAmount + $line->NetAmount);
+		}
+		foreach ($invoice->TaxBreakdown as $subtotal)
+		{
+			$tax = cents($subtotal->TaxableAmount * ($subtotal->Rate ?? 0.0) / 100.0);
+			$subtotal->set_TaxAmount($tax / 100.0);
+			$taxCents += $tax;
+		}
+		$invoice->set_NetAmount($netCents / 100.0);
+		$invoice->set_TaxAmount($taxCents / 100.0);
+		$invoice->set_GrossAmount(($netCents + $taxCents) / 100.0);
+		$invoice->set_AmountDueAtIssue($invoice->GrossAmount);
+		$invoice->set_OpenAmount($invoice->GrossAmount);
+	}
+
+	/** Apply the available receipt balance and leave any excess on the payment. */
+	function apply_receipt(Payment $payment, Invoice $invoice): void
+	{
+		if ($payment->Currency !== $invoice->Currency) {
+			throw new Exception("Receipt currency differs from invoice currency");
+		}
+		allocate_receipt($payment, $invoice, 1.0);
+	}
+}

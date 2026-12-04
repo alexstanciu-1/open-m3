@@ -1,0 +1,176 @@
+namespace OpenM3\Billing {
+	/** Open a service report within the contract term and attach any related customer order. */
+	function start_service_report(Contract $contract, string $number, string $from, string $until,
+		nullable<SalesOrder> $order): ServiceReport
+	{
+		if ($number === "" || billing_day($from) > billing_day($until)
+			|| !effective_on($from, $contract->EffectiveFrom, $contract->EndDate)
+			|| !effective_on($until, $contract->EffectiveFrom, $contract->EndDate)) {
+			throw new Exception("Service report must cover a period inside the contract term");
+		}
+		if ($order !== null && ($order->Contract !== $contract || $order->Seller !== $contract->Seller
+			|| $order->Customer !== $contract->Customer || $order->Currency !== $contract->Currency)) {
+			throw new Exception("Service order belongs to a different contract");
+		}
+		$report ServiceReport = {
+			Number: $number, Seller: $contract->Seller, Customer: $contract->Customer, Contract: $contract, Order: $order,
+			PeriodFrom: $from, PeriodTo: $until, Status: "draft"
+		};
+		return $report;
+	}
+
+	/** Read a 24-hour local clock value expressed as HH:MM. */
+	function work_clock_minutes(string $clock): int
+	{
+		if (strlen($clock) !== 5 || substr($clock, 2, 1) !== ":") {
+			throw new Exception("Expected a time of day in HH:MM");
+		}
+		for ($n = 0; $n < 5; $n++) {
+			if ($n !== 2 && !str_contains("0123456789", substr($clock, $n, 1))) {
+				throw new Exception("Invalid work clock digits");
+			}
+		}
+		$hour = (int)substr($clock, 0, 2);
+		$minute = (int)substr($clock, 3, 2);
+		if ($hour > 23 || $minute > 59) {
+			throw new Exception("Work time outside calendar day");
+		}
+		return $hour * 60 + $minute;
+	}
+
+	/** Check the service date and reconcile same-day timed entries to billable and nonbillable minutes. */
+	function verify_service_entry(ServiceReport $report, ServiceEntry $entry): void
+	{
+		if ($entry->Position <= 0 || !effective_on($entry->WorkDate, $report->PeriodFrom, $report->PeriodTo)
+			|| $entry->BillableQuantity < 0.0 || ($entry->NonbillableQuantity ?? 0.0) < 0.0 || $entry->UnitCode === ""
+			|| ($entry->ServiceCode ?? "") === "" || ($entry->WorkerCode ?? "") === "") {
+			throw new Exception("Invalid reported service, worker, date or quantities");
+		}
+		$start = $entry->StartedAtLocal;
+		$end = $entry->EndedAtLocal;
+		$break = $entry->BreakMinutes ?? 0;
+		if ($start === null && $end === null && $break === 0) {
+			return;
+		}
+		if ($start === null || $end === null || ($entry->TimeZone ?? "") === "" || $entry->UnitCode !== "HUR" || $break < 0) {
+			throw new Exception("Hourly timesheet requires both times, a zone and valid break minutes");
+		}
+		$worked = work_clock_minutes($end) - work_clock_minutes($start) - $break;
+		$reported = ($entry->BillableQuantity + ($entry->NonbillableQuantity ?? 0.0)) * 60.0;
+		if ($worked <= 0 || $reported < $worked - 0.000001 || $reported > $worked + 0.000001) {
+			throw new Exception("Time interval differs from reported work and breaks");
+		}
+	}
+
+	/** Resolve the dated commercial rate for an approved service code and product. */
+	function service_rate_line(Contract $contract, ServiceEntry $entry): int
+	{
+		$position = 0;
+		foreach ($contract->Rates as $rate)
+		{
+			if ($rate->RateCode !== $entry->ServiceCode || $rate->UnitCode !== $entry->UnitCode
+				|| $rate->Product !== $entry->Product || !effective_on($entry->WorkDate, $rate->EffectiveFrom, $rate->EffectiveTo)) {
+				continue;
+			}
+			if ($position !== 0 || $rate->LineNumber <= 0) {
+				throw new Exception("Ambiguous service code on contract");
+			}
+			$position = $rate->LineNumber;
+		}
+		if ($position === 0) {
+			throw new Exception("Missing service tariff");
+		}
+		return $position;
+	}
+
+	/** Submit only reports whose dated entries reconcile and have distinct positions. */
+	function submit_service_report(ServiceReport $report, string $date): void
+	{
+		if ($report->Status !== "draft" || $report->Contract === null || $date < $report->PeriodTo || count($report->Lines) === 0) {
+			throw new Exception("Service report cannot be submitted");
+		}
+		$positions hash<bool,int> = [];
+		foreach ($report->Lines as $entry)
+		{
+			verify_service_entry($report, $entry);
+			service_rate_line($report->Contract, $entry);
+			if (hash_contains($positions, $entry->Position)) {
+				throw new Exception("Duplicate service report line number");
+			}
+			$positions[$entry->Position] = true;
+		}
+		$report->set_SubmittedDate($date);
+		$report->set_Status("submitted");
+	}
+
+	/** Record customer approval from a currently appointed service approver. */
+	function approve_service_report(ServiceReport $report, Contact $approver, string $date, string $reference): void
+	{
+		if ($report->Status !== "submitted" || $report->SubmittedDate === null || $date < $report->SubmittedDate
+			|| $reference === "" || !effective_on($date, $approver->ActiveFrom, $approver->ActiveTo)) {
+			throw new Exception("Invalid service approval");
+		}
+		foreach ($report->Customer->Contacts as $link)
+		{
+			if ($link->Contact === $approver && $link->Role === "service_approver"
+				&& effective_on($date, $link->EffectiveFrom, $link->EffectiveTo)) {
+				$report->set_ApprovedBy($approver);
+				$report->set_ApprovedDate($date);
+				$report->set_CustomerReference($reference);
+				$report->set_Status("approved");
+				return;
+			}
+		}
+		throw new Exception("Customer has not appointed this service approver");
+	}
+
+	/** Issue approved service quantities at the tariff on each work date, retaining the ticket and approval evidence. */
+	function invoice_services(ServiceReport $report, string $number, string $date, string $category, float $taxRate): Invoice
+	{
+		$contract = $report->Contract;
+		if ($report->Status !== "approved" || $contract === null || $report->ApprovedDate === null
+			|| $date < $report->ApprovedDate || $number === "" || $taxRate < 0.0) {
+			throw new Exception("Only approved services may be invoiced");
+		}
+		$invoice Invoice = {
+			Number: $number, Kind: "invoice", Status: "open", IssueDate: $date, Contract: $contract, Seller: $report->Seller,
+			Customer: $report->Customer, BuyerName: $report->Customer->DisplayName, Currency: $contract->Currency
+		};
+		foreach ($report->Lines as $entry)
+		{
+			verify_service_entry($report, $entry);
+			if ($entry->BillableQuantity === 0.0) {
+				continue;
+			}
+			$position = service_rate_line($contract, $entry);
+			$tariff = contract_tariff($contract, $position, $entry->WorkDate);
+			$net = contract_line_net($contract, $position, $entry->BillableQuantity, $entry->UnitCode, $entry->WorkDate);
+			$evidence DeliveryEvidence = {
+				DeliveryNumber: $report->Number, DeliveryDate: $report->ApprovedDate, ReceiptNumber: $report->CustomerReference,
+				SiteCode: $report->ServiceSite, File: $report->Evidence
+			};
+			$detail LineDetail = {
+				ServiceFrom: $entry->WorkDate, ServiceTo: $entry->WorkDate, WorkOrderNumber: $entry->TicketReference,
+				ContractLineReference: (string)$position, CostCentre: $entry->CostCentre
+			};
+			$detail->Evidence[] = $evidence;
+			if ($report->Order !== null) {
+				$detail->set_OrderNumber($report->Order->Number);
+			}
+			$line InvoiceLine = {
+				Position: $entry->Position, Product: $entry->Product, ItemCode: $entry->ServiceCode,
+				ItemName: $entry->Narrative ?? "Contract service", UnitCode: $entry->UnitCode, Quantity: $entry->BillableQuantity,
+				UnitPrice: $tariff->UnitPrice ?? 0.0, BaseQuantity: $tariff->BaseQuantity ?? 1.0,
+				NetAmount: $net, TaxCategory: $category, TaxRate: $taxRate, Detail: $detail
+			};
+			$invoice->Lines[] = $line;
+		}
+		if (count($invoice->Lines) === 0) {
+			throw new Exception("Service report contains no billable work");
+		}
+		total_invoice($invoice);
+		freeze_invoice_parties($invoice);
+		$report->set_Status("invoiced");
+		return $invoice;
+	}
+}

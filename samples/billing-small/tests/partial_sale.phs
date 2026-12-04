@@ -1,0 +1,90 @@
+namespace OpenM3\Billing {
+	/** Verify two dispatches retain the agreed price and settle against a single receipt. */
+	function check_partial_sale(): void
+	{
+		$seller Party = {DisplayName: "Supply Co"};
+		$buyer Party = {DisplayName: "Workshop"};
+		$customer Customer = {
+			Seller: $seller, Party: $buyer, AccountCode: "WS", DisplayName: "Workshop", State: "active", Currency: "EUR"
+		};
+		$product Product = {Sku: "P10", Name: "Pins", UnitCode: "EA"};
+		$price CatalogPrice = {Product: $product, UnitPrice: 80.0, BaseQuantity: 10.0, UnitCode: "EA"};
+		$quote Quote = {
+			Seller: $seller, Customer: $customer, Number: "Q10", Revision: 1, Status: "offered", Currency: "EUR",
+			IssueDate: "2026-12-01", NetAmount: 80.0, TaxAmount: 0.0, GrossAmount: 80.0
+		};
+		$list PriceList = {Seller: $seller, Currency: "EUR", Code: "TRADE"};
+		$retail CatalogPrice = {Product: $product, UnitPrice: 12.0, UnitCode: "EA"};
+		$price->set_MinimumQuantity(10.0);
+		$list->set_Prices([$price, $retail]);
+		$quoted = catalogue_offer($quote, $list, $product, 7, 10.0, "EA", 80.0, "E", 0.0);
+		$quote->Lines[] = $quoted;
+		accept_quote($quote, 1, "2026-12-01", "Workshop buyer", "PO-120");
+		accept_quote($quote, 1, "2026-12-01", "Workshop buyer", "PO-120");
+		check_contract_changes($quote);
+		$order = confirm_order($quote, "SO10", "2026-12-01");
+		$approval PurchaseAuthorization = {
+			Number: "PO-120", Customer: $customer, Seller: $seller, Currency: "EUR", ValidFrom: "2026-12-01",
+			Status: "approved", AuthorizedAmount: 160.0
+		};
+		$limit PurchaseLimit = {
+			Position: 1, Product: $product, Description: "Pins", UnitCode: "EA", MaximumQuantity: 15.0, UnitPriceCap: 8.0
+		};
+		$approval->set_Lines([$limit]);
+		$prior vector<SalesOrder> = [];
+		authorize_purchase($order, $approval, $prior);
+		$prior[] = $order;
+		$extra = confirm_order($quote, "SO11", "2026-12-02");
+		$denied = false;
+		try {
+			authorize_purchase($extra, $approval, $prior);
+		}
+		catch (Exception $error) {
+			$denied = true;
+		}
+		if (!$denied || $extra->BuyerOrderNumber !== null || $order->BuyerOrderNumber !== "PO-120") {
+			throw new Exception("Cumulative buyer quantity limit was not enforced");
+		}
+		$history vector<Shipment> = [];
+		$first = ship_line($order, 7, 6.0, $history, "S1", "2026-12-02");
+		$history[] = $first;
+		$address Address = {Street: "One Street", City: "Cluj", CountryCode: "RO"};
+		$buyer->set_BillingAddress($address);
+		$a = invoice_shipment($first, "I1", "2026-12-02");
+		$address->set_Street("Two Street");
+		$price->set_UnitPrice(120.0);
+		$quoted->set_UnitPrice($price->UnitPrice);
+		$rejected = false;
+		try {
+			ship_line($order, 7, 5.0, $history, "S-OVER", "2026-12-03");
+		}
+		catch (Exception $error) {
+			$rejected = true;
+		}
+		if (!$rejected) {
+			throw new Exception("Allowed dispatch of five with only four outstanding");
+		}
+		$second = ship_line($order, 7, 4.0, $history, "S2", "2026-12-03");
+		$b = invoice_shipment($second, "I2", "2026-12-03");
+		if ($a->Issued->Buyer->Address->Street !== "One Street" || $b->Issued->Buyer->Address->Street !== "Two Street"
+			|| $first->Lines[0]->OutstandingQuantity !== 4.0 || $second->Lines[0]->OutstandingQuantity !== 0.0
+			|| $a->Lines[0]->Quantity !== 6.0 || $b->Lines[0]->Quantity !== 4.0
+			|| $b->Lines[0]->UnitPrice !== 80.0 || $b->Lines[0]->BaseQuantity !== 10.0
+			|| $a->NetAmount !== 48.0 || $b->NetAmount !== 32.0) {
+			throw new Exception("Incorrect partial dispatch, agreed price or invoice amount");
+		}
+		$receipt Payment = {
+			Seller: $seller, Payer: $buyer, ReceiptNumber: "R1", ReceivedDate: "2026-12-04",
+			Currency: "EUR", Amount: 80.0, UnappliedAmount: 80.0, State: "received"
+		};
+		apply_receipt($receipt, $a);
+		apply_receipt($receipt, $b);
+		if (count($receipt->Allocations) !== 2 || $receipt->UnappliedAmount !== 0.0
+			|| $receipt->Allocations[0]->Invoice !== $a || $receipt->Allocations[0]->Amount !== 48.0
+			|| $receipt->Allocations[1]->Invoice !== $b || $receipt->Allocations[1]->Amount !== 32.0
+			|| $a->Status !== "paid" || $b->Status !== "paid" || $a->OpenAmount !== 0.0 || $b->OpenAmount !== 0.0) {
+			throw new Exception("Incorrect receipt split or invoice balances");
+		}
+		check_sale_return($a);
+	}
+}

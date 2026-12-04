@@ -1,0 +1,260 @@
+namespace OpenM3\Billing {
+	/** Locate the issued line named by the buyer and reject ambiguous line numbers. */
+	function issued_line(Invoice $original, int $position): InvoiceLine
+	{
+		$selected nullable<InvoiceLine> = null;
+		foreach ($original->Lines as $line)
+		{
+			if ($line->Position === $position) {
+				if ($selected !== null) {
+					throw new Exception("Duplicate position on original invoice");
+				}
+				$selected = $line;
+			}
+		}
+		if ($selected === null || $selected->Quantity <= 0.0) {
+			throw new Exception("Return must identify a positive issued quantity");
+		}
+		return $selected;
+	}
+
+	/** Open a merchandise return against the issued document and its original parties. */
+	function request_return(Invoice $invoice, string $number, string $date, string $reason): ReturnRequest
+	{
+		if ($invoice->Kind !== "invoice" || $date < $invoice->IssueDate || $number === "" || $reason === "") {
+			throw new Exception("Invalid merchandise return request");
+		}
+		$request ReturnRequest = {
+			Number: $number, RequestedDate: $date, OriginalDocument: $invoice, Seller: $invoice->Seller,
+			Customer: $invoice->Customer, ReasonCode: $reason, Status: "requested"
+		};
+		return $request;
+	}
+
+	/** Copy product and unit from the invoice and keep a single request line per original line. */
+	function add_return_line(ReturnRequest $request, int $position, float $quantity, string $reason): void
+	{
+		$invoice = $request->OriginalDocument;
+		if ($request->Status !== "requested" || $invoice === null || $reason === "") {
+			throw new Exception("Return lines require an open request and a reason");
+		}
+		$issued = issued_line($invoice, $position);
+		if ($quantity <= 0.0 || $quantity > $issued->Quantity) {
+			throw new Exception("Invalid requested quantity");
+		}
+		foreach ($request->Lines as $previous) {
+			if ($previous->InvoiceLineNumber === $position) {
+				throw new Exception("Invoice line already present on return");
+			}
+		}
+		$line ReturnLine = {
+			Position: count($request->Lines) + 1, InvoiceLineNumber: $position, Product: $issued->Product,
+			RequestedQuantity: $quantity, UnitCode: $issued->UnitCode, ReasonCode: $reason
+		};
+		$request->Lines[] = $line;
+	}
+
+	/** Units still reserved by authorizations or already credited following inspection. */
+	function prior_return_units(ReturnRequest $request, int $position, vector<ReturnRequest> $history,
+		bool $creditedOnly): float
+	{
+		$total = 0.0;
+		foreach ($history as $previous)
+		{
+			if ($previous === $request || $previous->OriginalDocument !== $request->OriginalDocument) {
+				continue;
+			}
+			foreach ($previous->Lines as $line)
+			{
+				if ($line->InvoiceLineNumber !== $position) {
+					continue;
+				}
+				if ($previous->Status === "credited" || (!$creditedOnly && $previous->Status === "received")) {
+					$total += $line->ReceivedQuantity ?? 0.0;
+				}
+				else if (!$creditedOnly && $previous->Status === "authorized") {
+					$total += $line->AuthorizedQuantity ?? 0.0;
+				}
+			}
+		}
+		return $total;
+	}
+
+	/** Reserve all requested quantities only after the entire request passes validation. */
+	function authorize_return(ReturnRequest $request, string $date, vector<ReturnRequest> $history): void
+	{
+		$original = $request->OriginalDocument;
+		if ($original === null || $request->Status !== "requested" || $date < $request->RequestedDate
+			|| count($request->Lines) === 0 || $request->Seller !== $original->Seller || $request->Customer !== $original->Customer) {
+			throw new Exception("Return cannot be authorized");
+		}
+		$positions hash<bool,int> = [];
+		foreach ($request->Lines as $line)
+		{
+			$position = $line->InvoiceLineNumber ?? 0;
+			$issued = issued_line($original, $position);
+			$used = prior_return_units($request, $position, $history, false);
+			if (hash_contains($positions, $position) || $issued->Product !== $line->Product || $issued->UnitCode !== $line->UnitCode
+				|| $line->RequestedQuantity <= 0.0 || $line->RequestedQuantity > $issued->Quantity - $used) {
+				throw new Exception("Requested return exceeds the unreserved invoice quantity or conflicts with the original");
+			}
+			$positions[$position] = true;
+		}
+		foreach ($request->Lines as $line) {
+			$line->set_AuthorizedQuantity($line->RequestedQuantity);
+		}
+		$request->set_AuthorizedDate($date);
+		$request->set_Status("authorized");
+	}
+
+	/** Inspect a return line. Damaged goods can qualify for credit without returning to stock. */
+	function inspect_return_line(ReturnRequest $request, int $position, float $received, float $restock,
+		string $condition, string $date): void
+	{
+		if ($request->Status !== "authorized" || $date < ($request->AuthorizedDate ?? $request->RequestedDate)
+			|| $condition === "" || $received < 0.0 || $restock < 0.0 || $restock > $received) {
+			throw new Exception("Invalid return inspection");
+		}
+		foreach ($request->Lines as $line)
+		{
+			if ($line->Position !== $position) {
+				continue;
+			}
+			if ($received > ($line->AuthorizedQuantity ?? 0.0) || $line->ReceivedQuantity !== null) {
+				throw new Exception("Receipt exceeds authorization or was already inspected");
+			}
+			$line->set_ReceivedQuantity($received);
+			$line->set_RestockQuantity($restock);
+			$line->set_ConditionCode($condition);
+			$line->set_DecisionDate($date);
+			return;
+		}
+		throw new Exception("Unknown return position");
+	}
+
+	/** Close inspection after each authorized line is accounted for, including short deliveries. */
+	function close_return_receipt(ReturnRequest $request, string $date): void
+	{
+		if ($request->Status !== "authorized" || count($request->Lines) === 0) {
+			throw new Exception("An authorized return is required");
+		}
+		foreach ($request->Lines as $line) {
+			if ($line->ReceivedQuantity === null || $line->DecisionDate === null || $date < $line->DecisionDate) {
+				throw new Exception("Return inspection incomplete");
+			}
+		}
+		$request->set_ReceivedDate($date);
+		$request->set_Status("received");
+	}
+
+	/** Allocate rounding over successive credits against the original tax subtotal. */
+	function reconcile_credit_tax(Invoice $credit, Invoice $original, vector<ReturnRequest> $history): void
+	{
+		$taxCents = 0;
+		foreach ($credit->TaxBreakdown as $group)
+		{
+			$originalGroup nullable<TaxSubtotal> = null;
+			foreach ($original->TaxBreakdown as $source)
+			{
+				if ($source->Category === $group->Category && $source->Rate === $group->Rate) {
+					if ($originalGroup !== null) {
+						throw new Exception("Ambiguous original tax subtotal");
+					}
+					$originalGroup = $source;
+				}
+			}
+			if ($originalGroup === null) {
+				throw new Exception("Credit refers to an unknown original tax category");
+			}
+			$creditedBasis = 0;
+			$creditedTax = 0;
+			foreach ($history as $previous)
+			{
+				$document = $previous->CreditDocument;
+				if ($document === null || $previous->OriginalDocument !== $original || $previous->Status !== "credited") {
+					continue;
+				}
+				foreach ($document->TaxBreakdown as $prior) {
+					if ($prior->Category === $group->Category && $prior->Rate === $group->Rate) {
+						$creditedBasis += cents($prior->TaxableAmount);
+						$creditedTax += cents($prior->TaxAmount);
+					}
+				}
+			}
+			$basis = $creditedBasis + cents($group->TaxableAmount);
+			$originalBasis = cents($originalGroup->TaxableAmount);
+			if ($basis > $originalBasis) {
+				throw new Exception("Credit exceeds original taxable base");
+			}
+			$cumulativeTax = cents(($basis / 100.0) * ($group->Rate ?? 0.0) / 100.0);
+			if ($basis === $originalBasis) {
+				$cumulativeTax = cents($originalGroup->TaxAmount);
+			}
+			if ($cumulativeTax < $creditedTax || $cumulativeTax > cents($originalGroup->TaxAmount)) {
+				throw new Exception("Credit history exceeds original tax");
+			}
+			$currentTax = $cumulativeTax - $creditedTax;
+			$group->set_TaxAmount($currentTax / 100.0);
+			$taxCents += $currentTax;
+		}
+		$credit->set_TaxAmount($taxCents / 100.0);
+		$credit->set_GrossAmount((cents($credit->NetAmount) + $taxCents) / 100.0);
+		$credit->set_AmountDueAtIssue($credit->GrossAmount);
+		$credit->set_OpenAmount($credit->GrossAmount);
+	}
+
+	/** Issue a positive credit document for the received portion at its original net value. */
+	function credit_return(ReturnRequest $request, string $number, string $date, vector<ReturnRequest> $history): Invoice
+	{
+		$previous = $request->CreditDocument;
+		if ($previous !== null && $request->Status === "credited" && $previous->Number === $number
+			&& $previous->IssueDate === $date) {
+			return $previous;
+		}
+		$original = $request->OriginalDocument;
+		if ($original === null || $request->Status !== "received" || $number === "" || $previous !== null
+			|| $date < ($request->ReceivedDate ?? $request->RequestedDate) || count($original->Adjustments) !== 0) {
+			throw new Exception("Cannot credit this receipt or allocate its document adjustments");
+		}
+		$credit Invoice = {
+			Number: $number, IssueDate: $date, Kind: "credit_note", Status: "open", Seller: $original->Seller,
+			Customer: $original->Customer, BuyerName: $original->BuyerName, Currency: $original->Currency
+		};
+		foreach ($request->Lines as $line)
+		{
+			$quantity = $line->ReceivedQuantity ?? 0.0;
+			if ($quantity === 0.0) {
+				continue;
+			}
+			$position = $line->InvoiceLineNumber ?? 0;
+			$sold = issued_line($original, $position);
+			$already = prior_return_units($request, $position, $history, true);
+			if ($quantity < 0.0 || $quantity + $already > $sold->Quantity) {
+				throw new Exception("Credit exceeds the issued line quantity");
+			}
+			$share = $sold->NetAmount / $sold->Quantity;
+			$net = cents(($already + $quantity) * $share) - cents($already * $share);
+			$item InvoiceLine = {
+				Position: $sold->Position, Product: $sold->Product, ItemCode: $sold->ItemCode, ItemName: $sold->ItemName,
+				Quantity: $quantity, UnitCode: $sold->UnitCode, UnitPrice: $sold->UnitPrice, BaseQuantity: $sold->BaseQuantity,
+				TaxCategory: $sold->TaxCategory, TaxRate: $sold->TaxRate, NetAmount: $net / 100.0
+			};
+			$credit->Lines[] = $item;
+		}
+		if (count($credit->Lines) === 0) {
+			throw new Exception("No received merchandise to credit");
+		}
+		$reference PriorDocument = {
+			OriginalInvoice: $original, ExternalNumber: $original->Number, IssueDate: $original->IssueDate,
+			ReasonCode: $request->ReasonCode, RelationCode: "merchandise_return", OriginalCurrency: $original->Currency,
+			OriginalNetAmount: $original->NetAmount, OriginalTaxAmount: $original->TaxAmount
+		};
+		$credit->PriorDocuments[] = $reference;
+		total_invoice($credit);
+		reconcile_credit_tax($credit, $original, $history);
+		$request->set_CreditDocument($credit);
+		$request->set_ResolutionDate($date);
+		$request->set_Status("credited");
+		return $credit;
+	}
+}

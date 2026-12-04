@@ -3,6 +3,7 @@ import argparse
 from contextlib import ExitStack
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -44,6 +45,10 @@ with ExitStack() as cleanup:
     sources, metadata = generate(args.reader.resolve(), compiler, generated, models, "php", reflection=args.reflection)
     if not args.model_only:
         sources.extend(export_sources(metadata, generated))
+    if args.workload:
+        for folder in ("billing", "tests"):
+            for source in sorted((sample / folder).glob("*.phs")):
+                sources.append(Path(shutil.copy(source, generated)))
     project = model_project(generated, sources, entry, reflection=args.reflection)
     if args.reflection:
         status = reflect(compiler, project, compiler / "build/clang/native-layout/facts.json", sources, generated, False)

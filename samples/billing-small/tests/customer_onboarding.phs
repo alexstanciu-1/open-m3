@@ -1,0 +1,61 @@
+namespace OpenM3\Billing {
+	/** Convert two leads to one account and verify the spendable facility after approval. */
+	function check_onboarding(): void
+	{
+		$app = new App();
+		$seller Party = {DisplayName: "Trading"};
+		$buyer Party = {DisplayName: "Fabrication"};
+		$app->set_Parties([$seller, $buyer]);
+		$rep SalesPerson = {StaffCode: "E1", DisplayName: "Manager"};
+		$lead Lead = {
+			Seller: $seller, CompanyName: "Fabrication", ContactName: "Purchaser",
+			Email: "orders@example.com", Status: "new", ReceivedDate: "2026-02-01"
+		};
+		qualify_lead($lead, $rep, "2026-02-02");
+		$account = convert_lead($app, $lead, $buyer, "F1", "EUR", "2026-02-03");
+		$repeat = convert_lead($app, $lead, $buyer, "F1", "EUR", "2026-02-03");
+		$referral Lead = {Seller: $seller, CompanyName: "Fabrication", Telephone: "123", Status: "contacted"};
+		qualify_lead($referral, $rep, "2026-02-03");
+		if (convert_lead($app, $referral, $buyer, "F1", "EUR", "2026-02-03") !== $account
+			|| $repeat !== $account || count($app->Customers) !== 1 || count($app->Contacts) !== 1) {
+			throw new Exception("Converted duplicate customer or contact");
+		}
+		submit_onboarding($account, 500.0, "2026-02-04", null);
+		$account->Onboarding->set_RegistrationCheckedDate("2026-02-04");
+		$denied = false;
+		try {
+			open_credit_account($account, $rep, "2026-02-05", "2027-02-05", "low", 1000.0, 30, "NET30");
+		}
+		catch (Exception $error) {
+			$denied = true;
+		}
+		if (!$denied || $account->Credit !== null || $account->State !== "onboarding") {
+			throw new Exception("Credit facility opened without tax review");
+		}
+		$account->Onboarding->set_TaxCheckedDate("2026-02-05");
+		open_credit_account($account, $rep, "2026-02-05", "2027-02-05", "low", 1000.0, 30, "NET30");
+		$invoice Invoice = {
+			Seller: $seller, Customer: $account, Number: "S1", Kind: "invoice", IssueDate: "2026-03-01",
+			Currency: "EUR", Status: "open", OpenAmount: 125.0
+		};
+		$credit Invoice = {
+			Seller: $seller, Customer: $account, Number: "C1", Kind: "credit_note", IssueDate: "2026-03-01",
+			Currency: "EUR", Status: "open", OpenAmount: 15.0
+		};
+		$documents vector<Invoice> = [$invoice, $credit];
+		if (available_trade_credit($account, "2026-03-02", $documents) !== 890.0) {
+			throw new Exception("Trade exposure did not include both invoice and credit note");
+		}
+		$buyerContact = $account->Contacts[0]->Contact;
+		assign_account_contact($account, $buyerContact, "billing", "2026-03-01", "2026-03-31", "recipient", "", 0);
+		$replacement Contact = {Name: "Accounts", Email: "accounts@example.com"};
+		assign_account_contact($account, $replacement, "billing", "2026-04-01", null, "recipient", "recipient", 0);
+		$preferences BillingPreference = {Channel: "email", StatementMailbox: "statements@example.com"};
+		$account->set_Preferences($preferences);
+		if (delivery_mailbox($account, "invoice", "2026-03-31") !== "orders@example.com"
+			|| delivery_mailbox($account, "invoice", "2026-04-01") !== "accounts@example.com"
+			|| delivery_mailbox($account, "statement", "2026-04-01") !== "statements@example.com") {
+			throw new Exception("Incorrect dated billing contact or statement destination");
+		}
+	}
+}

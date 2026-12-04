@@ -1,0 +1,52 @@
+namespace OpenM3\Billing {
+	/** Establish a signed rate, reject stale change terms and read prices across a temporary amendment. */
+	function check_contract_changes(Quote $quote): void
+	{
+		$contract = contract_from_offer($quote, "C-2026", "2026-12-01", "2027-12-31");
+		$change RateChange = {
+			LineNumber: 7, PreviousUnitPrice: 75.0, NewUnitPrice: 90.0, Currency: "EUR", BaseQuantity: 10.0,
+			NewMinimumCharge: 25.0
+		};
+		$revision Amendment = {
+			Revision: 2, PreviousRevision: 1, SignedDate: "2026-12-08", EffectiveDate: "2027-01-01",
+			ExpiryDate: "2027-03-31", Reason: "Seasonal materials surcharge", AmendmentNumber: "C-A1"
+		};
+		$revision->set_RateChanges([$change]);
+		$denied = false;
+		try {
+			record_price_amendment($contract, $revision);
+		}
+		catch (Exception $error) {
+			$denied = true;
+		}
+		if (!$denied || $contract->Revision !== 1 || count($contract->Amendments) !== 0) {
+			throw new Exception("Stale amendment was recorded");
+		}
+		$change->set_PreviousUnitPrice(80.0);
+		record_price_amendment($contract, $revision);
+		$change->set_NewUnitPrice(115.0);
+		$revision->set_ExpiryDate("2027-01-02");
+		if (contract_line_net($contract, 7, 6.0, "EA", "2026-12-31") !== 48.0
+			|| contract_line_net($contract, 7, 6.0, "EA", "2027-01-01") !== 54.0
+			|| contract_line_net($contract, 7, 2.0, "EA", "2027-03-31") !== 25.0
+			|| contract_line_net($contract, 7, 2.0, "EA", "2027-04-01") !== 16.0) {
+			throw new Exception("Incorrect historical price, minimum or expiry");
+		}
+		check_reported_services($contract);
+		$clause PriceIndexClause = {
+			SeriesCode: "materials", BaseIndexValue: 100.0, FirstReviewDate: "2027-06-01", ReviewIntervalMonths: 12,
+			FixedSharePercent: 50.0, IndexedSharePercent: 50.0, CapPercent: 4.0, FloorPercent: 0.0, LagMonths: 2
+		};
+		$contract->set_Indexation($clause);
+		$positions vector<int> = [7];
+		$review = prepare_index_review($contract, $positions, "materials", "2027-04", 120.0, "2027-06-01", "C-A2");
+		if ($contract->Revision !== 2 || $review->RateChanges[0]->NewUnitPrice !== 83.2) {
+			throw new Exception("Draft index review did not use the capped change from the original base");
+		}
+		$review->set_SignedDate("2027-05-30");
+		record_price_amendment($contract, $review);
+		if ($contract->Revision !== 3 || contract_line_net($contract, 7, 10.0, "EA", "2027-06-02") !== 83.2) {
+			throw new Exception("Signed index review did not reach service pricing");
+		}
+	}
+}

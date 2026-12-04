@@ -1,0 +1,85 @@
+namespace OpenM3\Billing {
+	/** Test an inclusive validity window using model dates in ISO calendar order. */
+	function effective_on(string $date, nullable<string> $from, nullable<string> $until): bool
+	{
+		return ($from === null || $date >= $from) && ($until === null || $date <= $until);
+	}
+
+	/** Choose the highest qualifying quantity tier for an order value in list currency. */
+	function catalogue_tier(PriceList $list, Product $product, string $unit, float $quantity,
+		string $date, float $orderValue): CatalogPrice
+	{
+		if ($quantity <= 0.0 || $orderValue < 0.0 || !effective_on($date, $list->ValidFrom, $list->ValidUntil)) {
+			throw new Exception("Invalid quantity, order value or price-list date");
+		}
+		$selected nullable<CatalogPrice> = null;
+		$threshold = -1.0;
+		$ambiguous = false;
+		foreach ($list->Prices as $price)
+		{
+			$minimum = $price->MinimumQuantity ?? 0.0;
+			if ($price->Product !== $product || ($price->UnitCode ?? $product->UnitCode) !== $unit
+				|| !effective_on($date, $price->ValidFrom, $price->ValidUntil)
+				|| $quantity < $minimum || $quantity > ($price->MaximumQuantity ?? $quantity)
+				|| $orderValue < ($price->MinimumOrderValue ?? 0.0) || $minimum < $threshold) {
+				continue;
+			}
+			$ambiguous = $selected !== null && $minimum === $threshold;
+			$selected = $price;
+			$threshold = $minimum;
+		}
+		if ($selected === null || $ambiguous) {
+			throw new Exception("Price list has no unique applicable tier");
+		}
+		return $selected;
+	}
+
+	/** Snapshot a net catalogue price into an offered line, preserving the pack basis. */
+	function catalogue_offer(Quote $quote, PriceList $list, Product $product, int $position,
+		float $quantity, string $unit, float $orderValue, string $taxCategory, float $taxRate): QuoteLine
+	{
+		if ($quote->Currency !== $list->Currency || $quote->Seller !== $list->Seller) {
+			throw new Exception("Quote and price list must share seller and currency");
+		}
+		$price = catalogue_tier($list, $product, $unit, $quantity, $quote->IssueDate, $orderValue);
+		$base = $price->BaseQuantity ?? 1.0;
+		if ($price->UnitPrice < 0.0 || $base <= 0.0 || $taxRate < 0.0
+			|| ($price->TaxInclusionCode ?? "net") !== "net") {
+			throw new Exception("Expected a valid net catalogue price");
+		}
+		$line QuoteLine = {
+			Position: $position, Product: $product, ItemCode: $product->Sku, ItemName: $product->Name,
+			UnitCode: $unit, Quantity: $quantity, UnitPrice: $price->UnitPrice, BaseQuantity: $base,
+			ListUnitPrice: $price->ListPrice, TaxCategory: $taxCategory, TaxRate: $taxRate,
+			PriceValidUntil: $price->ValidUntil, NetAmount: cents($quantity * $price->UnitPrice / $base) / 100.0
+		};
+		return $line;
+	}
+
+	/** Bind the buyer's acceptance to the offered revision and its validity dates. */
+	function accept_quote(Quote $quote, int $revision, string $date, string $signer, string $reference): void
+	{
+		$previous = $quote->Acceptance;
+		if ($quote->Status === "accepted" && $previous !== null && $revision === $quote->Revision
+			&& $previous->AcceptedRevision === $revision && $previous->AcceptanceReference === $reference
+			&& $previous->SignerName === $signer && $previous->AcceptedDate === $date) {
+			return;
+		}
+		if ($quote->Status !== "offered" || $previous !== null || $revision !== $quote->Revision
+			|| $signer === "" || $reference === "" || count($quote->Lines) === 0
+			|| !effective_on($date, $quote->IssueDate, $quote->ExpiresOn)) {
+			throw new Exception("Quote cannot be accepted for this revision, signer or date");
+		}
+		foreach ($quote->Lines as $line) {
+			if (!effective_on($date, null, $line->PriceValidUntil)) {
+				throw new Exception("An offered price has expired");
+			}
+		}
+		$acceptance QuoteAcceptance = {
+			AcceptedDate: $date, SignerName: $signer, AcceptedRevision: $revision,
+			AcceptanceReference: $reference, Currency: $quote->Currency
+		};
+		$quote->set_Acceptance($acceptance);
+		$quote->set_Status("accepted");
+	}
+}

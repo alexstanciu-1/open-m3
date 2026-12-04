@@ -1,0 +1,59 @@
+namespace OpenM3\Billing {
+	/** Set up an accepted offer with a per-pack price and two tax categories. */
+	function offer_line(int $position, string $name, float $qty, float $price, float $base, string $category, float $rate): QuoteLine
+	{
+		$line QuoteLine = {
+			Position: $position, ItemName: $name, UnitCode: "EA", Quantity: $qty,
+			UnitPrice: $price, BaseQuantity: $base, TaxCategory: $category, TaxRate: $rate,
+			NetAmount: cents($qty * $price / $base) / 100.0
+		};
+		return $line;
+	}
+
+	/** Verify the quote, receipt and CSV example. */
+	function check_quote_receipt(): void
+	{
+		$seller Party = {DisplayName: "Service company"};
+		$buyer Party = {DisplayName: "Northwind"};
+		$customer Customer = {
+			Seller: $seller, Party: $buyer, AccountCode: "NW", DisplayName: "Northwind", State: "active", Currency: "EUR"
+		};
+		$quote Quote = {
+			Seller: $seller, Customer: $customer, Number: "Q-001", Revision: 1, Status: "accepted", Currency: "EUR",
+			IssueDate: "2026-11-30", NetAmount: 152.5, TaxAmount: 28.0, GrossAmount: 180.5
+		};
+		$quote->set_Lines([offer_line(1, "Support", 2.0, 60.0, 1.0, "S", 20.0),
+			offer_line(2, "Labels", 25.0, 8.0, 10.0, "S", 20.0),
+			offer_line(3, "Exempt service", 1.0, 12.5, 1.0, "E", 0.0)]);
+		$invoice = issue_invoice($quote, "INV-001", "2026-12-01");
+		$customer->set_DisplayName("New account name");
+		$quote->Lines[0]->set_ItemName("Revised offer");
+		if ($invoice->BuyerName !== "Northwind" || $invoice->Lines[0]->ItemName !== "Support"
+			|| count($invoice->Lines) !== 3 || count($invoice->TaxBreakdown) !== 2
+			|| $invoice->TaxBreakdown[0]->TaxableAmount !== 140.0 || $invoice->TaxAmount !== 28.0
+			|| $invoice->NetAmount !== 152.5 || $invoice->GrossAmount !== 180.5) {
+			throw new Exception("Incorrect issued amounts or invoice snapshot");
+		}
+		$payment Payment = {
+			Seller: $seller, Payer: $buyer, ReceiptNumber: "RCPT-001", ReceivedDate: "2026-12-02",
+			Currency: "EUR", Amount: 200.0, UnappliedAmount: 200.0, State: "received"
+		};
+		apply_receipt($payment, $invoice);
+		apply_receipt($payment, $invoice);
+		$second = issue_invoice($quote, "INV-002", "2026-12-02");
+		apply_receipt($payment, $second);
+		if (count($payment->Allocations) !== 2 || $payment->Allocations[0]->Amount !== 180.5
+			|| $payment->Allocations[1]->Amount !== 19.5 || $payment->UnappliedAmount !== 0.0
+			|| $invoice->Status !== "paid" || $invoice->OpenAmount !== 0.0
+			|| $second->Status !== "open" || $second->OpenAmount !== 161.0) {
+			throw new Exception("Incorrect allocation or outstanding balance");
+		}
+		$invoice->set_Number("A,\"01\"");
+		$invoices vector<Invoice> = [$invoice, $second];
+		$export = csv_Invoice($invoices);
+		if (!str_contains($export, '"A,""01"""') || !str_contains($export, '"INV-002"')
+			|| !str_contains($export, "Id,Number,BuyerName,") || count(explode("\r\n", $export)) !== 4) {
+			throw new Exception("Incorrect invoice CSV header, rows or quoting");
+		}
+	}
+}

@@ -1,0 +1,57 @@
+namespace OpenM3\Billing {
+	/** Verify two currency legs, dated fixing selection, excess cash and card fees. */
+	function check_currency_settlement(): void
+	{
+		$seller Party = {DisplayName: "Trading"};
+		$buyer Party = {DisplayName: "Buyer"};
+		$customer Customer = {Seller: $seller, Party: $buyer, AccountCode: "B", DisplayName: "Buyer", Currency: "EUR", State: "active"};
+		$invoice Invoice = {
+			Seller: $seller, Customer: $customer, Number: "S1", Kind: "invoice", IssueDate: "2026-03-01",
+			Currency: "EUR", Status: "open", OpenAmount: 100.0
+		};
+		$cash Payment = {
+			Seller: $seller, Payer: $buyer, ReceiptNumber: "C1", ReceivedDate: "2026-03-05",
+			Currency: "USD", Amount: 75.0, UnappliedAmount: 75.0, State: "received"
+		};
+		$fix ExchangeRate = {
+			Source: "bank", BaseCurrency: "EUR", QuoteCurrency: "USD", EffectiveDate: "2026-03-04",
+			BaseQuantity: 100.0, Rate: 125.0, RateType: "spot"
+		};
+		$future ExchangeRate = {
+			Source: "bank", BaseCurrency: "USD", QuoteCurrency: "EUR", EffectiveDate: "2026-03-05",
+			PublishedDate: "2026-03-09", Rate: 0.9
+		};
+		$rates vector<ExchangeRate> = [$future, $fix];
+		apply_converted_receipt($cash, $invoice, $rates, "bank");
+		if ($invoice->OpenAmount !== 40.0 || $cash->UnappliedAmount !== 0.0 || $cash->Allocations[0]->ExchangeRate !== 0.8
+			|| $cash->Allocations[0]->InvoiceCurrencyAmount !== 60.0 || $cash->Allocations[0]->Amount !== 75.0) {
+			throw new Exception("Incorrect reverse pack-based fixing or partial allocation");
+		}
+		$more Payment = {
+			Seller: $seller, Payer: $buyer, ReceiptNumber: "C2", ReceivedDate: "2026-03-06",
+			Currency: "USD", Amount: 60.0, UnappliedAmount: 60.0, State: "received"
+		};
+		apply_converted_receipt($more, $invoice, $rates, "bank");
+		if ($invoice->Status !== "paid" || $more->UnappliedAmount !== 10.0 || receipt_cash_balance($more) !== 1000) {
+			throw new Exception("Closing allocation lost the excess receipt balance");
+		}
+		$advice ProcessorSettlement = {
+			ProcessorName: "Card processor", MerchantAccount: "M1", CaptureReference: "capture1",
+			SettlementCurrency: "EUR", ConversionRate: 0.8, SettlementDate: "2026-03-07",
+			GrossSettlement: 60.0, ProcessorFee: 1.0, FeeTax: 0.2, NetSettlement: 58.8
+		};
+		reconcile_card_capture($cash, $advice);
+		reconcile_card_capture($cash, $advice);
+		$advice->set_NetSettlement(59.0);
+		$denied = false;
+		try {
+			reconcile_card_capture($cash, $advice);
+		}
+		catch (Exception $error) {
+			$denied = true;
+		}
+		if (!$denied || $cash->Processor->NetSettlement !== 58.8 || receipt_cash_balance($cash) !== 0) {
+			throw new Exception("Processor correction corrupted settled customer cash");
+		}
+	}
+}

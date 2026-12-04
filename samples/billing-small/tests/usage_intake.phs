@@ -1,0 +1,96 @@
+namespace OpenM3\Billing {
+	/** Verify register reconciliation, replay, conflicts and isolation of accepted readings. */
+	function check_usage_intake(): void
+	{
+		$seller Party = {DisplayName: "Metered services"};
+		$buyer Party = {DisplayName: "Customer"};
+		$account Customer = {
+			Seller: $seller, Party: $buyer, AccountCode: "U1", DisplayName: "Customer", State: "active", Currency: "EUR"
+		};
+		$contract Contract = {
+			Number: "C1", Revision: 1, Seller: $seller, Customer: $account, Status: "active", Currency: "EUR"
+		};
+		$service Subscription = {Code: "SUB1", Contract: $contract, StartDate: "2026-01-01"};
+		$meter SubscriptionComponent = {ComponentCode: "DATA", Quantity: 1.0, UnitCode: "GB", UsageMeterCode: "M1"};
+		$service->set_Components([$meter]);
+		$reading UsageRecord = {
+			ExternalKey: "reading-42", Subscription: $service, UsageDate: "2026-11-15", MeterCode: "M1",
+			UnitCode: "GB", Quantity: 30.0, ReadingStart: 100.0, ReadingEnd: 115.0, Multiplier: 2.0
+		};
+		$rows vector<UsageRecord> = [$reading, $reading];
+		$runs vector<UsageRun> = [];
+		$first = import_usage("network", "1", "2026-11-01", "2026-11-30", "2026-12-01", $rows, $runs);
+		if ($first->InputCount !== 2 || $first->AcceptedCount !== 1 || $first->RejectedCount !== 0
+			|| $first->ControlQuantity !== 30.0) {
+			throw new Exception("Duplicate event billed within batch");
+		}
+		$runs[] = $first;
+		$second = import_usage("network", "2", "2026-11-01", "2026-11-30", "2026-12-02", $rows, $runs);
+		if ($second->AcceptedCount !== 0 || $second->RejectedCount !== 0 || $second->ControlQuantity !== 0.0) {
+			throw new Exception("Replay billed across batches");
+		}
+		$reading->set_Quantity(31.0);
+		$invalid = freeze_usage($reading);
+		$invalid->set_ExternalKey("reading-43");
+		$rows = [$reading, $invalid];
+		$third = import_usage("network", "3", "2026-11-01", "2026-11-30", "2026-12-03", $rows, $runs);
+		if ($third->AcceptedCount !== 0 || $third->RejectedCount !== 2 || $first->Records[0]->Quantity !== 30.0
+			|| $third->Exceptions[0]->ErrorCode !== "conflicting_event_key"
+			|| $third->Exceptions[1]->ErrorCode !== "meter_quantity_mismatch" || $third->Exceptions[1]->SourceRow !== 2) {
+			throw new Exception("Conflicting key or inconsistent register billed");
+		}
+		$meter->set_IncludedQuantity(20.0);
+		$meter->set_OverageRate(1.75);
+		$runs[] = $second;
+		$runs[] = $third;
+		$runs[] = $first;
+		$charge = usage_charge($service, $meter, "2026-11-01", "2026-11-30", $runs, 1, "S", 20.0);
+		if ($charge === null || $charge->Quantity !== 10.0 || $charge->NetAmount !== 17.50) {
+			throw new Exception("Incorrect metered charge after replay and allowance");
+		}
+		$meter->set_UnitPrice(60.0);
+		$upgrade SubscriptionChange = {
+			EffectiveDate: "2026-11-16", ComponentCode: "DATA", ChangeKind: "quantity", OldQuantity: 1.0, NewQuantity: 2.0
+		};
+		$service->set_Changes([$upgrade]);
+		$invoice = monthly_service_invoice($service, "2026-11-01", "2026-11-30", "2026-12-01", "I-DATA", $runs, "S", 20.0);
+		if (count($invoice->Lines) !== 2 || $invoice->Lines[0]->NetAmount !== 90.0
+			|| $invoice->Lines[1]->NetAmount !== 17.50 || $invoice->GrossAmount !== 129.0) {
+			throw new Exception("Incorrect recurring charge after mid-month upgrade");
+		}
+		$fx ExchangeRate = {
+			Source: "tax-office", BaseCurrency: "EUR", QuoteCurrency: "RON", EffectiveDate: "2026-12-01", Rate: 4.95
+		};
+		$rates vector<ExchangeRate> = [$fx];
+		freeze_tax_exchange($invoice, "RON", "tax-office", $rates);
+		if ($invoice->Issued->Exchange->AccountingTaxAmount !== 106.43 || $invoice->TaxAmount !== 21.5) {
+			throw new Exception("Incorrect accounting currency tax or document currency tax");
+		}
+		if (calendar_month_days("2024-02-01", "2024-02-29") !== 29 || month_length(2100, 2) !== 28) {
+			throw new Exception("Incorrect billing calendar leap day");
+		}
+		$meter->set_IncludedQuantity(30.0);
+		if (usage_charge($service, $meter, "2026-11-01", "2026-11-30", $runs, 1, "S", 20.0) !== null) {
+			throw new Exception("A fully included reading produced an overage charge");
+		}
+		$bad Subscription = {Code: "SUB2", Contract: $contract};
+		$pending Subscription = {Code: "SUB3", Contract: $contract, NextBillDate: "2027-01-01"};
+		$candidates vector<Subscription> = [$service, $bad, $pending];
+		$history vector<BillingRun> = [];
+		$close = close_billing_month($seller, "close1", "2026-11-01", "2026-11-30", "2026-12-01",
+			$candidates, $runs, $history, "S", 20.0);
+		if ($close->InvoiceCount !== 1 || $close->FailedCount !== 1 || $close->SkippedCount !== 1) {
+			throw new Exception("Incorrect first cycle outcomes");
+		}
+		$history[] = $close;
+		$repair SubscriptionComponent = {ComponentCode: "LAB", Quantity: 1.0, UnitPrice: 20.0, UnitCode: "EA"};
+		$bad->set_Components([$repair]);
+		$retry = close_billing_month($seller, "close2", "2026-11-01", "2026-11-30", "2026-12-02",
+			$candidates, $runs, $history, "S", 20.0);
+		if ($retry->InvoiceCount !== 1 || $retry->SkippedCount !== 2 || $retry->FailedCount !== 0
+			|| $retry->Outcomes[0]->Invoice !== $close->Outcomes[0]->Invoice
+			|| $retry->Outcomes[1]->ComputedNetAmount !== 20.0 || $retry->Outcomes[1]->AttemptNumber !== 2) {
+			throw new Exception("Retry must issue only the repaired subscription");
+		}
+	}
+}

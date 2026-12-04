@@ -1,0 +1,63 @@
+namespace OpenM3\Billing {
+	/** Return part of a paid shipment, release a short receipt and prevent a duplicate credit. */
+	function check_sale_return(Invoice $original): void
+	{
+		$history vector<ReturnRequest> = [];
+		$request = request_return($original, "RMA-1", "2026-12-05", "damaged");
+		add_return_line($request, 1, 3.0, "damaged");
+		authorize_return($request, "2026-12-06", $history);
+		$history[] = $request;
+		$second = request_return($original, "RMA-2", "2026-12-06", "surplus");
+		add_return_line($second, 1, 4.0, "surplus");
+		$denied = false;
+		try {
+			authorize_return($second, "2026-12-06", $history);
+		}
+		catch (Exception $error) {
+			$denied = true;
+		}
+		if (!$denied || $second->Status !== "requested" || $second->Lines[0]->AuthorizedQuantity !== null) {
+			throw new Exception("Reserved merchandise approved twice");
+		}
+		inspect_return_line($request, 1, 2.0, 0.0, "damaged", "2026-12-07");
+		close_return_receipt($request, "2026-12-07");
+		$credit = credit_return($request, "CN1", "2026-12-08", $history);
+		if ($credit->Kind !== "credit_note" || $credit->GrossAmount !== 16.0
+			|| $credit->PriorDocuments[0]->OriginalInvoice !== $original || $original->OpenAmount !== 0.0
+			|| credit_return($request, "CN1", "2026-12-08", $history) !== $credit) {
+			throw new Exception("Wrong refund amount, credit replay or source document");
+		}
+		authorize_return($second, "2026-12-08", $history);
+		inspect_return_line($second, 1, 4.0, 4.0, "resalable", "2026-12-09");
+		close_return_receipt($second, "2026-12-09");
+		$balance = credit_return($second, "CN2", "2026-12-09", $history);
+		if ($balance->GrossAmount + $credit->GrossAmount !== $original->GrossAmount) {
+			throw new Exception("Return credits failed to reconcile to original shipment");
+		}
+		$small Invoice = {
+			Number: "I-round", Kind: "invoice", Seller: $original->Seller, Customer: $original->Customer,
+			BuyerName: $original->BuyerName, Currency: "EUR", Status: "open", IssueDate: "2026-12-01"
+		};
+		$pins InvoiceLine = {
+			Position: 1, ItemName: "Pins", UnitCode: "EA", Quantity: 3.0, UnitPrice: 0.03, BaseQuantity: 1.0,
+			NetAmount: 0.09, TaxCategory: "S", TaxRate: 20.0
+		};
+		$small->set_Lines([$pins]);
+		total_invoice($small);
+		$credited = 0;
+		for ($n = 1; $n <= 3; $n++)
+		{
+			$return = request_return($small, "round-" . (string)$n, "2026-12-09", "surplus");
+			add_return_line($return, 1, 1.0, "surplus");
+			authorize_return($return, "2026-12-09", $history);
+			inspect_return_line($return, 1, 1.0, 1.0, "new", "2026-12-09");
+			close_return_receipt($return, "2026-12-09");
+			$note = credit_return($return, "CN-round-" . (string)$n, "2026-12-09", $history);
+			$history[] = $return;
+			$credited += cents($note->GrossAmount);
+		}
+		if ($credited !== 11 || cents($small->GrossAmount) !== $credited) {
+			throw new Exception("Separate return credits lost the original tax rounding");
+		}
+	}
+}
