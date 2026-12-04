@@ -1,0 +1,20 @@
+{
+  "name": "UsageRecord",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "ExternalKey": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Subscription": {"type": "Subscription", "struct.weakref": true, "struct.target": "Subscriptions"},
+    "Product": {"type": "Product", "struct.weakref": true, "struct.target": "Products"},
+    "MeterCode": {"type": "string"},
+    "UsageDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "Quantity": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "UnitCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "MeterSerial": {"type": "string"},
+    "ReadingStart": {"type": "float"},
+    "ReadingEnd": {"type": "float"},
+    "Multiplier": {"type": "float"},
+    "MeasurementMethod": {"type": "string"},
+    "CorrectionReference": {"type": "string"},
+    "ServicePointCode": {"type": "string"}
+  }
+}

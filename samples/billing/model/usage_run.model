@@ -1,0 +1,21 @@
+{
+  "name": "UsageRun",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Source": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "BatchKey": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "PeriodStart": {"type": "date"},
+    "PeriodEnd": {"type": "date"},
+    "State": {"type": "string"},
+    "ImportedDate": {"type": "date"},
+    "Records": {"type": "UsageRecord", "type.list": true, "struct.sub": true},
+    "Exceptions": {"type": "UsageException", "type.list": true, "struct.sub": true},
+    "SourceTimeZone": {"type": "string"},
+    "MeterGroup": {"type": "string"},
+    "SourceFile": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
+    "InputCount": {"type": "int"},
+    "AcceptedCount": {"type": "int"},
+    "RejectedCount": {"type": "int"},
+    "ControlQuantity": {"type": "float"}
+  }
+}

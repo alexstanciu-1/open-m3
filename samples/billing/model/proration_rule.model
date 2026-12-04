@@ -1,0 +1,20 @@
+{
+  "name": "ProrationRule",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "BillingAnchorDay": {"type": "int"},
+    "AnchorTimeZone": {"type": "string"},
+    "ShortMonthRule": {"type": "string"},
+    "LeapDayRule": {"type": "string"},
+    "StartDayPolicy": {"type": "string"},
+    "EndDayPolicy": {"type": "string"},
+    "DayCountBasis": {"type": "string"},
+    "PartialPeriodMethod": {"type": "string"},
+    "UpgradePolicy": {"type": "string"},
+    "DowngradePolicy": {"type": "string"},
+    "MinimumBillableDays": {"type": "int"},
+    "TrialEndDate": {"type": "date"},
+    "CreditTiming": {"type": "string"},
+    "RoundingIncrement": {"type": "float"}
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "PriceIndexClause",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "IndexName": {"type": "string"},
+    "Publisher": {"type": "string"},
+    "SeriesCode": {"type": "string"},
+    "BasePeriod": {"type": "string"},
+    "BaseIndexValue": {"type": "float"},
+    "ReferenceMonth": {"type": "int"},
+    "AdjustmentMonth": {"type": "int"},
+    "ReviewIntervalMonths": {"type": "int"},
+    "LagMonths": {"type": "int"},
+    "FixedSharePercent": {"type": "float"},
+    "IndexedSharePercent": {"type": "float"},
+    "FloorPercent": {"type": "float"},
+    "CapPercent": {"type": "float"},
+    "RoundingScale": {"type": "int"},
+    "FirstReviewDate": {"type": "date"}
+  }
+}

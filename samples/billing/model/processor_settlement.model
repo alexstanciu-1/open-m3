@@ -1,0 +1,21 @@
+{
+  "name": "ProcessorSettlement",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "ProcessorName": {"type": "string"},
+    "MerchantAccount": {"type": "string"},
+    "MerchantReference": {"type": "string"},
+    "AuthorizationCode": {"type": "string"},
+    "CaptureReference": {"type": "string"},
+    "ClearingBatch": {"type": "string"},
+    "SettlementDate": {"type": "date"},
+    "SettlementCurrency": {"type": "string"},
+    "GrossSettlement": {"type": "float"},
+    "ProcessorFee": {"type": "float"},
+    "FeeTax": {"type": "float"},
+    "NetSettlement": {"type": "float"},
+    "ConversionRate": {"type": "float"},
+    "PayoutReference": {"type": "string"},
+    "PaymentNetwork": {"type": "string"}
+  }
+}

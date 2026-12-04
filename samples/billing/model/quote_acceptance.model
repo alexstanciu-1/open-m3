@@ -1,0 +1,18 @@
+{
+  "name": "QuoteAcceptance",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "AcceptedDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "SignerName": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "SignerRole": {"type": "string"},
+    "PurchaseOrderNumber": {"type": "string"},
+    "SignedCopy": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
+    "AcceptanceMethod": {"type": "string"},
+    "SignerEmail": {"type": "string"},
+    "AcceptedRevision": {"type": "int"},
+    "DepositAmount": {"type": "float"},
+    "Currency": {"type": "string"},
+    "AcceptanceReference": {"type": "string"},
+    "VerifiedBy": {"type": "SalesPerson", "struct.weakref": true, "struct.target": "SalesPeople"}
+  }
+}

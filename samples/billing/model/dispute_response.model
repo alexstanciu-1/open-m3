@@ -1,0 +1,18 @@
+{
+  "name": "DisputeResponse",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Date": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "Decision": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Author": {"type": "string"},
+    "Comment": {"type": "string"},
+    "Evidence": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
+    "ResponseNumber": {"type": "int"},
+    "ProposedAmount": {"type": "float"},
+    "AcceptedAmount": {"type": "float"},
+    "Currency": {"type": "string"},
+    "DueDate": {"type": "date"},
+    "NextActionCode": {"type": "string"},
+    "Contact": {"type": "Contact", "struct.weakref": true, "struct.target": "Contacts"}
+  }
+}

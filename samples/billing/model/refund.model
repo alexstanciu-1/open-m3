@@ -1,0 +1,22 @@
+{
+  "name": "Refund",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Payment": {"type": "Payment", "struct.weakref": true, "struct.target": "Payments", "required": true, "storage": {"notnull": true}},
+    "CreditDocument": {"type": "Invoice", "struct.weakref": true, "struct.target": "Invoices"},
+    "Amount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "Currency": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Status": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "RequestedDate": {"type": "date"},
+    "SettledDate": {"type": "date"},
+    "ProviderReference": {"type": "string"},
+    "Reason": {"type": "string"},
+    "SettlementCurrency": {"type": "string"},
+    "SettlementAmount": {"type": "float"},
+    "FeeAmount": {"type": "float"},
+    "InitiatedBy": {"type": "SalesPerson", "struct.weakref": true, "struct.target": "SalesPeople"},
+    "BankTraceReference": {"type": "string"},
+    "FailureCode": {"type": "string"},
+    "CompletedReference": {"type": "string"}
+  }
+}

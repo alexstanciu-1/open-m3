@@ -1,0 +1,23 @@
+{
+  "name": "BillingRun",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "RunKey": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Seller": {"type": "Party", "struct.weakref": true, "struct.target": "Parties"},
+    "BillingDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "PeriodStart": {"type": "date"},
+    "PeriodEnd": {"type": "date"},
+    "Status": {"type": "string"},
+    "InvoiceCount": {"type": "int"},
+    "Outcomes": {"type": "BillingOutcome", "type.list": true, "struct.sub": true},
+    "RunMode": {"type": "string"},
+    "InvoiceSeriesCode": {"type": "string"},
+    "CutoffDate": {"type": "date"},
+    "TaxDate": {"type": "date"},
+    "SourceWatermark": {"type": "string"},
+    "CandidateCount": {"type": "int"},
+    "SkippedCount": {"type": "int"},
+    "FailedCount": {"type": "int"},
+    "CompletedDate": {"type": "date"}
+  }
+}

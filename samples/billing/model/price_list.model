@@ -1,0 +1,19 @@
+{
+  "name": "PriceList",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Seller": {"type": "Party", "struct.weakref": true, "struct.target": "Parties", "required": true, "storage": {"notnull": true}},
+    "Code": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Currency": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "ValidFrom": {"type": "date"},
+    "ValidUntil": {"type": "date"},
+    "Prices": {"type": "CatalogPrice", "type.list": true, "struct.sub": true},
+    "Name": {"type": "string"},
+    "SalesChannel": {"type": "string"},
+    "Region": {"type": "string"},
+    "CustomerSegment": {"type": "string"},
+    "ParentListReference": {"type": "string"},
+    "ApprovalDate": {"type": "date"},
+    "PublishedDate": {"type": "date"}
+  }
+}

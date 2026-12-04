@@ -1,0 +1,19 @@
+{
+  "name": "CollectionAction",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "ActionDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "Kind": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Outcome": {"type": "string"},
+    "PromisedDate": {"type": "date"},
+    "Contact": {"type": "Contact", "struct.weakref": true, "struct.target": "Contacts"},
+    "Agent": {"type": "SalesPerson", "struct.weakref": true, "struct.target": "SalesPeople"},
+    "PromisedAmount": {"type": "float"},
+    "Currency": {"type": "string"},
+    "Channel": {"type": "string"},
+    "ContactReference": {"type": "string"},
+    "FollowUpDate": {"type": "date"},
+    "OutcomeReason": {"type": "string"},
+    "Document": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"}
+  }
+}

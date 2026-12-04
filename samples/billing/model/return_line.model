@@ -1,0 +1,22 @@
+{
+  "name": "ReturnLine",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Position": {"type": "int", "required": true, "storage": {"notnull": true}},
+    "InvoiceLineNumber": {"type": "int"},
+    "Product": {"type": "Product", "struct.weakref": true, "struct.target": "Products"},
+    "ReasonCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "ResolutionCode": {"type": "string"},
+    "RequestedQuantity": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "AuthorizedQuantity": {"type": "float"},
+    "ReceivedQuantity": {"type": "float"},
+    "RestockQuantity": {"type": "float"},
+    "UnitCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "LotNumber": {"type": "string"},
+    "SerialNumber": {"type": "string"},
+    "ConditionCode": {"type": "string"},
+    "DecisionDate": {"type": "date"},
+    "InspectionNote": {"type": "string"},
+    "Evidence": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"}
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "SettlementDiscount",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "SequenceNo": {"type": "int"},
+    "TermsBasisCode": {"type": "string"},
+    "Description": {"type": "string"},
+    "DiscountPercent": {"type": "float"},
+    "EligibleAmount": {"type": "float"},
+    "DiscountAmount": {"type": "float"},
+    "CutoffDate": {"type": "date"},
+    "DaysFromIssue": {"type": "int"},
+    "Currency": {"type": "string"},
+    "ExcludedTaxAmount": {"type": "float"},
+    "PaymentMeansCode": {"type": "string"}
+  }
+}

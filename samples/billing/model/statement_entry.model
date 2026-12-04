@@ -1,0 +1,21 @@
+{
+  "name": "StatementEntry",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Position": {"type": "int", "required": true, "storage": {"notnull": true}},
+    "BookingDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "ValueDate": {"type": "date"},
+    "Amount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "Counterparty": {"type": "string"},
+    "BankReference": {"type": "string"},
+    "Remittance": {"type": "string"},
+    "Currency": {"type": "string"},
+    "DebitCreditCode": {"type": "string"},
+    "BookingStatus": {"type": "string"},
+    "TransactionCode": {"type": "string"},
+    "CounterpartyAccount": {"type": "string"},
+    "CounterpartyAgent": {"type": "string"},
+    "EndToEndReference": {"type": "string"},
+    "ChargeAmount": {"type": "float"}
+  }
+}

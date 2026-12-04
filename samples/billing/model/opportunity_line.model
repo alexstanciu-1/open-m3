@@ -1,0 +1,17 @@
+{
+  "name": "OpportunityLine",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Product": {"type": "Product", "struct.weakref": true, "struct.target": "Products"},
+    "Description": {"type": "string"},
+    "Quantity": {"type": "float"},
+    "UnitPrice": {"type": "float"},
+    "UnitCode": {"type": "string"},
+    "ExpectedDiscount": {"type": "float"},
+    "RecurringValue": {"type": "float"},
+    "BillingFrequency": {"type": "string"},
+    "MarginEstimate": {"type": "float"},
+    "ServiceFrom": {"type": "date"},
+    "ServiceTo": {"type": "date"}
+  }
+}

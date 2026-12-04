@@ -1,0 +1,22 @@
+{
+  "name": "IssuedDetail",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Seller": {"type": "PartySnapshot", "struct.sub": true},
+    "Buyer": {"type": "PartySnapshot", "struct.sub": true},
+    "Payee": {"type": "PartySnapshot", "struct.sub": true},
+    "TaxRepresentative": {"type": "PartySnapshot", "struct.sub": true},
+    "Delivery": {"type": "DeliverySnapshot", "struct.sub": true},
+    "Instructions": {"type": "PaymentInstruction", "type.list": true, "struct.sub": true},
+    "References": {"type": "CommercialReference", "type.list": true, "struct.sub": true},
+    "Notes": {"type": "DocumentNote", "type.list": true, "struct.sub": true},
+    "Totals": {"type": "IssueTotals", "struct.sub": true},
+    "Exchange": {"type": "DocumentExchange", "struct.sub": true},
+    "TaxPointDate": {"type": "date"},
+    "BuyerReference": {"type": "string"},
+    "SpecificationId": {"type": "string"},
+    "ProcessId": {"type": "string"},
+    "SettlementDiscounts": {"type": "SettlementDiscount", "type.list": true, "struct.sub": true},
+    "Withholdings": {"type": "Withholding", "type.list": true, "struct.sub": true}
+  }
+}

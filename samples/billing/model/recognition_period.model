@@ -1,0 +1,19 @@
+{
+  "name": "RecognitionPeriod",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "FiscalYear": {"type": "int", "required": true, "storage": {"notnull": true}},
+    "PeriodNumber": {"type": "int", "required": true, "storage": {"notnull": true}},
+    "FromDate": {"type": "date"},
+    "ToDate": {"type": "date"},
+    "RecognitionDate": {"type": "date"},
+    "ScheduledAmount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "RecognizedAmount": {"type": "float"},
+    "AdjustmentAmount": {"type": "float"},
+    "JournalReference": {"type": "string"},
+    "PostedDate": {"type": "date"},
+    "ReversalReference": {"type": "string"},
+    "PostingStatus": {"type": "string"},
+    "CostCentre": {"type": "string"}
+  }
+}

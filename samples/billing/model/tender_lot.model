@@ -1,0 +1,21 @@
+{
+  "name": "TenderLot",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "LotNumber": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Title": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Description": {"type": "string"},
+    "CategoryCode": {"type": "string"},
+    "Region": {"type": "string"},
+    "MinimumQuantity": {"type": "float"},
+    "MaximumQuantity": {"type": "float"},
+    "UnitCode": {"type": "string"},
+    "EstimatedValue": {"type": "float"},
+    "AwardCriterion": {"type": "string"},
+    "WeightPercent": {"type": "float"},
+    "StartDate": {"type": "date"},
+    "EndDate": {"type": "date"},
+    "BidAmount": {"type": "float"},
+    "Outcome": {"type": "string"}
+  }
+}

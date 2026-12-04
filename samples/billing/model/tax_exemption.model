@@ -1,0 +1,16 @@
+{
+  "name": "TaxExemption",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "ReasonCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Description": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "ValidFrom": {"type": "date"},
+    "ValidUntil": {"type": "date"},
+    "LegalBasis": {"type": "string"},
+    "AuthorityCode": {"type": "string"},
+    "CertificateRequiredCode": {"type": "string"},
+    "ProductCategory": {"type": "string"},
+    "CustomerCategory": {"type": "string"},
+    "Jurisdiction": {"type": "string"}
+  }
+}

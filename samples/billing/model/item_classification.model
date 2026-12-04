@@ -1,0 +1,9 @@
+{
+  "name": "ItemClassification",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Scheme": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Code": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Version": {"type": "string"}
+  }
+}

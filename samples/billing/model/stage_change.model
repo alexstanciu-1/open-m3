@@ -1,0 +1,17 @@
+{
+  "name": "StageChange",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "FromStage": {"type": "string"},
+    "ToStage": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "ChangeDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "Reason": {"type": "string"},
+    "ChangedBy": {"type": "SalesPerson", "struct.weakref": true, "struct.target": "SalesPeople"},
+    "PreviousProbability": {"type": "float"},
+    "NewProbability": {"type": "float"},
+    "ForecastCategory": {"type": "string"},
+    "CloseDateBefore": {"type": "date"},
+    "CloseDateAfter": {"type": "date"},
+    "DecisionReference": {"type": "string"}
+  }
+}

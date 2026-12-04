@@ -1,0 +1,15 @@
+{
+  "name": "CommercialReference",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Kind": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Number": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "IssueDate": {"type": "date"},
+    "LineReference": {"type": "string"},
+    "IssuerName": {"type": "string"},
+    "SchemeCode": {"type": "string"},
+    "ContractRevision": {"type": "string"},
+    "BuyerDepartment": {"type": "string"},
+    "ExternalUri": {"type": "string"}
+  }
+}

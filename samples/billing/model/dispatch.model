@@ -1,0 +1,21 @@
+{
+  "name": "Dispatch",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Invoice": {"type": "Invoice", "struct.weakref": true, "struct.target": "Invoices", "required": true, "storage": {"notnull": true}},
+    "Channel": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Destination": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "State": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "CreatedDate": {"type": "date"},
+    "Payload": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
+    "Attempts": {"type": "DispatchAttempt", "type.list": true, "struct.sub": true},
+    "NetworkCode": {"type": "string"},
+    "SenderEndpoint": {"type": "string"},
+    "ReceiverScheme": {"type": "string"},
+    "PayloadHash": {"type": "string"},
+    "CorrelationKey": {"type": "string"},
+    "SubmittedDate": {"type": "date"},
+    "AcceptedDate": {"type": "date"},
+    "LastFailureCode": {"type": "string"}
+  }
+}

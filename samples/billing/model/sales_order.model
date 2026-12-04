@@ -1,0 +1,23 @@
+{
+  "name": "SalesOrder",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Number": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Seller": {"type": "Party", "struct.weakref": true, "struct.target": "Parties", "required": true, "storage": {"notnull": true}},
+    "Customer": {"type": "Customer", "struct.weakref": true, "struct.target": "Customers", "required": true, "storage": {"notnull": true}},
+    "Quote": {"type": "Quote", "struct.weakref": true, "struct.target": "Quotes"},
+    "Contract": {"type": "Contract", "struct.weakref": true, "struct.target": "Contracts"},
+    "BuyerOrderNumber": {"type": "string"},
+    "OrderDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "ConfirmationDate": {"type": "date"},
+    "RequestedDate": {"type": "date"},
+    "Currency": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Status": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "BuyerReference": {"type": "string"},
+    "NetAmount": {"type": "float"},
+    "TaxAmount": {"type": "float"},
+    "GrossAmount": {"type": "float"},
+    "Lines": {"type": "SalesOrderLine", "type.list": true, "struct.sub": true},
+    "Instructions": {"type": "FulfilmentTerms", "struct.sub": true}
+  }
+}

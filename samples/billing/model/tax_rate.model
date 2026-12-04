@@ -1,0 +1,15 @@
+{
+  "name": "TaxRate",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "EffectiveFrom": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "EffectiveTo": {"type": "date"},
+    "Percent": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "RateCode": {"type": "string"},
+    "TaxAuthority": {"type": "string"},
+    "ReportingBox": {"type": "string"},
+    "RecoverablePercent": {"type": "float"},
+    "SurchargePercent": {"type": "float"},
+    "RateBasis": {"type": "string"}
+  }
+}

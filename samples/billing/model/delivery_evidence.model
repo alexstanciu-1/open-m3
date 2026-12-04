@@ -1,0 +1,11 @@
+{
+  "name": "DeliveryEvidence",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "DeliveryNumber": {"type": "string"},
+    "DeliveryDate": {"type": "date"},
+    "ReceiptNumber": {"type": "string"},
+    "SiteCode": {"type": "string"},
+    "File": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"}
+  }
+}

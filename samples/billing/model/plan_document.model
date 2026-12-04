@@ -1,0 +1,17 @@
+{
+  "name": "PlanDocument",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Invoice": {"type": "Invoice", "struct.weakref": true, "struct.target": "Invoices", "required": true, "storage": {"notnull": true}},
+    "EnrolledDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "StartingBalance": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "DisputedAmount": {"type": "float"},
+    "EligibleBalance": {"type": "float"},
+    "AllocatedPrincipal": {"type": "float"},
+    "Currency": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "ConversionRate": {"type": "float"},
+    "RateDate": {"type": "date"},
+    "ReleasedDate": {"type": "date"},
+    "ReleaseReason": {"type": "string"}
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "Opportunity",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Seller": {"type": "Party", "struct.weakref": true, "struct.target": "Parties", "required": true, "storage": {"notnull": true}},
+    "Customer": {"type": "Customer", "struct.weakref": true, "struct.target": "Customers"},
+    "Lead": {"type": "Lead", "struct.weakref": true, "struct.target": "Leads"},
+    "Owner": {"type": "SalesPerson", "struct.weakref": true, "struct.target": "SalesPeople"},
+    "Title": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Stage": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Value": {"type": "float"},
+    "Currency": {"type": "string"},
+    "TargetClose": {"type": "date"},
+    "Lines": {"type": "OpportunityLine", "type.list": true, "struct.sub": true},
+    "Stakeholders": {"type": "Stakeholder", "type.list": true, "struct.sub": true},
+    "StageHistory": {"type": "StageChange", "type.list": true, "struct.sub": true},
+    "Qualification": {"type": "DealQualification", "struct.sub": true}
+  }
+}

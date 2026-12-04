@@ -1,0 +1,22 @@
+{
+  "name": "PaymentPlan",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Number": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Seller": {"type": "Party", "struct.weakref": true, "struct.target": "Parties", "required": true, "storage": {"notnull": true}},
+    "Customer": {"type": "Customer", "struct.weakref": true, "struct.target": "Customers", "required": true, "storage": {"notnull": true}},
+    "AgreedDate": {"type": "date"},
+    "EffectiveFrom": {"type": "date"},
+    "Currency": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "OpeningBalance": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "ScheduledPrincipal": {"type": "float"},
+    "AgreedInterest": {"type": "float"},
+    "AgreedFees": {"type": "float"},
+    "Status": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "NextReviewDate": {"type": "date"},
+    "Contact": {"type": "Contact", "struct.weakref": true, "struct.target": "Contacts"},
+    "Copy": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
+    "Schedule": {"type": "PlanInstalment", "type.list": true, "struct.sub": true},
+    "Documents": {"type": "PlanDocument", "type.list": true, "struct.sub": true}
+  }
+}

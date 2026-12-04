@@ -1,0 +1,18 @@
+{
+  "name": "ProductDescription",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Summary": {"type": "string"},
+    "SpecificationFile": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
+    "OriginCountry": {"type": "string"},
+    "Manufacturer": {"type": "string"},
+    "Model": {"type": "string"},
+    "Brand": {"type": "string"},
+    "Variant": {"type": "string"},
+    "SizeCode": {"type": "string"},
+    "ColourCode": {"type": "string"},
+    "ModelYear": {"type": "int"},
+    "WarrantyMonths": {"type": "int"},
+    "CataloguePageUrl": {"type": "string"}
+  }
+}

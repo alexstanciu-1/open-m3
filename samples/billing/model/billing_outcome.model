@@ -1,0 +1,19 @@
+{
+  "name": "BillingOutcome",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Subscription": {"type": "Subscription", "struct.weakref": true, "struct.target": "Subscriptions"},
+    "Invoice": {"type": "Invoice", "struct.weakref": true, "struct.target": "Invoices"},
+    "State": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "ReasonCode": {"type": "string"},
+    "Message": {"type": "string"},
+    "CycleKey": {"type": "string"},
+    "AttemptNumber": {"type": "int"},
+    "BillableFrom": {"type": "date"},
+    "BillableUntil": {"type": "date"},
+    "ItemCount": {"type": "int"},
+    "ComputedNetAmount": {"type": "float"},
+    "Currency": {"type": "string"},
+    "CompletedDate": {"type": "date"}
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "Adjustment",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Kind": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "ReasonCode": {"type": "string"},
+    "Reason": {"type": "string"},
+    "Amount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "BasisAmount": {"type": "float"},
+    "Percent": {"type": "float"},
+    "TaxCategory": {"type": "string"},
+    "TaxRate": {"type": "float"},
+    "CalculationSequence": {"type": "int"},
+    "BasisQuantity": {"type": "float"},
+    "UnitCode": {"type": "string"},
+    "PerUnitAmount": {"type": "float"},
+    "AllowanceScheme": {"type": "string"},
+    "ContractClauseReference": {"type": "string"}
+  }
+}

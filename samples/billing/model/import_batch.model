@@ -1,0 +1,21 @@
+{
+  "name": "ImportBatch",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Source": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "ExternalKey": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "ReceivedDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "State": {"type": "string"},
+    "RowCount": {"type": "int"},
+    "Original": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
+    "Errors": {"type": "ImportError", "type.list": true, "struct.sub": true},
+    "SourceVersion": {"type": "string"},
+    "MappingVersion": {"type": "string"},
+    "SubmittedBy": {"type": "SalesPerson", "struct.weakref": true, "struct.target": "SalesPeople"},
+    "AcceptedCount": {"type": "int"},
+    "RejectedCount": {"type": "int"},
+    "DuplicateCount": {"type": "int"},
+    "CompletedDate": {"type": "date"},
+    "PayloadHash": {"type": "string"}
+  }
+}
