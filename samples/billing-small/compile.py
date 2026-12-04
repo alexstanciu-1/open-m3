@@ -18,7 +18,7 @@ from generate import generate, model_project, reflect
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("reader", type=Path, help="compiled OpenM3 model-reader")
 parser.add_argument("compiler", type=Path, help="prepared Simple C++ checkout")
-parser.add_argument("--jobs", type=int, default=4, help="Ninja jobs (default 4)")
+parser.add_argument("--jobs", type=int, default=10, help="Ninja jobs (default %(default)s)")
 parser.add_argument("--output", type=Path, help="retain the build in a new directory for profiling")
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--model-only", action="store_true", help="measure just the model classes, omitting billing exports")
