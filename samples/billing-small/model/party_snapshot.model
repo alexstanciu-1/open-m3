@@ -1,0 +1,12 @@
+{
+  "name": "PartySnapshot",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Name": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "LegalName": {"type": "string"},
+    "TradingName": {"type": "string"},
+    "TaxNumber": {"type": "string"},
+    "RegistrationNumber": {"type": "string"},
+    "Address": {"type": "Address", "struct.sub": true}
+  }
+}

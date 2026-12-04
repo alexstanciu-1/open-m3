@@ -1,0 +1,11 @@
+{
+  "name": "SalesPerson",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "StaffCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "DisplayName": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "WorkEmail": {"type": "string"},
+    "Territory": {"type": "string"},
+    "TeamCode": {"type": "string"}
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "Quote",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Seller": {"type": "Party", "struct.weakref": true, "struct.target": "Parties", "required": true, "storage": {"notnull": true}},
+    "Customer": {"type": "Customer", "struct.weakref": true, "struct.target": "Customers", "required": true, "storage": {"notnull": true}},
+    "Opportunity": {"type": "Opportunity", "struct.weakref": true, "struct.target": "Opportunities"},
+    "Number": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Revision": {"type": "int", "required": true, "storage": {"notnull": true}},
+    "Status": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Currency": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "IssueDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "ExpiresOn": {"type": "date"},
+    "NetAmount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "TaxAmount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "GrossAmount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "Lines": {"type": "QuoteLine", "type.list": true, "struct.sub": true},
+    "Acceptance": {"type": "QuoteAcceptance", "struct.sub": true}
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "TaxSubtotal",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Category": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Rate": {"type": "float"},
+    "TaxableAmount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "TaxAmount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "ExemptionCode": {"type": "string"},
+    "ExemptionReason": {"type": "string"}
+  }
+}

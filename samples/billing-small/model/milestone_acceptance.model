@@ -1,0 +1,10 @@
+{
+  "name": "MilestoneAcceptance",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "AcceptanceDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "AcceptedBy": {"type": "Contact", "struct.weakref": true, "struct.target": "Contacts"},
+    "AcceptedQuantity": {"type": "float"},
+    "ExternalRef": {"type": "string"}
+  }
+}

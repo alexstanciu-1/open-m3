@@ -1,0 +1,20 @@
+{
+  "name": "ServiceReport",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Number": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Seller": {"type": "Party", "struct.weakref": true, "struct.target": "Parties", "required": true, "storage": {"notnull": true}},
+    "Customer": {"type": "Customer", "struct.weakref": true, "struct.target": "Customers", "required": true, "storage": {"notnull": true}},
+    "Contract": {"type": "Contract", "struct.weakref": true, "struct.target": "Contracts"},
+    "Order": {"type": "SalesOrder", "struct.weakref": true, "struct.target": "Orders"},
+    "PeriodFrom": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "PeriodTo": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "ServiceSite": {"type": "string"},
+    "Status": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "SubmittedDate": {"type": "date"},
+    "ApprovedDate": {"type": "date"},
+    "ApprovedBy": {"type": "Contact", "struct.weakref": true, "struct.target": "Contacts"},
+    "CustomerReference": {"type": "string"},
+    "Lines": {"type": "ServiceEntry", "type.list": true, "struct.sub": true}
+  }
+}

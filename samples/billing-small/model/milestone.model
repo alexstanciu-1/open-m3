@@ -1,0 +1,12 @@
+{
+  "name": "Milestone",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Code": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Description": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "DueDate": {"type": "date"},
+    "ExpectedAmount": {"type": "float"},
+    "Status": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Acceptances": {"type": "MilestoneAcceptance", "type.list": true, "struct.sub": true}
+  }
+}

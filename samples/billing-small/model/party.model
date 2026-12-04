@@ -1,0 +1,11 @@
+{
+  "name": "Party",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "DisplayName": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "LegalName": {"type": "string"},
+    "Status": {"type": "string"},
+    "CountryCode": {"type": "string"},
+    "BillingAddress": {"type": "Address", "struct.sub": true}
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "QuoteAcceptance",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "AcceptedDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "SignerName": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "SignerRole": {"type": "string"},
+    "PurchaseOrderNumber": {"type": "string"}
+  }
+}

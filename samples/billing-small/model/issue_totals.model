@@ -1,0 +1,11 @@
+{
+  "name": "IssueTotals",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "LineNetSum": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "AllowanceTotal": {"type": "float"},
+    "ChargeTotal": {"type": "float"},
+    "PrepaidAmount": {"type": "float"},
+    "RoundingAmount": {"type": "float"}
+  }
+}

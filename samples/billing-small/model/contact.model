@@ -1,0 +1,10 @@
+{
+  "name": "Contact",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Name": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Email": {"type": "string"},
+    "Phone": {"type": "string"},
+    "Department": {"type": "string"}
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "LineDetail",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "ServiceFrom": {"type": "date"},
+    "ServiceTo": {"type": "date"},
+    "OrderLineRef": {"type": "string"},
+    "AccountingCode": {"type": "string"},
+    "OriginCountry": {"type": "string"},
+    "OrderNumber": {"type": "string"},
+    "WorkOrderNumber": {"type": "string"}
+  }
+}

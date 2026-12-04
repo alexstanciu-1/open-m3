@@ -1,0 +1,22 @@
+{
+  "name": "ServiceEntry",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Position": {"type": "int", "required": true, "storage": {"notnull": true}},
+    "WorkerCode": {"type": "string"},
+    "ServiceCode": {"type": "string"},
+    "Product": {"type": "Product", "struct.weakref": true, "struct.target": "Products"},
+    "WorkDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "StartedAtLocal": {"type": "string"},
+    "EndedAtLocal": {"type": "string"},
+    "TimeZone": {"type": "string"},
+    "BreakMinutes": {"type": "int"},
+    "BillableQuantity": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "NonbillableQuantity": {"type": "float"},
+    "UnitCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Rate": {"type": "float"},
+    "Narrative": {"type": "string"},
+    "CostCentre": {"type": "string"},
+    "TicketReference": {"type": "string"}
+  }
+}

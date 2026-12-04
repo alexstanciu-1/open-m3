@@ -1,0 +1,19 @@
+{
+  "name": "InvoiceLine",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Position": {"type": "int", "required": true, "storage": {"notnull": true}},
+    "Product": {"type": "Product", "struct.weakref": true, "struct.target": "Products"},
+    "ItemCode": {"type": "string"},
+    "ItemName": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Quantity": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "UnitCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "UnitPrice": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "BaseQuantity": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "TaxCategory": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "TaxRate": {"type": "float"},
+    "NetAmount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "Detail": {"type": "LineDetail", "struct.sub": true},
+    "Adjustments": {"type": "Adjustment", "type.list": true, "struct.sub": true}
+  }
+}

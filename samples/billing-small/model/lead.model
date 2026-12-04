@@ -1,0 +1,16 @@
+{
+  "name": "Lead",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Seller": {"type": "Party", "struct.weakref": true, "struct.target": "Parties", "required": true, "storage": {"notnull": true}},
+    "CompanyName": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "ContactName": {"type": "string"},
+    "Email": {"type": "string"},
+    "Telephone": {"type": "string"},
+    "Source": {"type": "string"},
+    "Status": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Owner": {"type": "SalesPerson", "struct.weakref": true, "struct.target": "SalesPeople"},
+    "ReceivedDate": {"type": "date"},
+    "ConvertedCustomer": {"type": "Customer", "struct.weakref": true, "struct.target": "Customers"}
+  }
+}

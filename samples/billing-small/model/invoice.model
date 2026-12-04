@@ -1,0 +1,24 @@
+{
+  "name": "Invoice",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Contract": {"type": "Contract", "struct.weakref": true, "struct.target": "Contracts"},
+    "Seller": {"type": "Party", "struct.weakref": true, "struct.target": "Parties", "required": true, "storage": {"notnull": true}},
+    "Customer": {"type": "Customer", "struct.weakref": true, "struct.target": "Customers", "required": true, "storage": {"notnull": true}},
+    "Number": {"type": "string"},
+    "BuyerName": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Kind": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Status": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "IssueDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "DueDate": {"type": "date"},
+    "Currency": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "NetAmount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "TaxAmount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "GrossAmount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "AmountDueAtIssue": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "OpenAmount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "Lines": {"type": "InvoiceLine", "type.list": true, "struct.sub": true},
+    "TaxBreakdown": {"type": "TaxSubtotal", "type.list": true, "struct.sub": true},
+    "Issued": {"type": "IssuedDetail", "struct.sub": true}
+  }
+}

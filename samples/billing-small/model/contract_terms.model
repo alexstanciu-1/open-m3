@@ -1,0 +1,11 @@
+{
+  "name": "ContractTerms",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "PaymentDays": {"type": "int"},
+    "BillInAdvanceDays": {"type": "int"},
+    "PurchaseOrderRef": {"type": "string"},
+    "BillingFrequency": {"type": "string"},
+    "RenewalDate": {"type": "date"}
+  }
+}

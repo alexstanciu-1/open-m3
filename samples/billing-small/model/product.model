@@ -1,0 +1,11 @@
+{
+  "name": "Product",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Sku": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Name": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "UnitCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Status": {"type": "string"},
+    "ProductGroup": {"type": "string"}
+  }
+}

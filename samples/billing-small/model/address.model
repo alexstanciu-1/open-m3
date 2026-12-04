@@ -1,0 +1,11 @@
+{
+  "name": "Address",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Street": {"type": "string"},
+    "City": {"type": "string"},
+    "PostalCode": {"type": "string"},
+    "Region": {"type": "string"},
+    "CountryCode": {"type": "string", "required": true, "storage": {"notnull": true}}
+  }
+}

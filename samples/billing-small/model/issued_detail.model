@@ -1,0 +1,12 @@
+{
+  "name": "IssuedDetail",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Seller": {"type": "PartySnapshot", "struct.sub": true},
+    "Buyer": {"type": "PartySnapshot", "struct.sub": true},
+    "TaxPointDate": {"type": "date"},
+    "BuyerReference": {"type": "string"},
+    "Instructions": {"type": "PaymentInstruction", "type.list": true, "struct.sub": true},
+    "Totals": {"type": "IssueTotals", "struct.sub": true}
+  }
+}

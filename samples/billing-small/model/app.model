@@ -1,0 +1,20 @@
+{
+  "name": "App",
+  "namespace": "OpenM3\\Billing",
+  "orm.entry": true,
+  "properties": {
+    "Parties": {"type": "Party", "type.list": true, "struct.sub": true},
+    "Customers": {"type": "Customer", "type.list": true, "struct.sub": true},
+    "Contacts": {"type": "Contact", "type.list": true, "struct.sub": true},
+    "SalesPeople": {"type": "SalesPerson", "type.list": true, "struct.sub": true},
+    "Opportunities": {"type": "Opportunity", "type.list": true, "struct.sub": true},
+    "Quotes": {"type": "Quote", "type.list": true, "struct.sub": true},
+    "Contracts": {"type": "Contract", "type.list": true, "struct.sub": true},
+    "Products": {"type": "Product", "type.list": true, "struct.sub": true},
+    "Invoices": {"type": "Invoice", "type.list": true, "struct.sub": true},
+    "Payments": {"type": "Payment", "type.list": true, "struct.sub": true},
+    "Orders": {"type": "SalesOrder", "type.list": true, "struct.sub": true},
+    "ServiceReports": {"type": "ServiceReport", "type.list": true, "struct.sub": true},
+    "Leads": {"type": "Lead", "type.list": true, "struct.sub": true}
+  }
+}

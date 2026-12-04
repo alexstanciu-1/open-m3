@@ -1,0 +1,11 @@
+{
+  "name": "AccountContact",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Contact": {"type": "Contact", "struct.weakref": true, "struct.target": "Contacts", "required": true, "storage": {"notnull": true}},
+    "Role": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "PreferredChannel": {"type": "string"},
+    "EffectiveFrom": {"type": "date"},
+    "EffectiveTo": {"type": "date"}
+  }
+}

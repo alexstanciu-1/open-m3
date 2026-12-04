@@ -1,0 +1,14 @@
+{
+  "name": "PaymentInstruction",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "MethodCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "RemittanceInfo": {"type": "string"},
+    "TermsText": {"type": "string"},
+    "AccountName": {"type": "string"},
+    "Iban": {"type": "string"},
+    "Bic": {"type": "string"},
+    "MandateReference": {"type": "string"},
+    "CreditorIdentifier": {"type": "string"}
+  }
+}
