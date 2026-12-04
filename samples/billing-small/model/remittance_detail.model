@@ -1,0 +1,20 @@
+{
+  "name": "RemittanceDetail",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Reference": {"type": "string"},
+    "DebtorName": {"type": "string"},
+    "DebtorAccount": {"type": "string"},
+    "ProviderReference": {"type": "string"},
+    "ValueDate": {"type": "date"},
+    "AdviceFile": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
+    "EndToEndReference": {"type": "string"},
+    "InstructionReference": {"type": "string"},
+    "ClearingReference": {"type": "string"},
+    "DebtorAgent": {"type": "string"},
+    "CreditorAgent": {"type": "string"},
+    "PurposeCode": {"type": "string"},
+    "StructuredReference": {"type": "string"},
+    "SchemeCode": {"type": "string"}
+  }
+}

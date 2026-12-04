@@ -6,6 +6,14 @@
     "Role": {"type": "string", "required": true, "storage": {"notnull": true}},
     "PreferredChannel": {"type": "string"},
     "EffectiveFrom": {"type": "date"},
-    "EffectiveTo": {"type": "date"}
+    "EffectiveTo": {"type": "date"},
+    "ResponsibilityCode": {"type": "string"},
+    "Language": {"type": "string"},
+    "AvailableFromLocal": {"type": "string"},
+    "AvailableUntilLocal": {"type": "string"},
+    "TimeZone": {"type": "string"},
+    "InvoiceDeliveryRole": {"type": "string"},
+    "StatementDeliveryRole": {"type": "string"},
+    "EscalationPriority": {"type": "int"}
   }
 }

@@ -13,7 +13,7 @@
     "TaxCategory": {"type": "string", "required": true, "storage": {"notnull": true}},
     "TaxRate": {"type": "float"},
     "NetAmount": {"type": "float", "required": true, "storage": {"notnull": true}},
-    "Detail": {"type": "LineDetail", "struct.sub": true},
-    "Adjustments": {"type": "Adjustment", "type.list": true, "struct.sub": true}
+    "Adjustments": {"type": "Adjustment", "type.list": true, "struct.sub": true},
+    "Detail": {"type": "LineDetail", "struct.sub": true}
   }
 }

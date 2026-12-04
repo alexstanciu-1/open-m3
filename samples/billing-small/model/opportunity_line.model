@@ -6,6 +6,12 @@
     "Description": {"type": "string"},
     "Quantity": {"type": "float"},
     "UnitPrice": {"type": "float"},
-    "UnitCode": {"type": "string"}
+    "UnitCode": {"type": "string"},
+    "ExpectedDiscount": {"type": "float"},
+    "RecurringValue": {"type": "float"},
+    "BillingFrequency": {"type": "string"},
+    "MarginEstimate": {"type": "float"},
+    "ServiceFrom": {"type": "date"},
+    "ServiceTo": {"type": "date"}
   }
 }

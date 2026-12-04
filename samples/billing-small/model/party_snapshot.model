@@ -7,6 +7,18 @@
     "TradingName": {"type": "string"},
     "TaxNumber": {"type": "string"},
     "RegistrationNumber": {"type": "string"},
-    "Address": {"type": "Address", "struct.sub": true}
+    "EndpointId": {"type": "string"},
+    "EndpointScheme": {"type": "string"},
+    "Address": {"type": "Address", "struct.sub": true},
+    "ContactName": {"type": "string"},
+    "ContactEmail": {"type": "string"},
+    "ContactPhone": {"type": "string"},
+    "RegistrationScheme": {"type": "string"},
+    "TaxScheme": {"type": "string"},
+    "LegalForm": {"type": "string"},
+    "CompanyLegalInfo": {"type": "string"},
+    "CountryOfTaxResidence": {"type": "string"},
+    "ElectronicAddressUsage": {"type": "string"},
+    "BuyerAccountCode": {"type": "string"}
   }
 }

@@ -1,0 +1,19 @@
+{
+  "name": "TerminationTerms",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "NoticePeriodDays": {"type": "int"},
+    "NoticeMethod": {"type": "string"},
+    "NoticeAddress": {"type": "string"},
+    "Attention": {"type": "string"},
+    "EarliestExitDate": {"type": "date"},
+    "TerminationFee": {"type": "float"},
+    "FeeCurrency": {"type": "string"},
+    "CurePeriodDays": {"type": "int"},
+    "TransitionPeriodDays": {"type": "int"},
+    "DataReturnDays": {"type": "int"},
+    "FinalBillingRule": {"type": "string"},
+    "RefundRule": {"type": "string"},
+    "SurvivalClauseRef": {"type": "string"}
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "SubscriptionChange",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "EffectiveDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "ComponentCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "ChangeKind": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "OldQuantity": {"type": "float"},
+    "NewQuantity": {"type": "float"},
+    "Reason": {"type": "string"},
+    "PreviousPrice": {"type": "float"},
+    "NewPrice": {"type": "float"},
+    "Currency": {"type": "string"},
+    "EffectiveUntil": {"type": "date"},
+    "RequestedDate": {"type": "date"},
+    "SourceOrderReference": {"type": "string"},
+    "ProrationCredit": {"type": "float"}
+  }
+}

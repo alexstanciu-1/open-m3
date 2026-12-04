@@ -11,6 +11,14 @@
     "Status": {"type": "string", "required": true, "storage": {"notnull": true}},
     "Owner": {"type": "SalesPerson", "struct.weakref": true, "struct.target": "SalesPeople"},
     "ReceivedDate": {"type": "date"},
-    "ConvertedCustomer": {"type": "Customer", "struct.weakref": true, "struct.target": "Customers"}
+    "ConvertedCustomer": {"type": "Customer", "struct.weakref": true, "struct.target": "Customers"},
+    "CampaignCode": {"type": "string"},
+    "ReferralName": {"type": "string"},
+    "CompanyDomain": {"type": "string"},
+    "Sector": {"type": "string"},
+    "CountryCode": {"type": "string"},
+    "QualificationDate": {"type": "date"},
+    "ConsentDate": {"type": "date"},
+    "DisqualificationReason": {"type": "string"}
   }
 }

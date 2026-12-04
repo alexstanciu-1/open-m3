@@ -9,6 +9,14 @@
     "Iban": {"type": "string"},
     "Bic": {"type": "string"},
     "MandateReference": {"type": "string"},
-    "CreditorIdentifier": {"type": "string"}
+    "CreditorIdentifier": {"type": "string"},
+    "NetworkCode": {"type": "string"},
+    "AccountCurrency": {"type": "string"},
+    "BankName": {"type": "string"},
+    "BranchIdentifier": {"type": "string"},
+    "PayeeName": {"type": "string"},
+    "CardLastFour": {"type": "string"},
+    "CardNetwork": {"type": "string"},
+    "CreditorScheme": {"type": "string"}
   }
 }

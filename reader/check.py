@@ -56,8 +56,14 @@ with tempfile.TemporaryDirectory() as tmp:
     tests = Path(__file__).parent / "tests"
     related = sorted(p for p in invoice.parent.glob("*.model") if p != invoice)
 
+    plain = Path(tmp) / "plain"
+    subprocess.run([sys.executable, tool, binary, compiler, plain, invoice, *related], check=True)
+    assert json.loads((plain / "openm3.module.json").read_bytes())["reflection"] is False
+    assert not (plain / "openm3_reflection.hpp").exists()
+    assert "#[openm3.field" not in (plain / "Invoice.phs").read_text()
+
     def generate(model, options):
-        return subprocess.run([sys.executable, tool, binary, compiler, build, model,
+        return subprocess.run([sys.executable, tool, binary, compiler, build, "--reflection", model,
                                *related, *options, "--entry", entry],
                               capture_output=True, text=True)
 
@@ -93,7 +99,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert result.returncode and f"{broken}:{position}:" in result.stderr and "IssuDate" in result.stderr, result.stderr
 
     def root_check(directory, sources, *flags):
-        return subprocess.run([sys.executable, tool, binary, compiler, Path(tmp) / directory,
+        return subprocess.run([sys.executable, tool, binary, compiler, Path(tmp) / directory, "--reflection",
                                *sources, *flags], capture_output=True, text=True)
 
     customer = invoice.parent / "customer.model"

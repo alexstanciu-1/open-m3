@@ -1,0 +1,20 @@
+{
+  "name": "QuoteOption",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Code": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Title": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Description": {"type": "string"},
+    "AlternativeGroup": {"type": "string"},
+    "Product": {"type": "Product", "struct.weakref": true, "struct.target": "Products"},
+    "Units": {"type": "float"},
+    "UnitCode": {"type": "string"},
+    "UnitPrice": {"type": "float"},
+    "NetAmount": {"type": "float"},
+    "TaxAmount": {"type": "float"},
+    "GrossAmount": {"type": "float"},
+    "Currency": {"type": "string"},
+    "ValidUntil": {"type": "date"},
+    "SelectionStatus": {"type": "string"}
+  }
+}

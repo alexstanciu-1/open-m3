@@ -1,0 +1,20 @@
+{
+  "name": "ProductPackaging",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "SalesUnit": {"type": "string"},
+    "UnitsPerCase": {"type": "float"},
+    "CasesPerPallet": {"type": "float"},
+    "WeightUnit": {"type": "string"},
+    "NetWeight": {"type": "float"},
+    "GrossWeight": {"type": "float"},
+    "DimensionUnit": {"type": "string"},
+    "Length": {"type": "float"},
+    "Width": {"type": "float"},
+    "Height": {"type": "float"},
+    "PackagingMaterial": {"type": "string"},
+    "ReturnableDeposit": {"type": "float"},
+    "DepositCurrency": {"type": "string"},
+    "Barcode": {"type": "string"}
+  }
+}

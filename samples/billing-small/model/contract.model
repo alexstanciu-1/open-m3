@@ -11,8 +11,15 @@
     "EndDate": {"type": "date"},
     "Currency": {"type": "string", "required": true, "storage": {"notnull": true}},
     "SignedQuote": {"type": "Quote", "struct.weakref": true, "struct.target": "Quotes"},
-    "Rates": {"type": "ContractRate", "type.list": true, "struct.sub": true},
+    "PriceList": {"type": "PriceList", "struct.weakref": true, "struct.target": "PriceLists"},
     "Terms": {"type": "ContractTerms", "struct.sub": true},
-    "Milestones": {"type": "Milestone", "type.list": true, "struct.sub": true}
+    "Rates": {"type": "ContractRate", "type.list": true, "struct.sub": true},
+    "Amendments": {"type": "Amendment", "type.list": true, "struct.sub": true},
+    "Milestones": {"type": "Milestone", "type.list": true, "struct.sub": true},
+    "Signatures": {"type": "Signature", "type.list": true, "struct.sub": true},
+    "Renewal": {"type": "RenewalTerm", "struct.sub": true},
+    "Indexation": {"type": "PriceIndexClause", "struct.sub": true},
+    "ServiceLevels": {"type": "ServiceLevel", "type.list": true, "struct.sub": true},
+    "Termination": {"type": "TerminationTerms", "struct.sub": true}
   }
 }

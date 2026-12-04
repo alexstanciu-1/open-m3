@@ -6,6 +6,10 @@
     "Name": {"type": "string", "required": true, "storage": {"notnull": true}},
     "UnitCode": {"type": "string", "required": true, "storage": {"notnull": true}},
     "Status": {"type": "string"},
-    "ProductGroup": {"type": "string"}
+    "ProductGroup": {"type": "string"},
+    "DefaultTax": {"type": "TaxPolicy", "struct.weakref": true, "struct.target": "TaxPolicies"},
+    "Description": {"type": "ProductDescription", "struct.sub": true},
+    "Identifiers": {"type": "ProductIdentifier", "type.list": true, "struct.sub": true},
+    "Packaging": {"type": "ProductPackaging", "struct.sub": true}
   }
 }

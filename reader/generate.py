@@ -127,7 +127,7 @@ def model_diagnostic(line, sources):
     return line
 
 
-def model_project(output, sources, entry):
+def model_project(output, sources, entry, *, reflection=False):
     staged = output / ("openm3.entry" + (entry.suffix if entry else ".phs"))
     if entry:
         if entry.resolve() != staged:
@@ -135,7 +135,7 @@ def model_project(output, sources, entry):
     else:
         staged.write_text("return 0;\n")
     project = output / "openm3.module.json"
-    project.write_text(json.dumps({"name": "openm3_models", "entry": staged.name, "reflection": True,
+    project.write_text(json.dumps({"name": "openm3_models", "entry": staged.name, "reflection": reflection,
                                   "dependencies": {"runtime": {"modules": ["numeric"]}},
                                   "sources": [staged.name, *(p.name for p in sources)]}, indent=2) + "\n")
     return project
@@ -175,6 +175,7 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("models", type=Path, nargs="+")
     parser.add_argument("--flavor", choices=("php", "js"), default="php", help="generated model syntax (default: php)")
+    parser.add_argument("--reflection", action="store_true", help="emit model attributes and native reflection headers")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--storage", action="store_true", help="generate the application ORM mapping for native queries")
     mode.add_argument("--library", action="store_true", help="generate reflection without requiring an ORM entry model")
@@ -182,12 +183,14 @@ if __name__ == "__main__":
     parser.add_argument("--entry", type=Path, help="compile and link these classes with a .phs or .js entry")
     args = parser.parse_args()
     try:
-        sources, metadata = generate(args.reader.resolve(), args.compiler.resolve(), args.output.resolve(), args.models, args.flavor, reflection=True)
-        project = model_project(args.output.resolve(), sources, args.entry)
+        reflection = args.reflection or args.storage or args.library
+        sources, metadata = generate(args.reader.resolve(), args.compiler.resolve(), args.output.resolve(), args.models, args.flavor, reflection=reflection)
+        project = model_project(args.output.resolve(), sources, args.entry, reflection=reflection)
         facts = args.compiler.resolve() / "build/clang/native-layout/facts.json"
-        status = reflect(args.compiler.resolve(), project, facts, sources, args.output.resolve(), args.library)
-        if status:
-            sys.exit(status)
+        if reflection:
+            status = reflect(args.compiler.resolve(), project, facts, sources, args.output.resolve(), args.library)
+            if status:
+                sys.exit(status)
         if args.entry:
             status = compile_program(args.compiler.resolve(), project, facts, sources, args.output.resolve())
             if status:

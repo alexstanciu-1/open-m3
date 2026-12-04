@@ -5,6 +5,16 @@
     "Name": {"type": "string", "required": true, "storage": {"notnull": true}},
     "Email": {"type": "string"},
     "Phone": {"type": "string"},
-    "Department": {"type": "string"}
+    "Role": {"type": "string"},
+    "Department": {"type": "string"},
+    "GivenName": {"type": "string"},
+    "FamilyName": {"type": "string"},
+    "JobTitle": {"type": "string"},
+    "Language": {"type": "string"},
+    "MobilePhone": {"type": "string"},
+    "TimeZone": {"type": "string"},
+    "PreferredChannel": {"type": "string"},
+    "ActiveFrom": {"type": "date"},
+    "ActiveTo": {"type": "date"}
   }
 }

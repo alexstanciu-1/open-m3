@@ -1,0 +1,22 @@
+{
+  "name": "ReturnRequest",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Number": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Seller": {"type": "Party", "struct.weakref": true, "struct.target": "Parties", "required": true, "storage": {"notnull": true}},
+    "Customer": {"type": "Customer", "struct.weakref": true, "struct.target": "Customers", "required": true, "storage": {"notnull": true}},
+    "Order": {"type": "SalesOrder", "struct.weakref": true, "struct.target": "Orders"},
+    "OriginalDocument": {"type": "Invoice", "struct.weakref": true, "struct.target": "Invoices"},
+    "Shipment": {"type": "Shipment", "struct.weakref": true, "struct.target": "Shipments"},
+    "Status": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "RequestedDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "AuthorizedDate": {"type": "date"},
+    "ReceivedDate": {"type": "date"},
+    "ResolutionDate": {"type": "date"},
+    "ReasonCode": {"type": "string"},
+    "ReturnLocation": {"type": "string"},
+    "Contact": {"type": "Contact", "struct.weakref": true, "struct.target": "Contacts"},
+    "Lines": {"type": "ReturnLine", "type.list": true, "struct.sub": true},
+    "CreditDocument": {"type": "Invoice", "struct.weakref": true, "struct.target": "Invoices"}
+  }
+}

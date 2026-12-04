@@ -15,6 +15,7 @@
     "ApprovedDate": {"type": "date"},
     "ApprovedBy": {"type": "Contact", "struct.weakref": true, "struct.target": "Contacts"},
     "CustomerReference": {"type": "string"},
-    "Lines": {"type": "ServiceEntry", "type.list": true, "struct.sub": true}
+    "Lines": {"type": "ServiceEntry", "type.list": true, "struct.sub": true},
+    "Evidence": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"}
   }
 }

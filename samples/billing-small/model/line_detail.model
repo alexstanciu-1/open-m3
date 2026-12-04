@@ -7,7 +7,17 @@
     "OrderLineRef": {"type": "string"},
     "AccountingCode": {"type": "string"},
     "OriginCountry": {"type": "string"},
+    "DescriptionFile": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
+    "Attributes": {"type": "ItemAttribute", "type.list": true, "struct.sub": true},
+    "Classifications": {"type": "ItemClassification", "type.list": true, "struct.sub": true},
+    "Evidence": {"type": "DeliveryEvidence", "type.list": true, "struct.sub": true},
     "OrderNumber": {"type": "string"},
+    "DespatchLineReference": {"type": "string"},
+    "ReceivingLineReference": {"type": "string"},
+    "ContractLineReference": {"type": "string"},
+    "BuyerAccountingReference": {"type": "string"},
+    "ProjectReference": {"type": "string"},
+    "CostCentre": {"type": "string"},
     "WorkOrderNumber": {"type": "string"}
   }
 }

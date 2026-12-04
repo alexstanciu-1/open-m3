@@ -12,6 +12,13 @@
     "BaseQuantity": {"type": "float", "required": true, "storage": {"notnull": true}},
     "TaxCategory": {"type": "string"},
     "TaxRate": {"type": "float"},
-    "NetAmount": {"type": "float", "required": true, "storage": {"notnull": true}}
+    "NetAmount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "LeadTimeDays": {"type": "int"},
+    "MinimumOrderQuantity": {"type": "float"},
+    "PriceValidUntil": {"type": "date"},
+    "ServiceStart": {"type": "date"},
+    "ServiceEnd": {"type": "date"},
+    "ListUnitPrice": {"type": "float"},
+    "DiscountAmount": {"type": "float"}
   }
 }

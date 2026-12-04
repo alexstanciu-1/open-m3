@@ -1,0 +1,21 @@
+{
+  "name": "ServiceLevel",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "MetricCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Description": {"type": "string"},
+    "MeasurementUnit": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "TargetValue": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "ThresholdValue": {"type": "float"},
+    "MeasurementPeriod": {"type": "string"},
+    "Exclusions": {"type": "string"},
+    "CoverageHours": {"type": "string"},
+    "TimeZone": {"type": "string"},
+    "CreditRate": {"type": "float"},
+    "CreditCap": {"type": "float"},
+    "RemedyCode": {"type": "string"},
+    "EffectiveFrom": {"type": "date"},
+    "EffectiveTo": {"type": "date"},
+    "EvidenceSource": {"type": "string"}
+  }
+}

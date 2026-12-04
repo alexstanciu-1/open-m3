@@ -4,7 +4,15 @@
   "properties": {
     "AcceptanceDate": {"type": "date", "required": true, "storage": {"notnull": true}},
     "AcceptedBy": {"type": "Contact", "struct.weakref": true, "struct.target": "Contacts"},
+    "Evidence": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
     "AcceptedQuantity": {"type": "float"},
-    "ExternalRef": {"type": "string"}
+    "ExternalRef": {"type": "string"},
+    "InspectionDate": {"type": "date"},
+    "RejectedQuantity": {"type": "float"},
+    "UnitCode": {"type": "string"},
+    "ReviewerRole": {"type": "string"},
+    "DecisionCode": {"type": "string"},
+    "ExceptionReason": {"type": "string"},
+    "FollowUpDate": {"type": "date"}
   }
 }

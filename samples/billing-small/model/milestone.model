@@ -7,6 +7,13 @@
     "DueDate": {"type": "date"},
     "ExpectedAmount": {"type": "float"},
     "Status": {"type": "string", "required": true, "storage": {"notnull": true}},
-    "Acceptances": {"type": "MilestoneAcceptance", "type.list": true, "struct.sub": true}
+    "Acceptances": {"type": "MilestoneAcceptance", "type.list": true, "struct.sub": true},
+    "ProjectCode": {"type": "string"},
+    "AcceptanceCriterion": {"type": "string"},
+    "DeliverableCode": {"type": "string"},
+    "ScheduledFrom": {"type": "date"},
+    "CompletedDate": {"type": "date"},
+    "HoldbackPercent": {"type": "float"},
+    "InvoiceTrigger": {"type": "string"}
   }
 }

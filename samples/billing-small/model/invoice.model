@@ -19,6 +19,10 @@
     "OpenAmount": {"type": "float", "required": true, "storage": {"notnull": true}},
     "Lines": {"type": "InvoiceLine", "type.list": true, "struct.sub": true},
     "TaxBreakdown": {"type": "TaxSubtotal", "type.list": true, "struct.sub": true},
-    "Issued": {"type": "IssuedDetail", "struct.sub": true}
+    "Adjustments": {"type": "Adjustment", "type.list": true, "struct.sub": true},
+    "Issued": {"type": "IssuedDetail", "struct.sub": true},
+    "SupportingDocuments": {"type": "DocumentReference", "type.list": true, "struct.sub": true},
+    "PriorDocuments": {"type": "PriorDocument", "type.list": true, "struct.sub": true},
+    "Installments": {"type": "Installment", "type.list": true, "struct.sub": true}
   }
 }

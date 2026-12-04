@@ -17,6 +17,7 @@
     "NetAmount": {"type": "float"},
     "TaxAmount": {"type": "float"},
     "GrossAmount": {"type": "float"},
-    "Lines": {"type": "SalesOrderLine", "type.list": true, "struct.sub": true}
+    "Lines": {"type": "SalesOrderLine", "type.list": true, "struct.sub": true},
+    "Instructions": {"type": "FulfilmentTerms", "struct.sub": true}
   }
 }

@@ -1,0 +1,21 @@
+{
+  "name": "SubscriptionComponent",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "ComponentCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Product": {"type": "Product", "struct.weakref": true, "struct.target": "Products"},
+    "Quantity": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "UnitCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "UnitPrice": {"type": "float"},
+    "BillingInterval": {"type": "string"},
+    "ServiceFrom": {"type": "date"},
+    "ServiceTo": {"type": "date"},
+    "IncludedQuantity": {"type": "float"},
+    "OverageRate": {"type": "float"},
+    "MinimumMonthlyCharge": {"type": "float"},
+    "ChargeTiming": {"type": "string"},
+    "BillingAnchorDay": {"type": "int"},
+    "UsageMeterCode": {"type": "string"},
+    "CostCentre": {"type": "string"}
+  }
+}

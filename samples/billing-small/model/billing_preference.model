@@ -8,6 +8,14 @@
     "DefaultPaymentMethod": {"type": "string"},
     "StatementFrequency": {"type": "string"},
     "InvoiceMailbox": {"type": "string"},
-    "Recipient": {"type": "Contact", "struct.weakref": true, "struct.target": "Contacts"}
+    "Recipient": {"type": "Contact", "struct.weakref": true, "struct.target": "Contacts"},
+    "InvoiceGrouping": {"type": "string"},
+    "CutoffDay": {"type": "int"},
+    "BillingTimeZone": {"type": "string"},
+    "Copies": {"type": "int"},
+    "DeliveryEndpointCode": {"type": "string"},
+    "StatementMailbox": {"type": "string"},
+    "CreditNoteMailbox": {"type": "string"},
+    "RemittanceLanguage": {"type": "string"}
   }
 }

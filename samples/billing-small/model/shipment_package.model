@@ -1,0 +1,20 @@
+{
+  "name": "ShipmentPackage",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "PackageNumber": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "ParentPackageNumber": {"type": "string"},
+    "PackagingCode": {"type": "string"},
+    "SealNumber": {"type": "string"},
+    "TrackingReference": {"type": "string"},
+    "GrossWeight": {"type": "float"},
+    "NetWeight": {"type": "float"},
+    "WeightUnit": {"type": "string"},
+    "Length": {"type": "float"},
+    "Width": {"type": "float"},
+    "Height": {"type": "float"},
+    "DimensionUnit": {"type": "string"},
+    "HandlingCode": {"type": "string"},
+    "ContentsSummary": {"type": "string"}
+  }
+}

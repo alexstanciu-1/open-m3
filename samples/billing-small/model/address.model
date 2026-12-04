@@ -3,9 +3,19 @@
   "namespace": "OpenM3\\Billing",
   "properties": {
     "Street": {"type": "string"},
+    "AdditionalStreet": {"type": "string"},
+    "Building": {"type": "string"},
     "City": {"type": "string"},
     "PostalCode": {"type": "string"},
     "Region": {"type": "string"},
-    "CountryCode": {"type": "string", "required": true, "storage": {"notnull": true}}
+    "CountryCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "StreetNumber": {"type": "string"},
+    "Apartment": {"type": "string"},
+    "Floor": {"type": "string"},
+    "District": {"type": "string"},
+    "Municipality": {"type": "string"},
+    "CountrySubdivisionCode": {"type": "string"},
+    "PostOfficeBox": {"type": "string"},
+    "CareOf": {"type": "string"}
   }
 }

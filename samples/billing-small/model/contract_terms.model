@@ -6,6 +6,15 @@
     "BillInAdvanceDays": {"type": "int"},
     "PurchaseOrderRef": {"type": "string"},
     "BillingFrequency": {"type": "string"},
-    "RenewalDate": {"type": "date"}
+    "RenewalDate": {"type": "date"},
+    "SignedCopy": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
+    "GoverningLaw": {"type": "string"},
+    "Jurisdiction": {"type": "string"},
+    "PaymentCalendar": {"type": "string"},
+    "PaymentDayConvention": {"type": "string"},
+    "NoticeLanguage": {"type": "string"},
+    "ServiceTimeZone": {"type": "string"},
+    "LiabilityCap": {"type": "float"},
+    "CapCurrency": {"type": "string"}
   }
 }

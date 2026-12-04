@@ -6,6 +6,13 @@
     "DisplayName": {"type": "string", "required": true, "storage": {"notnull": true}},
     "WorkEmail": {"type": "string"},
     "Territory": {"type": "string"},
-    "TeamCode": {"type": "string"}
+    "TeamCode": {"type": "string"},
+    "SupervisorCode": {"type": "string"},
+    "WorkPhone": {"type": "string"},
+    "Language": {"type": "string"},
+    "TimeZone": {"type": "string"},
+    "OfficeCode": {"type": "string"},
+    "ActiveFrom": {"type": "date"},
+    "ActiveTo": {"type": "date"}
   }
 }

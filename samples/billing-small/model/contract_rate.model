@@ -8,6 +8,14 @@
     "IncludedQuantity": {"type": "float"},
     "MinimumCharge": {"type": "float"},
     "EffectiveFrom": {"type": "date"},
-    "EffectiveTo": {"type": "date"}
+    "EffectiveTo": {"type": "date"},
+    "RateCode": {"type": "string"},
+    "UnitCode": {"type": "string"},
+    "PricingBasis": {"type": "string"},
+    "BaseQuantity": {"type": "float"},
+    "MaximumCharge": {"type": "float"},
+    "TierLowerBound": {"type": "float"},
+    "TierUpperBound": {"type": "float"},
+    "ResetFrequency": {"type": "string"}
   }
 }
