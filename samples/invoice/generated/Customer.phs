@@ -53,6 +53,12 @@ data class Customer implements StoredRecord {
     if ($field === 'TaxId') { return ($this->orm_supplied_0 & 8) !== 0; }
     return false;
   }
+  private hash<string,string> $orm_loaded_relations;
+  public function orm_load_relation(string $field, string $state): void { $this->orm_loaded_relations[$field] = $state; }
+  public function orm_relation_state(string $field): string {
+    if (!hash_contains($this->orm_loaded_relations, $field)) { return "unloaded"; }
+    return $this->orm_loaded_relations[$field];
+  }
   public nullable<Address> $Address;
   public function set_Address(nullable<Address> $value): void { $this->Address = $value; $this->orm_supplied_0 = $this->orm_supplied_0 | 1; }
   public string $Name;

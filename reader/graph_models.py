@@ -83,19 +83,18 @@ def row_consumer(name, qualified, owners):
     return code
 
 
-def graph_models(models, identities):
+def graph_models(models, identities, *, by_model=False):
     kinds = {"int": "int", "integer": "int", "uint32": "int", "float": "float", "date": "string", "string": "string"}
     entry, = [m for m in models.values() if m.get("orm.entry")]
     roots = {p["type"] for p in entry["properties"].values() if p.get("type.list")}
     by_type = {m["name"]: m for m in models.values()}
-    stored = {n: m for n, m in by_type.items() if m.get("storage", {}).get("table") in identities}
+    if not by_model:
+        identities = {name: identities[m["storage"]["table"]] for name, m in by_type.items()
+                      if m.get("storage", {}).get("table") in identities}
+    stored = {name: by_type[name] for name in identities}
     qualified_types = {n: m["namespace"] + "\\" + n for n, m in by_type.items()}
-    for model in models.values():
-        table = model.get("storage", {}).get("table")
-        if table not in identities:
-            continue
-        identity = identities[table]
-        name = model["name"]
+    for name, model in stored.items():
+        identity = identities[name]
         qualified = model["namespace"] + "\\" + name
         properties = sorted(model["properties"].items())
         fields = [(slot, key, kinds[p["type"]], p.get("required", False))

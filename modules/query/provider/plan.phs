@@ -24,14 +24,14 @@ class ProviderPlan {
 	private bool $one_invoice_number;
 	private string $route;
 	private string $graph_body;
-	private StorageMapping $mapping;
+	private QueryStorageMapping $mapping;
 	private string $direct_sql_expression;
 	private hash<string,int> $record_rows;
 	public string $hydrate;
 	public vector<string> $capture_types;
 
 	/** CONSTRUCTOR */
-	public function __construct(ParsedQuery $tree, StorageMapping $mapping)
+	public function __construct(ParsedQuery $tree, QueryStorageMapping $mapping)
 	{
 		$this->tree = $tree;
 		$this->mapping = $mapping;
@@ -128,14 +128,14 @@ class ProviderPlan {
 			$columns[] = mysql_identifier($key);
 			$type = "int";
 			$optional = false;
+			$cast = "";
 			if (hash_contains($occ->model->properties, $key)) {
 				$field = $occ->model->properties[$key];
 				$type = $field->type;
-				$optional = !$field->required;
+				$optional = $key !== $occ->identity && !$field->required && !$occ->fields[$key]->required;
+				if ($type === "uint32" && $field->required) { $cast = "(uint32)"; }
 			}
 			if ($type === "date") { $type = "string"; }
-			$cast = "";
-			if ($type === "uint32" && !$optional) { $cast = "(uint32)"; }
 			if ($type === "integer" || $type === "uint32") { $type = "int"; }
 			$this->kinds .= provider_output_kind($type);
 			$missing = '$cursor->is_null(' . (string)$index . ')';

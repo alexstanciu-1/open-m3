@@ -26,9 +26,10 @@ function provider_singular_link(StorageOccurrence $base, string $owner, StorageO
 	return $target . "." . mysql_identifier($edge->owner_column) . " = " . $owner . "." . mysql_identifier($base->identity);
 }
 
-function provider_null_test(StorageMapping $mapping, StorageOccurrence $base, string $alias, string $field, bool $absent): string
+/** Lower a singular null predicate against the target of this occurrence. */
+function provider_null_test(QueryStorageMapping $mapping, StorageOccurrence $base, string $alias, string $field, bool $absent): string
 {
-	$route = $base->path . "." . $field;
+	$route = $mapping->relationship_path($base, $field);
 	if (hash_contains($mapping->occurrences, $route) && !$base->model->properties[$field]->is_list) {
 		$edge = $mapping->occurrences[$route];
 		$target = strtolower($alias) === "`om3_target`" ? "om3_related" : "om3_target";
@@ -135,12 +136,12 @@ class ProviderGraph {
 	public string $code;
 	public vector<string> $captures;
 	private ParsedQuery $tree;
-	private StorageMapping $mapping;
+	private QueryStorageMapping $mapping;
 	private string $child_sql;
 	private string $slice_binders;
 
 	/** CONSTRUCTOR */
-	public function __construct(ParsedQuery $tree, StorageMapping $mapping)
+	public function __construct(ParsedQuery $tree, QueryStorageMapping $mapping)
 	{
 		$this->tree = $tree;
 		$this->mapping = $mapping;
@@ -175,7 +176,7 @@ class ProviderGraph {
 			$table = $alias;
 			for ($hop = 0; $hop < $count - 1; $hop++) {
 				$at = $term->path[$hop]->start;
-				$route = $occ->path . "." . provider_text($this->tree->source, $term->path[$hop]);
+				$route = $this->mapping->relationship_path($occ, provider_text($this->tree->source, $term->path[$hop]));
 				if (!hash_contains($this->mapping->occurrences, $route)) { throw new Exception("Unknown relationship " . $route); }
 				$parent = $occ;
 				$parent_alias = $table;
@@ -325,7 +326,7 @@ class ProviderGraph {
 			if (count($child->children) === 0) { continue; }
 			$at = $child->name->start;
 			$name = provider_text($this->tree->source, $child->name);
-			$route = $parent->occ->path . "." . $name;
+			$route = $this->mapping->relationship_path($parent->occ, $name);
 			if (!hash_contains($this->mapping->occurrences, $route) || hash_contains($seen, $name)) {
 				throw new Exception("Unknown or repeated graph relationship " . $route);
 			}

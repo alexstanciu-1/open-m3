@@ -1,0 +1,76 @@
+$args = cli_arguments();
+$db = new mysqli("localhost", "root", "", "invoice_read", 0, $args[1]);
+OpenM3Query::use_connection($db);
+if ($args[2] === "refinement")
+{
+	$via_reference = query { Invoices.{Customer.{Address.{Street}} WHERE Id=7} };
+	$current = $via_reference[0]->Customer;
+	if ($current === null) { throw new Exception("Missing reference"); }
+	$optional = $current->Address;
+	if ($optional === null || $optional->Street !== null) { throw new Exception("Expected optional street"); }
+	$rejected = false;
+	try {
+		$owners = query { Customers.{Address.{Street}} };
+	}
+	catch (Exception $failure) {
+		$rejected = str_contains($failure->get_message(), "SQL NULL");
+	}
+	if (!$rejected) { throw new Exception("Owning occurrence requires Street"); }
+	$rejected = false;
+	try {
+		$emails = query { Customers.{Email} };
+	}
+	catch (Exception $failure) {
+		$rejected = str_contains($failure->get_message(), "SQL NULL");
+	}
+	if (!$rejected) { throw new Exception("Flat collection occurrence requires Email"); }
+	return 0;
+}
+$invoices = query {
+	Invoices.{
+		Number, Customer.{Name, Address.{Street, Notes.{Text}}},
+		Recipients.{Name}, Address.{Street, Notes.{Text}}, DeliveryNote.{Text}, Items.{Description}
+		ORDER BY Id
+	}
+};
+if (count($invoices) !== 2 || $invoices[0]->Id !== 7 || $invoices[1]->Id !== 11) {
+	throw new Exception("Unexpected invoice page");
+}
+$qualified = query { Invoices.{Number WHERE Customer.Address.Notes.Text='customer note' ORDER BY Id LIMIT 1} };
+if (count($qualified) !== 1 || $qualified[0]->Id !== 7 ||
+	$qualified[0]->orm_relation_state("Customer") !== "unloaded") {
+	throw new Exception("Nested predicate through the customer home");
+}
+$row = $invoices[0];
+$customer = $row->Customer;
+$address = $row->Address;
+$delivery = $row->DeliveryNote;
+if ($customer === null || $customer->Id !== 10 || $customer->Name !== "current" || $address === null ||
+	$delivery === null || $delivery->Id !== 203 || $delivery->Text !== "delivery") {
+	throw new Exception("Unexpected invoice, reference or note");
+}
+$other = $customer->Address;
+if ($other === null || $other->Id !== 101 || $other->Street !== "Customer St" ||
+	$address->Id !== 102 || $address->Street !== "Invoice St" ||
+	count($other->Notes) !== 1 || $other->Notes[0]->Id !== 201 || $other->Notes[0]->Text !== "customer note" ||
+	count($address->Notes) !== 1 || $address->Notes[0]->Id !== 202 || $address->Notes[0]->Text !== "invoice note") {
+	throw new Exception("Incorrect address or nested note home");
+}
+if (count($row->Recipients) !== 1 || count($row->Items) !== 1 || $row->Items[0]->Id !== 301) {
+	throw new Exception("Incorrect child membership");
+}
+if ($args[2] === "split") {
+	if ($row->Recipients[0]->Id !== 20 || $row->Recipients[0]->Name !== "archive") {
+		throw new Exception("Recipient from incorrect collection");
+	}
+}
+else if ($row->Recipients[0] !== $customer) {
+	throw new Exception("Expected shared Customer identity");
+}
+$empty = $invoices[1];
+if ($empty->Address !== null || $empty->Customer !== null || $empty->DeliveryNote !== null ||
+	count($empty->Items) !== 0 || count($empty->Recipients) !== 0 ||
+	$empty->orm_relation_state("Items") !== "complete" || $empty->orm_relation_state("Customer") !== "complete") {
+	throw new Exception("Empty relationships lost parent or load state");
+}
+return 0;

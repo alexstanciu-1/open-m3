@@ -43,6 +43,13 @@ function run_reader(vector<string> $args): int
 		echo storage_table_paths($args[2], $args[3], $args[4]);
 		return 0;
 	}
+	if (count($args) === 6 && $args[1] === "--application-storage") {
+		if ($args[2] !== "occurrence" && $args[2] !== "legacy") {
+			throw new Exception("Unknown application storage layout " . $args[2]);
+		}
+		echo storage_records($args[3], $args[4], $args[5], true, $args[2] === "occurrence", true);
+		return 0;
+	}
 	if (count($args) === 5 && ($args[1] === "--storage" || $args[1] === "--writer-storage" || $args[1] === "--occurrence-storage")) {
 		echo storage_records($args[2], $args[3], $args[4], $args[1] !== "--storage", $args[1] === "--occurrence-storage");
 		return 0;

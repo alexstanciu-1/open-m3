@@ -180,8 +180,12 @@ In the fresh layout, `App.Invoices.Items` maps to `Invoices_Items`. Its
 `InvoiceId` column scopes membership and deletes. The database supplies
 `Id` from the default `NEXT VALUE FOR InvoiceItem_Id_seq` and returns the
 identity and owner on insert. Merge, replacement and invoice deletion use
-the same prepared storage records. The query provider still uses the legacy
-reader mapping.
+the same prepared storage records. The application generator publishes the selected layout,
+model definitions and physical read occurrences in its versioned `metadata.json` catalog.
+The compiled query provider loads this declared input from the generator output directory once per
+session. Legacy fixture manifests may also supply individual model documents. Each prepared graph
+step uses the selected occurrence's keys; a reference carries its canonical home for the next join.
+See the [reader migration and acceptance tests](../docs/orm-reader-occurrence-migration.md).
 
 Pass a generated invoice-project `App` to `Orm::db_save($db, $app)`. Put new
 invoices in `$app->Invoices`, new items in each invoice's `Items`, and existing

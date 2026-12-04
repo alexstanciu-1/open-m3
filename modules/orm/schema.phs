@@ -70,15 +70,22 @@ class Schema {
 	}
 }
 
-// SQL types used by the invoice sample.
-function column_type(string $type, string $path): string
+/** Return the physical type of a supported ORM scalar, or an empty string for a non-scalar type. */
+function scalar_sql_type(string $type): string
 {
 	if ($type === "integer" || $type === "int") { return "INT"; }
 	if ($type === "uint32") { return "INT UNSIGNED"; }
 	if ($type === "string") { return "VARCHAR(255)"; }
 	if ($type === "date") { return "DATE"; }
 	if ($type === "float") { return "DECIMAL(20,4)"; }
-	throw new Exception("Unsupported scalar type $type at $path");
+	return "";
+}
+
+function column_type(string $type, string $path): string
+{
+	$sql = scalar_sql_type($type);
+	if ($sql === "") { throw new Exception("Unsupported scalar type $type at $path"); }
+	return $sql;
 }
 
 /** Compute physical columns, excluding owned records carried by their own tables. */

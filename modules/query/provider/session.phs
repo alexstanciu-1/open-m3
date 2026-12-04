@@ -33,7 +33,7 @@ class QueryProviderSession {
 	private hash<string,string> $sources;
 	private hash<string,string> $flavors;
 	private hash<ProviderPlan,string> $plans;
-	private ?StorageMapping $mapping;
+	private ?QueryStorageMapping $mapping;
 	private ?ModelDefinition $entry;
 
 	/** Resolve the registered model inputs once in the application module's working directory. */
@@ -47,12 +47,23 @@ class QueryProviderSession {
 		$inputs json_node = json_node_member($query, "inputs");
 		$types hash<ModelDefinition,string> = [];
 		$entry_name = "";
+		$catalog_path = "";
+		$generator = json_node_member($root, "generator");
+		if (isset($generator)) {
+			$catalog_path = request_string($generator, "output_dir") . "/metadata.json";
+		}
 		for ($i = 0; $i < json_node_size($inputs); $i++) {
 			$node json_node = json_node_at($inputs, $i);
 			$file string = json_node_string($node);
-			if (!str_ends_with($file, ".json")) { continue; }
+			if (($catalog_path !== "" && $file !== $catalog_path) || !str_ends_with($file, ".json")) { continue; }
 			$doc = read_json_document($file);
 			$model_root json_node = json_document_root($doc);
+			$catalog_root json_node = $model_root;
+			if ($catalog_path !== "") {
+				$version json_node = json_node_member($model_root, "version");
+				if (json_node_int($version) !== 1) { throw new Exception("Unsupported ORM catalog in $file"); }
+				$model_root = json_node_member($model_root, "models");
+			}
 			$catalog = json_node_kind($model_root) === "array";
 			$count = 1;
 			if ($catalog) { $count = json_node_size($model_root); }
@@ -71,10 +82,19 @@ class QueryProviderSession {
 					$entry_name = $model->name;
 				}
 			}
+			if ($catalog_path !== "") {
+				if ($entry_name === "") { throw new Exception("Missing ORM entry model in query catalog"); }
+				$records json_node = json_node_member($catalog_root, "occurrences");
+				$rows = query_catalog_occurrences($records, $types, $entry_name);
+				$this->mapping = new QueryStorageMapping($types, $entry_name, $rows);
+				$this->entry = $types[$entry_name];
+				return;
+			}
 		}
 		if ($entry_name === "") { throw new Exception("Missing ORM entry model in query inputs"); }
 		$this->entry = $types[$entry_name];
-		$this->mapping = new StorageMapping($types, $entry_name);
+		$legacy = new StorageMapping($types, $entry_name);
+		$this->mapping = new QueryStorageMapping($types, $entry_name, $legacy->occurrences);
 	}
 
 	/** Frame each protocol reply and preserve the original source position on failure. */

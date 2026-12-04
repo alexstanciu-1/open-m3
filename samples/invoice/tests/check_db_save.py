@@ -26,8 +26,10 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
     for dependency in manifest["dependencies"].values():
         module = Path(dependency["path"]) / "module.json"
         shutil.copy(entry.parent / module, app / module)
-    (app / "module.json").write_text(json.dumps(manifest))
     def compile_writer():
+        extra = sorted(str(p.relative_to(app)) for p in (app / "samples/invoice/generated").glob("*.graph.phs")
+                       if str(p.relative_to(app)) not in manifest["sources"])
+        (app / "module.json").write_text(json.dumps(dict(manifest, sources=manifest["sources"] + extra)))
         build = subprocess.run(["php", compiler / "compiler/main.php", "build", app,
                                 compiler / "build/clang/native-layout/facts.json", work / "generated",
                                 work / "native", toolchain], capture_output=True, text=True)

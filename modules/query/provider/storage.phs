@@ -1,0 +1,84 @@
+/** Resolved SQL bindings for one provider session, indexed by selected model path. */
+class QueryStorageMapping
+{
+	public hash<StorageOccurrence,string> $occurrences;
+	private hash<ModelDefinition,string> $types;
+	private string $entry;
+
+	public function __construct(hash<ModelDefinition,string> $types, string $entry, hash<StorageOccurrence,string> $occurrences)
+	{
+		$this->types = $types;
+		$this->entry = $entry;
+		$this->occurrences = $occurrences;
+	}
+
+	/** Follow a reference home while retaining the field requirements on the selected route. */
+	public function relationship_path(StorageOccurrence $base, string $key): string
+	{
+		$selected = $base->path . "." . $key;
+		$physical = $base->home . "." . $key;
+		if ($selected === $physical || hash_contains($this->occurrences, $selected) ||
+			!hash_contains($this->occurrences, $physical)) {
+			return $selected;
+		}
+		$edge = $this->occurrences[$physical];
+		$row = new StorageOccurrence($selected, $edge->model, $edge->storage);
+		$row->home = $edge->home;
+		$row->table = $edge->table;
+		$row->owner_column = $edge->owner_column;
+		$row->reference_column = $edge->reference_column;
+		$row->junction = $edge->junction;
+		$row->target_column = $edge->target_column;
+		foreach ($edge->model->properties as $field => $property) {
+			$row->fields[$field] = resolve_property_from($this->types, $this->entry, "$selected.$field", false);
+		}
+		$this->occurrences[$selected] = $row;
+		return $selected;
+	}
+}
+
+/** Load the per-occurrence SQL and field bindings published by the application generator. */
+function query_catalog_occurrences(json_node $records, hash<ModelDefinition,string> $types, string $entry): hash<StorageOccurrence,string>
+{
+	$rows hash<StorageOccurrence,string> = [];
+	$tables hash<SchemaTable,string> = [];
+	for ($i = 0; $i < json_node_size($records); $i++)
+	{
+		$record json_node = json_node_at($records, $i);
+		$path = request_string($record, "path");
+		$table = request_string($record, "table");
+		$name = request_string($record, "model");
+		$identity = request_string($record, "identity");
+		if (!hash_contains($tables, $table))
+		{
+			$columns hash<SchemaColumn,string> = [];
+			$items json_node = json_node_member($record, "columns");
+			for ($j = 0; $j < json_node_size($items); $j++)
+			{
+				$item json_node = json_node_at($items, $j);
+				$key_node json_node = json_node_at($item, 0);
+				$sql_node json_node = json_node_at($item, 1);
+				$implicit json_node = json_node_at($item, 2);
+				$required json_node = json_node_at($item, 3);
+				$key string = json_node_string($key_node);
+				$columns[$key] = new SchemaColumn(json_node_string($sql_node), $key === $identity,
+					json_node_boolean($implicit), json_node_boolean($required));
+			}
+			$tables[$table] = new SchemaTable($name, $columns);
+		}
+		$model = $types[$name];
+		$physical = $tables[$table];
+		$row = new StorageOccurrence($path, $model, $physical);
+		$row->table = $table;
+		$row->home = request_string($record, "home");
+		$row->owner_column = request_string($record, "owner");
+		$row->reference_column = request_string($record, "reference");
+		$row->junction = request_string($record, "junction");
+		$row->target_column = request_string($record, "target");
+		foreach ($model->properties as $key => $property) {
+			$row->fields[$key] = resolve_property_from($types, $entry, "$path.$key", false);
+		}
+		$rows[$path] = $row;
+	}
+	return $rows;
+}

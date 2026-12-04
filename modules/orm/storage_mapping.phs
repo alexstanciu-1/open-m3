@@ -1,6 +1,7 @@
 // One occurrence links a route's effective fields to its shared storage table.
 class StorageOccurrence {
 	public string $path;
+	public string $home;
 	public string $table;
 	public string $identity;
 	public string $owner_column;
@@ -14,6 +15,7 @@ class StorageOccurrence {
 	public function __construct(string $path, ModelDefinition $model, SchemaTable $storage)
 	{
 		$this->path = $path;
+		$this->home = $path;
 		$this->table = $model->table;
 		$this->model = $model;
 		$this->storage = $storage;

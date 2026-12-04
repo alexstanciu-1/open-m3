@@ -25,9 +25,11 @@ with tempfile.TemporaryDirectory() as temp:
         (app / file).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(repo / file, app / file)
     path = app / "module.json"
+    (app / "unrelated.json").write_text('{"flags":[]}')
+    manifest["expression_providers"]["query"]["inputs"].append("unrelated.json")
     path.write_text(json.dumps(manifest))
     (app / manifest["entry"]).write_text(
-        '$id = 7; $rows = query { Invoices.{Number WHERE Id=$id} }; return 0;\n')
+        '$id = 7; $rows = query { Invoices.{Number WHERE Id=$id} }; $items = query { Invoices.{Items.{Id}} }; return 0;\n')
     env = dict(os.environ, SCPP_SOURCE_GENERATORS=json.dumps({"openm3.models": str(modelgen)}),
                SCPP_EXPRESSION_PROVIDERS=json.dumps({"openm3.orm": {"executable": str(provider)}}))
     cmd = [sys.executable, "-B", repo / "reader/diagnostics.py", "php8.5", compiler / "compiler/main.php",
@@ -51,9 +53,18 @@ with tempfile.TemporaryDirectory() as temp:
     layout.write_text(json.dumps({"layout": "occurrence"}))
     assert build()["rebuilt"]
     assert "'App.Invoices.Items', 'Invoices_Items'" in (generated / "writer_records.phs").read_text()
+    assert any(b"FROM `Invoices_Items`" in unit.read_bytes() for unit in bundle.rglob("*.cpp"))
+    assert not build()["rebuilt"]
+    caller = app / manifest["entry"]
+    valid_source = caller.read_bytes()
+    caller.write_text('$rows = query { Misc_Scalar.{Id} }; return 0;')
+    diagnostics = build(False)["diagnostics"]
+    assert any("Misc_Scalar" in d["message"] for d in diagnostics), diagnostics
+    caller.write_bytes(valid_source)
     layout.write_bytes(original_layout)
     assert build()["rebuilt"]
     assert "'App.Invoices.Items', 'InvoiceItems'" in (generated / "writer_records.phs").read_text()
+    assert any(b"FROM `InvoiceItems`" in unit.read_bytes() for unit in bundle.rglob("*.cpp"))
     models = app / "samples/invoice/src/model"
     credit = models / "credit.model"
     credit.write_text((models / "customer.model").read_text().replace("Customer", "CreditNote"))

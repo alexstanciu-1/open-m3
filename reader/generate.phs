@@ -244,7 +244,7 @@ function generate_model(string $model, string $source, string $metadata, string 
 	}
 	if ($php && $has_identity) {
 		foreach ($definition->properties as $field) {
-			if (!$field->is_list && $field->reference_column === "" && $field->shared_key === "") { continue; }
+			if (!$field->is_list && scalar_sql_type($field->type) !== "") { continue; }
 			$out->code .= '  private hash<string,string> $orm_loaded_relations;
   public function orm_load_relation(string $field, string $state): void { $this->orm_loaded_relations[$field] = $state; }
   public function orm_relation_state(string $field): string {
@@ -397,6 +397,7 @@ function occurrence_storage_records(const hash<ModelDefinition,string> &$types, 
 			$home = reference_home($types, $entry, $edge, $child);
 			$target = $schema->paths[$home];
 			$row = record_at_path($types, $entry, $child, $target, $schema->tables[$target]);
+			$row->home = $home;
 			if ($edge->is_list)
 			{
 				$row->junction = $schema->paths[$child];
@@ -416,10 +417,11 @@ function occurrence_storage_records(const hash<ModelDefinition,string> &$types, 
 
 /** Export prepared storage metadata for the chosen physical layout. */
 function storage_records(string $entry, string $model_namespace, string $manifest, bool $include_entry = false,
-	bool $fresh = false): string
+	bool $fresh = false, bool $application = false): string
 {
 	$types = storage_models($model_namespace, $manifest);
 	$rows hash<StorageOccurrence,string> = [];
+	$supplemental hash<bool,string> = [];
 	if ($fresh) {
 		$rows = occurrence_storage_records($types, $entry);
 	}
@@ -433,6 +435,7 @@ function storage_records(string $entry, string $model_namespace, string $manifes
 			foreach ($schema->paths as $path => $name) {
 				if (!hash_contains($rows, $path)) {
 					$rows[$path] = record_at_path($types, $entry, $path, $name, $schema->tables[$name]);
+					$supplemental[$path] = true;
 				}
 			}
 		}
@@ -453,9 +456,14 @@ function storage_records(string $entry, string $model_namespace, string $manifes
 				. "," . json_encode($column->auto_increment) . "," . json_encode($column->sequence)
 				. "," . json_encode($declared) . "," . json_encode($required) . "]";
 		}
+		$binding = "";
+		if ($application) {
+			$binding = ",[" . json_encode($row->model->name) . "," . json_encode($row->home) . "," .
+				json_encode(!hash_contains($supplemental, $path)) . "]";
+		}
 		$lines[] = "[" . json_encode($path) . "," . json_encode($row->table) . "," . json_encode($row->identity)
 			. "," . json_encode($row->owner_column) . "," . json_encode($row->junction) . "," . json_encode($row->target_column)
-			. "," . json_encode($row->reference_column) . ",[" . implode(",", $columns) . "]]";
+			. "," . json_encode($row->reference_column) . ",[" . implode(",", $columns) . "]" . $binding . "]";
 	}
 	return "[" . implode(",", $lines) . "]";
 }

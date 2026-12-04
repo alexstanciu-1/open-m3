@@ -57,14 +57,14 @@ def publish_metadata(directory, models):
             artifact.replace(directory / artifact.name)
 
 
-def storage_rows(reader, metadata, *, mode="--storage"):
+def storage_rows(reader, metadata, *, mode="--storage", layout=None):
     entry, = (m for m in metadata.values() if m.get("orm.entry"))
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         publish_metadata(directory, metadata)
         manifest = directory / "inputs"
         manifest.write_text(json.dumps([str(directory / (name + ".json")) for name in metadata]))
-        result = subprocess.check_output([reader, mode, entry["name"], entry["namespace"], manifest])
+        result = subprocess.check_output([reader, mode, *([layout] if layout else []), entry["name"], entry["namespace"], manifest])
     return sorted(json.loads(result), key=lambda row: row[0].count("."))
 
 

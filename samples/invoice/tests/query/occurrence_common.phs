@@ -1,0 +1,34 @@
+/** Check collection projection, parent qualification and relation state on either physical layout. */
+function verify_common_page(): void
+{
+	$ids vector<int> = [11, 7, 7, 999];
+	$flat = query { Invoices.{Number WHERE Id IN ($ids) ORDER BY Id} };
+	if (count($flat) !== 2 || $flat[0]->Number !== "A" || $flat[1]->Number !== "B") {
+		throw new Exception("Flat membership");
+	}
+	$lengths = query { Invoices.{LENGTH(Number) AS Bytes WHERE Id=7} };
+	if (!$lengths->next() || $lengths->integer($lengths->slot("Bytes")) !== 1 || $lengths->next()) {
+		throw new Exception("Scalar projection");
+	}
+	$floor = 3.0;
+	$page = query { Invoices.{Items.{Id WHERE Quantity>$floor ORDER BY Id DESC LIMIT 1 PER OWNER}
+		WHERE Items.Quantity>$floor ORDER BY Id LIMIT 1} };
+	if (count($page) !== 1 || $page[0]->Id !== 7 || count($page[0]->Items) !== 1 ||
+		$page[0]->Items[0]->Id !== 301 || $page[0]->orm_relation_state("Items") !== "filtered") {
+		throw new Exception("Parent qualification or child page");
+	}
+	$missing = query { Invoices.{Number WHERE DeliveryNote IS NULL ORDER BY Id} };
+	if (count($missing) !== 1 || $missing[0]->Id !== 11) {
+		throw new Exception("Owned singular null predicate");
+	}
+	$filtered = query { Invoices.{DeliveryNote.{Text WHERE Text='missing'} ORDER BY Id} };
+	if (count($filtered) !== 2 || $filtered[0]->DeliveryNote !== null ||
+		$filtered[0]->orm_relation_state("DeliveryNote") !== "filtered") {
+		throw new Exception("Independent singular filter");
+	}
+	$wrapper = query { ROOT Invoices.{Number ORDER BY Id} };
+	if ($wrapper->Misc_Scalar !== null || count($wrapper->Invoices) !== 2 ||
+		$wrapper->Invoices[1]->Id !== 11 || count($wrapper->Customers) !== 0) {
+		throw new Exception("Collection result wrapper");
+	}
+}
