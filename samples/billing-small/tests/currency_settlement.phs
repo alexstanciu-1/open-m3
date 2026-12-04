@@ -9,6 +9,7 @@ namespace OpenM3\Billing {
 			Seller: $seller, Customer: $customer, Number: "S1", Kind: "invoice", IssueDate: "2026-03-01",
 			Currency: "EUR", Status: "open", OpenAmount: 100.0
 		};
+		check_bank_import($customer);
 		$cash Payment = {
 			Seller: $seller, Payer: $buyer, ReceiptNumber: "C1", ReceivedDate: "2026-03-05",
 			Currency: "USD", Amount: 75.0, UnappliedAmount: 75.0, State: "received"
@@ -36,12 +37,16 @@ namespace OpenM3\Billing {
 			throw new Exception("Closing allocation lost the excess receipt balance");
 		}
 		$advice ProcessorSettlement = {
-			ProcessorName: "Card processor", MerchantAccount: "M1", CaptureReference: "capture1",
+			ProcessorName: "Card processor", MerchantAccount: "M1", CaptureReference: "capture1", PayoutReference: "PAY1",
 			SettlementCurrency: "EUR", ConversionRate: 0.8, SettlementDate: "2026-03-07",
 			GrossSettlement: 60.0, ProcessorFee: 1.0, FeeTax: 0.2, NetSettlement: 58.8
 		};
 		reconcile_card_capture($cash, $advice);
 		reconcile_card_capture($cash, $advice);
+		$batch vector<Payment> = [$cash, $more];
+		if (reconcile_payout($seller, "Card processor", "M1", "PAY1", "EUR", 58.8, $batch) !== 1) {
+			throw new Exception("Incorrect cleared captures on payout");
+		}
 		$advice->set_NetSettlement(59.0);
 		$denied = false;
 		try {

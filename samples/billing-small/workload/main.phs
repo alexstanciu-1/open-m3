@@ -5,6 +5,6 @@ namespace OpenM3\Billing {
 	check_onboarding();
 	check_currency_settlement();
 	check_installments();
-	echo "Verified quote issuance, partial shipments, agreed pricing, receipt allocations and CSV export.\n";
+	echo "Billing workflows passed.\n";
 	return 0;
 }

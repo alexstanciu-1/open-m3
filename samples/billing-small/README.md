@@ -53,6 +53,19 @@ temporary amendment. It checks pricing before the amendment, during its term and
 after expiry. A later index review uses the signed base price and the contract's
 indexed share, lag and cap. [Contract test](tests/contract_changes.phs)
 
+The opportunity flow converts a buyer decision into a priced proposal, preserves the
+previous offer when the buyer selects an alternative, then confirms the accepted
+revision as an order. The tax example prices a supply before and after certificate
+revocation. The carrier example checks a nested packing manifest, volumetric weight,
+and short or damaged receipts. Document allowances and freight charges allocate cents
+across the applicable tax bases before settlement. [Opportunity and quote test](tests/deal_to_order.phs) · [Tax test](tests/product_tax.phs) · [Carrier test](tests/consignment.phs) · [Adjustment test](tests/document_terms.phs)
+
+The service report crosses a signed price change, and the project delivery is billed
+in two stages after inspection and release of its retainage. The contract calendar
+handles notice windows and end-of-month renewal. Bank imports reconcile replayed
+statements and structured payment references against issued invoices. All of these
+examples execute offline. [Service test](tests/reported_services.phs) · [Project test](tests/project_acceptance.phs) · [Renewal test](tests/contract_exit.phs) · [Bank import test](tests/bank_import.phs)
+
 ## WSL cold build baseline
 
 Historical baseline before adding partial dispatches. Three alternating runs of each configuration on AMD Ryzen 5 PRO 4650G, Simple C++ c1f3c8010, Clang 18.1.3, libc++ and Ninja 1.11.1 at -O2. Each run started with empty generated, C++ and native directories. Times cover model generation through linking. The prebuilt model-reader, runtime libraries and filesystem cache were reused. The executable ran successfully after each timed build. A database is unnecessary.

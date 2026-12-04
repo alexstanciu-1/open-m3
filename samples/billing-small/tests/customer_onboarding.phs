@@ -47,6 +47,7 @@ namespace OpenM3\Billing {
 			throw new Exception("Trade exposure did not include both invoice and credit note");
 		}
 		$buyerContact = $account->Contacts[0]->Contact;
+		check_deal_to_order($app, $lead, $buyerContact, $rep);
 		assign_account_contact($account, $buyerContact, "billing", "2026-03-01", "2026-03-31", "recipient", "", 0);
 		$replacement Contact = {Name: "Accounts", Email: "accounts@example.com"};
 		assign_account_contact($account, $replacement, "billing", "2026-04-01", null, "recipient", "recipient", 0);

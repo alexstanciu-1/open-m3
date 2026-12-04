@@ -1,0 +1,42 @@
+namespace OpenM3\Billing {
+	/** Identify a bank replay, keep unmatched cash and reconcile a uniquely referenced remittance. */
+	function check_bank_import(Customer $customer): void
+	{
+		$app = new App();
+		$detail RemittanceDetail = {
+			ValueDate: "2026-03-10", CreditorAgent: "clearing", ProviderReference: "TX12",
+			StructuredReference: "RF18 5390 0754 7034", SchemeCode: "SCOR", DebtorAccount: "CURRENT"
+		};
+		$cash = book_bank_receipt($app, $customer->Seller, $customer->Party, "B12", "EUR", 48.0, $detail);
+		$again = book_bank_receipt($app, $customer->Seller, $customer->Party, "B12", "EUR", 48.0, $detail);
+		$invoice Invoice = {
+			Seller: $customer->Seller, Customer: $customer, BuyerName: $customer->DisplayName, IssueDate: "2026-03-01",
+			Kind: "invoice", Number: "S-12", Status: "open", AmountDueAtIssue: 40.0, OpenAmount: 40.0, Currency: "EUR"
+		};
+		$invoices vector<Invoice> = [$invoice];
+		$rates vector<ExchangeRate> = [];
+		if ($again !== $cash || count($app->Payments) !== 1 || post_remittance($cash, $invoices, $rates, "bank")) {
+			throw new Exception("Duplicate receipt or speculative remittance match");
+		}
+		$instruction PaymentInstruction = {MethodCode: "transfer", RemittanceInfo: "RF18539007547034"};
+		$issued = new IssuedDetail();
+		$issued->set_Instructions([$instruction]);
+		$invoice->set_Issued($issued);
+		if (!post_remittance($cash, $invoices, $rates, "bank") || !post_remittance($cash, $invoices, $rates, "bank")
+			|| count($cash->Allocations) !== 1 || $cash->UnappliedAmount !== 8.0 || $invoice->OpenAmount !== 0.0
+			|| $cash->Allocations[0]->JournalReference !== "TX12") {
+			throw new Exception("Incorrect matched bank receipt allocation");
+		}
+		$detail->set_StructuredReference("RF19539007547034");
+		$denied = false;
+		try {
+			book_bank_receipt($app, $customer->Seller, $customer->Party, "B13", "EUR", 48.0, $detail);
+		}
+		catch (Exception $error) {
+			$denied = true;
+		}
+		if (!$denied || count($app->Payments) !== 1) {
+			throw new Exception("Invalid structured creditor reference entered cash book");
+		}
+	}
+}

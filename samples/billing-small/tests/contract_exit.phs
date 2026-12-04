@@ -1,0 +1,38 @@
+namespace OpenM3\Billing {
+	/** Exercise leap-day renewal, timely notice and an early exit with a shorter existing subscription. */
+	function check_contract_exit(Contract $source): void
+	{
+		$contract Contract = {
+			Number: "C-FEB", Revision: 1, Status: "active", Seller: $source->Seller, Customer: $source->Customer,
+			Currency: "EUR", EffectiveFrom: "2023-03-01", EndDate: "2024-02-29"
+		};
+		$owner SalesPerson = {StaffCode: "R1", DisplayName: "Renewals"};
+		$renewal RenewalTerm = {RenewalMode: "automatic", ExtensionMonths: 12, NoticeDays: 30, MaximumRenewals: 1};
+		$contract->set_Renewal($renewal);
+		if (prepare_renewal($contract, $owner, "2024-01-15") !== "2025-02-28" || $renewal->NoticeDeadline !== "2024-01-30") {
+			throw new Exception("Incorrect leap renewal or notice date");
+		}
+		notify_renewal($contract, "2024-01-29");
+		$denied = false;
+		try {
+			complete_renewal($contract, "2024-02-29", "2024-01-30", false);
+		}
+		catch (Exception $error) {
+			$denied = true;
+		}
+		if (!$denied || $contract->EndDate !== "2024-02-29") {
+			throw new Exception("Automatic renewal preceded cancellation cutoff");
+		}
+		complete_renewal($contract, "2024-02-29", "2024-02-01", false);
+		$terms TerminationTerms = {NoticePeriodDays: 30, CurePeriodDays: 10, NoticeMethod: "letter"};
+		$contract->set_Termination($terms);
+		$short Subscription = {Code: "S1", Contract: $contract, EndDate: "2024-05-01"};
+		$long Subscription = {Code: "S2", Contract: $contract};
+		$list vector<Subscription> = [$short, $long];
+		schedule_contract_exit($contract, "2024-04-15", "letter", "2024-05-15", $list);
+		if ($short->EndDate !== "2024-05-01" || $long->EndDate !== "2024-05-15" || $renewal->RenewalCount !== 1
+			|| $contract->EndDate !== "2024-05-15" || $contract->Status !== "termination_scheduled") {
+			throw new Exception("Incorrect agreed contract or subscription end");
+		}
+	}
+}

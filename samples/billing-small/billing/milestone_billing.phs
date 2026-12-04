@@ -107,7 +107,7 @@ namespace OpenM3\Billing {
 		$value = $stage->ExpectedAmount ?? 0.0;
 		$percent = $stage->HoldbackPercent ?? 0.0;
 		if ($stage->Status !== "accepted" || $stage->CompletedDate === null || $date < $stage->CompletedDate
-			|| ($stage->InvoiceTrigger ?? "acceptance") !== "acceptance" || $number === "" || $value <= 0.0
+			|| count($stage->Acceptances) === 0 || ($stage->InvoiceTrigger ?? "acceptance") !== "acceptance" || $number === "" || $value <= 0.0
 			|| $percent < 0.0 || $percent >= 100.0 || $rate < 0.0 || $category === "") {
 			throw new Exception("Milestone cannot be billed at these terms");
 		}

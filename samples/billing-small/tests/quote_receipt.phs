@@ -26,6 +26,7 @@ namespace OpenM3\Billing {
 			offer_line(2, "Labels", 25.0, 8.0, 10.0, "S", 20.0),
 			offer_line(3, "Exempt service", 1.0, 12.5, 1.0, "E", 0.0)]);
 		$invoice = issue_invoice($quote, "INV-001", "2026-12-01");
+		check_document_terms($quote);
 		$customer->set_DisplayName("New account name");
 		$quote->Lines[0]->set_ItemName("Revised offer");
 		if ($invoice->BuyerName !== "Northwind" || $invoice->Lines[0]->ItemName !== "Support"

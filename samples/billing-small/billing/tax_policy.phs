@@ -1,0 +1,137 @@
+namespace OpenM3\Billing {
+	/** Choose the applicable tax jurisdiction from the dated customer site or billing address. */
+	function customer_tax_jurisdiction(Customer $account, string $siteCode, string $date): string
+	{
+		if ($siteCode === "")
+		{
+			$address = $account->Party->BillingAddress;
+			if ($address !== null && $address->CountryCode !== "") {
+				return $address->CountryCode;
+			}
+			$country = $account->Party->CountryCode ?? "";
+			if ($country === "") {
+				throw new Exception("Buyer billing jurisdiction is missing");
+			}
+			return $country;
+		}
+		$selected nullable<CustomerSite> = null;
+		foreach ($account->Sites as $site)
+		{
+			if ($site->SiteCode !== $siteCode || !effective_on($date, $site->OpenedDate, $site->ClosedDate)) {
+				continue;
+			}
+			if ($selected !== null) {
+				throw new Exception("Multiple active buyer sites share the requested code");
+			}
+			$selected = $site;
+		}
+		if ($selected === null) {
+			throw new Exception("No active buyer site on tax date");
+		}
+		if (($selected->TaxJurisdiction ?? "") !== "") {
+			return $selected->TaxJurisdiction ?? "";
+		}
+		if ($selected->Address === null || $selected->Address->CountryCode === "") {
+			throw new Exception("Buyer service site has no tax jurisdiction");
+		}
+		return $selected->Address->CountryCode;
+	}
+
+	/** Verify the evidence required by a model-declared exemption on a particular date. */
+	function supports_exemption(Customer $account, TaxExemption $rule, string $jurisdiction, string $date): bool
+	{
+		$required = $rule->CertificateRequiredCode;
+		if ($required === null) {
+			return true;
+		}
+		foreach ($account->TaxCertificates as $certificate)
+		{
+			if ($certificate->Category !== $required || $certificate->CountryCode !== $jurisdiction
+				|| $certificate->CertificateNumber === "" || $certificate->VerificationDate === null
+				|| $certificate->VerificationDate > $date || ($certificate->IssuedDate !== null && $certificate->IssuedDate > $date)
+				|| ($certificate->RevokedDate !== null && $date >= $certificate->RevokedDate)
+				|| !effective_on($date, $certificate->ValidFrom, $certificate->ExpiresOn)
+				|| ($certificate->ExemptionReason !== null && $certificate->ExemptionReason !== $rule->ReasonCode)) {
+				continue;
+			}
+			return true;
+		}
+		return false;
+	}
+
+	/** Resolve a dated percentage or documented exemption for this customer and product. */
+	function resolve_product_tax(Product $product, Customer $account, string $customerClass, string $jurisdiction,
+		string $date, vector<TaxPolicy> $policies): TaxSubtotal
+	{
+		$default = $product->DefaultTax;
+		if ($default === null || $jurisdiction === "") {
+			throw new Exception("Missing product tax classification or customer jurisdiction");
+		}
+		$policy nullable<TaxPolicy> = null;
+		foreach ($policies as $candidate)
+		{
+			if ($candidate->Code !== $default->Code || $candidate->Jurisdiction !== $jurisdiction) {
+				continue;
+			}
+			if ($policy !== null) {
+				throw new Exception("Duplicate tax policy in jurisdiction");
+			}
+			$policy = $candidate;
+		}
+		if ($policy === null || $policy->Category === "") {
+			throw new Exception("No configured product tax policy in jurisdiction");
+		}
+		$result TaxSubtotal = {
+			Category: $policy->Category, Rate: 0.0, TaxableAmount: 0.0, TaxAmount: 0.0,
+			TaxPointDate: $date, Jurisdiction: $jurisdiction, SchemeCode: $policy->Code
+		};
+		$exempt nullable<TaxExemption> = null;
+		foreach ($policy->Exemptions as $rule)
+		{
+			if (($rule->Jurisdiction !== null && $rule->Jurisdiction !== $jurisdiction)
+				|| ($rule->ProductCategory !== null && $rule->ProductCategory !== $product->ProductGroup)
+				|| ($rule->CustomerCategory !== null && $rule->CustomerCategory !== $customerClass)
+				|| !effective_on($date, $rule->ValidFrom, $rule->ValidUntil)
+				|| !supports_exemption($account, $rule, $jurisdiction, $date)) {
+				continue;
+			}
+			if ($exempt !== null) {
+				throw new Exception("Conflicting exemptions for the same product and buyer");
+			}
+			$exempt = $rule;
+		}
+		if ($exempt !== null) {
+			$result->set_Category("E");
+			$result->set_ExemptionCode($exempt->ReasonCode);
+			$result->set_ExemptionReason($exempt->Description);
+			return $result;
+		}
+		$rate nullable<TaxRate> = null;
+		foreach ($policy->Rates as $candidateRate)
+		{
+			if (!effective_on($date, $candidateRate->EffectiveFrom, $candidateRate->EffectiveTo)) {
+				continue;
+			}
+			if ($rate !== null || $candidateRate->Percent < 0.0 || ($candidateRate->SurchargePercent ?? 0.0) < 0.0
+				|| ($candidateRate->RateBasis ?? "net") !== "net") {
+				throw new Exception("Ambiguous or unsupported dated tax rate");
+			}
+			$rate = $candidateRate;
+		}
+		if ($rate === null) {
+			throw new Exception("No product tax rate on requested date");
+		}
+		$result->set_Rate($rate->Percent + ($rate->SurchargePercent ?? 0.0));
+		$result->set_ReportingCategory($rate->ReportingBox);
+		return $result;
+	}
+
+	/** Price a catalogue line with the buyer site's effective product tax policy. */
+	function site_catalogue_offer(Quote $quote, PriceList $list, Product $product, int $position, float $quantity,
+		string $unit, float $orderValue, string $siteCode, string $customerClass, vector<TaxPolicy> $policies): QuoteLine
+	{
+		$jurisdiction = customer_tax_jurisdiction($quote->Customer, $siteCode, $quote->IssueDate);
+		$tax = resolve_product_tax($product, $quote->Customer, $customerClass, $jurisdiction, $quote->IssueDate, $policies);
+		return catalogue_offer($quote, $list, $product, $position, $quantity, $unit, $orderValue, $tax->Category, $tax->Rate ?? 0.0);
+	}
+}

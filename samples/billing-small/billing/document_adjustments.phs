@@ -1,0 +1,121 @@
+namespace OpenM3\Billing {
+	/** Match an adjustment to the eligible tax bases, optionally restricting category and rate. */
+	function adjustment_group(Adjustment $rule, TaxSubtotal $group): bool
+	{
+		return ($rule->TaxCategory === null || $rule->TaxCategory === $group->Category)
+			&& ($rule->TaxRate === null || $rule->TaxRate === $group->Rate);
+	}
+
+	/** Reconcile the stated fixed amount to any declared percentage or quantity basis. */
+	function adjustment_cents(Adjustment $rule, int $eligible): int
+	{
+		if (($rule->Kind !== "allowance" && $rule->Kind !== "charge") || $rule->Amount <= 0.0
+			|| ($rule->ReasonCode ?? "") === "" || ($rule->BasisQuantity !== null && $rule->Percent !== null)) {
+			throw new Exception("Invalid document adjustment kind, reason or calculation");
+		}
+		$value = cents($rule->Amount);
+		if ($value <= 0 || ($rule->Kind === "allowance" && $value > $eligible)) {
+			throw new Exception("Document allowance exceeds eligible amount or rounds to zero");
+		}
+		if ($rule->BasisAmount !== null && cents($rule->BasisAmount) !== $eligible) {
+			throw new Exception("Document adjustment basis differs from eligible subtotals");
+		}
+		if ($rule->Percent !== null && ($rule->Percent < 0.0 || cents(($eligible / 100.0) * $rule->Percent / 100.0) !== $value)) {
+			throw new Exception("Incorrect percentage allowance or charge");
+		}
+		if ($rule->BasisQuantity !== null || $rule->PerUnitAmount !== null)
+		{
+			if ($rule->BasisQuantity === null || $rule->BasisQuantity <= 0.0 || $rule->PerUnitAmount === null
+				|| $rule->PerUnitAmount < 0.0 || ($rule->UnitCode ?? "") === ""
+				|| cents($rule->BasisQuantity * $rule->PerUnitAmount) !== $value) {
+				throw new Exception("Incorrect per-unit allowance or charge");
+			}
+		}
+		return $value;
+	}
+
+	/** Apply sequential document allowances and charges, allocating cents over eligible tax categories. */
+	function apply_document_adjustments(Invoice $invoice, vector<Adjustment> $rules): void
+	{
+		$issued = $invoice->Issued;
+		if ($issued === null || $issued->Exchange !== null || $issued->Totals !== null || $invoice->Kind !== "invoice"
+			|| count($invoice->Adjustments) !== 0 || count($invoice->Installments) !== 0 || count($rules) === 0
+			|| $invoice->OpenAmount !== $invoice->GrossAmount || $invoice->AmountDueAtIssue !== $invoice->GrossAmount) {
+			throw new Exception("Adjustments require an unadjusted invoice before payment or installment scheduling");
+		}
+		$bases vector<int> = [];
+		$original = 0;
+		foreach ($invoice->TaxBreakdown as $group) {
+			$basis = cents($group->TaxableAmount);
+			$bases[] = $basis;
+			$original += $basis;
+		}
+		if ($original !== cents($invoice->NetAmount)) {
+			throw new Exception("Starting tax bases do not match document net");
+		}
+		$posted vector<Adjustment> = [];
+		$allowance = 0;
+		$charge = 0;
+		foreach ($rules as $sequence => $rule)
+		{
+			if ($rule->CalculationSequence !== null && $rule->CalculationSequence !== $sequence + 1) {
+				throw new Exception("Out-of-order document adjustment");
+			}
+			$eligible = 0;
+			foreach ($invoice->TaxBreakdown as $index => $group) {
+				if (adjustment_group($rule, $group)) {
+					$eligible += $bases[$index];
+				}
+			}
+			if ($eligible <= 0) {
+				throw new Exception("No positive tax base for document adjustment");
+			}
+			$value = adjustment_cents($rule, $eligible);
+			$seen = 0;
+			$assigned = 0;
+			foreach ($invoice->TaxBreakdown as $index => $group)
+			{
+				if (!adjustment_group($rule, $group)) {
+					continue;
+				}
+				$seen += $bases[$index];
+				$target = (int)($value * ($seen / (float)$eligible) + 0.5);
+				$part = $target - $assigned;
+				$bases[$index] += $rule->Kind === "charge" ? $part : -$part;
+				$assigned = $target;
+			}
+			if ($rule->Kind === "charge") {
+				$charge += $value;
+			}
+			else {
+				$allowance += $value;
+			}
+			$record Adjustment = {
+				Kind: $rule->Kind, Amount: $value / 100.0, ReasonCode: $rule->ReasonCode, Reason: $rule->Reason,
+				BasisAmount: $eligible / 100.0, Percent: $rule->Percent, TaxCategory: $rule->TaxCategory, TaxRate: $rule->TaxRate,
+				CalculationSequence: $sequence + 1, BasisQuantity: $rule->BasisQuantity, PerUnitAmount: $rule->PerUnitAmount,
+				UnitCode: $rule->UnitCode, AllowanceScheme: $rule->AllowanceScheme, ContractClauseReference: $rule->ContractClauseReference
+			};
+			$posted[] = $record;
+		}
+		$tax = 0;
+		foreach ($invoice->TaxBreakdown as $index => $group) {
+			$base = $bases[$index] / 100.0;
+			$groupTax = cents($base * ($group->Rate ?? 0.0) / 100.0);
+			$group->set_TaxableAmount($base);
+			$group->set_TaxAmount($groupTax / 100.0);
+			$tax += $groupTax;
+		}
+		$net = $original + $charge - $allowance;
+		$totals IssueTotals = {
+			LineNetSum: $original / 100.0, AllowanceTotal: $allowance / 100.0, ChargeTotal: $charge / 100.0, CurrencyScale: 2
+		};
+		$issued->set_Totals($totals);
+		$invoice->set_Adjustments($posted);
+		$invoice->set_NetAmount($net / 100.0);
+		$invoice->set_TaxAmount($tax / 100.0);
+		$invoice->set_GrossAmount(($net + $tax) / 100.0);
+		$invoice->set_AmountDueAtIssue($invoice->GrossAmount);
+		$invoice->set_OpenAmount($invoice->GrossAmount);
+	}
+}

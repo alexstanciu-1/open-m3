@@ -1,0 +1,142 @@
+namespace OpenM3\Billing {
+	/** Open a deal for the buyer identified during lead conversion. */
+	function start_opportunity(App $app, Lead $lead, string $title, string $date, string $target): Opportunity
+	{
+		$account = $lead->ConvertedCustomer;
+		if ($account === null || $lead->Status !== "converted" || $title === "" || $target < $date
+			|| $lead->Seller !== $account->Seller || $lead->Owner === null
+			|| !effective_on($date, $lead->Owner->ActiveFrom, $lead->Owner->ActiveTo)) {
+			throw new Exception("Opportunity requires a converted account, owner and future close date");
+		}
+		$deal Opportunity = {
+			Seller: $lead->Seller, Lead: $lead, Customer: $account, Owner: $lead->Owner, Title: $title,
+			Stage: "discovery", Currency: $account->Currency, TargetClose: $target, Value: 0.0
+		};
+		$opened StageChange = {
+			ToStage: "discovery", ChangeDate: $date, ChangedBy: $lead->Owner,
+			CloseDateAfter: $target, ForecastCategory: "pipeline", NewProbability: 0.0
+		};
+		$deal->StageHistory[] = $opened;
+		$app->Opportunities[] = $deal;
+		return $deal;
+	}
+
+	/** Append a forecast decision and preserve the preceding close date and probability. */
+	function record_deal_stage(Opportunity $deal, string $next, string $date, SalesPerson $actor,
+		string $reason, string $reference, string $target, float $probability, string $forecast): void
+	{
+		if ($deal->Stage === "won" || $deal->Stage === "lost" || $reason === "" || $reference === ""
+			|| $target < $date || $probability < 0.0 || $probability > 100.0
+			|| !effective_on($date, $actor->ActiveFrom, $actor->ActiveTo)) {
+			throw new Exception("Invalid forecast decision");
+		}
+		$prior = 0.0;
+		foreach ($deal->StageHistory as $change) {
+			if ($change->DecisionReference === $reference || $change->ChangeDate > $date) {
+				throw new Exception("Repeated or out-of-order forecast decision");
+			}
+			$prior = $change->NewProbability ?? 0.0;
+		}
+		$event StageChange = {
+			FromStage: $deal->Stage, ToStage: $next, ChangeDate: $date, Reason: $reason, ChangedBy: $actor,
+			DecisionReference: $reference, CloseDateBefore: $deal->TargetClose, CloseDateAfter: $target,
+			PreviousProbability: $prior, NewProbability: $probability, ForecastCategory: $forecast
+		};
+		$deal->StageHistory[] = $event;
+		$deal->set_Stage($next);
+		$deal->set_TargetClose($target);
+	}
+
+	/** Qualify the commercial need against a confirmed budget and active buyer decision maker. */
+	function qualify_opportunity(Opportunity $deal, DealQualification $review, SalesPerson $actor,
+		string $date, string $reference, float $probability): void
+	{
+		$account = $deal->Customer;
+		$buyer = $review->DecisionMaker;
+		if ($account === null || $buyer === null || $deal->Stage !== "discovery" || ($review->BusinessNeed ?? "") === ""
+			|| ($review->BudgetAmount ?? 0.0) <= 0.0 || $review->BudgetCurrency !== $deal->Currency
+			|| $review->BudgetConfirmedDate === null || $review->BudgetConfirmedDate > $date
+			|| $review->NextDecisionDate === null || $review->NextDecisionDate < $date
+			|| !effective_on($date, $buyer->ActiveFrom, $buyer->ActiveTo)) {
+			throw new Exception("Incomplete opportunity qualification");
+		}
+		$known = false;
+		foreach ($account->Contacts as $link) {
+			if ($link->Contact === $buyer && effective_on($date, $link->EffectiveFrom, $link->EffectiveTo)) {
+				$known = true;
+			}
+		}
+		if (!$known) {
+			throw new Exception("Decision maker does not represent the buyer");
+		}
+		$stakeholder Stakeholder = {Contact: $buyer, Role: "buyer", DecisionRole: "decision_maker", LastEngagedDate: $date};
+		record_deal_stage($deal, "qualified", $date, $actor, $review->BusinessNeed ?? "", $reference,
+			$deal->TargetClose ?? $date, $probability, "pipeline");
+		$deal->set_Qualification($review);
+		$deal->Stakeholders[] = $stakeholder;
+	}
+
+	/** Price a qualified opportunity using the catalogue and publish its proposal after all lines validate. */
+	function propose_opportunity(Opportunity $deal, PriceList $list, string $number, string $date,
+		string $expiry, float $orderValue, string $category, float $taxRate, float $probability): Quote
+	{
+		$account = $deal->Customer;
+		$owner = $deal->Owner;
+		if ($deal->Stage !== "qualified" || $account === null || $owner === null || count($deal->Lines) === 0
+			|| $list->Currency !== $deal->Currency || $number === "" || $expiry < $date) {
+			throw new Exception("Cannot quote opportunity");
+		}
+		$quote Quote = {
+			Seller: $deal->Seller, Customer: $account, Opportunity: $deal, Number: $number, Revision: 1,
+			Status: "offered", Currency: $list->Currency, IssueDate: $date, ExpiresOn: $expiry,
+			NetAmount: 0.0, TaxAmount: 0.0, GrossAmount: 0.0
+		};
+		foreach ($deal->Lines as $entry)
+		{
+			$product = $entry->Product;
+			if ($product === null || $entry->Quantity === null || $entry->UnitCode === null
+				|| ($entry->ServiceFrom !== null && $entry->ServiceTo !== null && $entry->ServiceTo < $entry->ServiceFrom)) {
+				throw new Exception("Opportunity line is missing its product, quantity, unit or service interval");
+			}
+			$offer = catalogue_offer($quote, $list, $product, count($quote->Lines) + 1, $entry->Quantity,
+				$entry->UnitCode, $orderValue, $category, $taxRate);
+			$offer->set_ServiceStart($entry->ServiceFrom);
+			$offer->set_ServiceEnd($entry->ServiceTo);
+			if ($entry->Description !== null) {
+				$offer->set_ItemName($entry->Description);
+			}
+			$quote->Lines[] = $offer;
+		}
+		total_proposal($quote);
+		record_deal_stage($deal, "proposal", $date, $owner, "Offer issued", $number, $deal->TargetClose ?? $expiry,
+			$probability, "best_case");
+		$deal->set_Value($quote->NetAmount);
+		return $quote;
+	}
+
+	/** Close a won deal against the accepted revision and carry its actual value into the forecast. */
+	function win_opportunity(Opportunity $deal, Quote $quote, SalesPerson $actor, string $date): void
+	{
+		$acceptance = $quote->Acceptance;
+		if ($deal->Stage !== "proposal" || $quote->Opportunity !== $deal || $quote->Status !== "accepted"
+			|| $acceptance === null || $acceptance->AcceptedRevision !== $quote->Revision || $acceptance->AcceptedDate > $date
+			|| $quote->Seller !== $deal->Seller || $quote->Customer !== $deal->Customer || $quote->Currency !== $deal->Currency) {
+			throw new Exception("Won opportunity requires its own accepted offer");
+		}
+		record_deal_stage($deal, "won", $date, $actor, "Accepted offer", $acceptance->AcceptanceReference ?? "",
+			$date, 100.0, "closed");
+		$deal->set_Value($quote->NetAmount);
+	}
+
+	/** Remove a lost opportunity from weighted pipeline while retaining its reason and offered value. */
+	function lose_opportunity(Opportunity $deal, SalesPerson $actor, string $date, string $reason, string $reference): void
+	{
+		$review = $deal->Qualification;
+		if ($review === null) {
+			$review = new DealQualification();
+		}
+		record_deal_stage($deal, "lost", $date, $actor, $reason, $reference, $date, 0.0, "closed");
+		$review->set_LossReasonCode($reason);
+		$deal->set_Qualification($review);
+	}
+}

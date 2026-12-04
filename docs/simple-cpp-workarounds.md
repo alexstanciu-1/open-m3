@@ -373,3 +373,9 @@ In `samples/billing-small/billing/issued_parties.phs`, `issue_party` initializes
 the snapshot from the party and overrides it only for a present registration
 name. After upgrading, retest the two-nullable-string expression with a
 nullable-string setter and restore direct coalescing when supported.
+
+The same float-valued hash limitation also occurs with string keys at
+`c1f3c8010` (`hash<float,string>`). In
+`samples/billing-small/billing/carrier_manifest.phs`, `receive_consignment`
+uses a `DeliveryRejection` per numeric position so the delivery quantity and
+condition travel together. Retest the scalar specialization on upgrade.

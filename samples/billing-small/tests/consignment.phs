@@ -1,0 +1,43 @@
+namespace OpenM3\Billing {
+	/** Pack, hand over and receive an order without charging for its inner boxes twice. */
+	function check_consignment(Shipment $shipment): void
+	{
+		$site Address = {Street: "Depot road", CountryCode: "RO"};
+		$place NamedAddress = {Label: "Depot", SiteCode: "D1", Address: $site};
+		$shipment->Customer->Party->DeliveryAddresses[] = $place;
+		$outer ShipmentPackage = {
+			PackageNumber: "PAL1", GrossWeight: 12.0, WeightUnit: "KGM", Length: 100.0,
+			Width: 50.0, Height: 20.0, DimensionUnit: "CMT"
+		};
+		$inner ShipmentPackage = {PackageNumber: "BOX", ParentPackageNumber: "PAL1", GrossWeight: 4500.0, WeightUnit: "GRM"};
+		$packages vector<ShipmentPackage> = [$inner, $outer];
+		if (freight_weight($packages, 5000.0) !== 20.0) {
+			throw new Exception("Incorrect volumetric or nested package weight");
+		}
+		$outer->set_ParentPackageNumber("BOX");
+		$denied = false;
+		try {
+			consign_shipment($shipment, "D1", "Carrier", "TRACK1", "2026-12-03", $packages);
+		}
+		catch (Exception $error) {
+			$denied = true;
+		}
+		if (!$denied || $shipment->CarrierName !== null) {
+			throw new Exception("Invalid packing tree reached carrier");
+		}
+		$outer->set_ParentPackageNumber(null);
+		consign_shipment($shipment, "D1", "Carrier", "TRACK1", "2026-12-03", $packages);
+		$outer->set_GrossWeight(120.0);
+		$site->set_Street("Amended address");
+		$rejected hash<DeliveryRejection,int> = [];
+		$decision = new DeliveryRejection();
+		$decision->quantity = 1.0;
+		$decision->condition = "damaged";
+		$rejected[1] = $decision;
+		receive_consignment($shipment, "2026-12-03", $rejected, null);
+		if ($shipment->ShipTo->Street !== "Depot road" || $shipment->Packages[1]->GrossWeight !== 12.0
+			|| $shipment->Status !== "received_with_exceptions" || $shipment->Lines[0]->RejectedQuantity !== 1.0) {
+			throw new Exception("Carrier receipt did not preserve the dispatched manifest");
+		}
+	}
+}

@@ -1,0 +1,42 @@
+namespace OpenM3\Billing {
+	/** Price a converted lead's opportunity and close the forecast only after acceptance. */
+	function check_deal_to_order(App $app, Lead $lead, Contact $buyer, SalesPerson $rep): void
+	{
+		$deal = start_opportunity($app, $lead, "Machine parts", "2026-04-02", "2026-04-30");
+		$review DealQualification = {
+			BusinessNeed: "Replace tooling", BudgetCurrency: "EUR", BudgetAmount: 500.0, BudgetConfirmedDate: "2026-04-02",
+			DecisionMaker: $buyer, NextDecisionDate: "2026-04-05"
+		};
+		qualify_opportunity($deal, $review, $rep, "2026-04-02", "meeting1", 50.0);
+		$product Product = {Sku: "X", Name: "Part", UnitCode: "EA"};
+		$item OpportunityLine = {Product: $product, Quantity: 12.0, UnitCode: "EA", Description: "Tooling insert"};
+		$deal->set_Lines([$item]);
+		$list PriceList = {Seller: $deal->Seller, Code: "T", Currency: "EUR"};
+		$price CatalogPrice = {Product: $product, BaseQuantity: 4.0, UnitPrice: 20.0};
+		$list->set_Prices([$price]);
+		$quote = propose_opportunity($deal, $list, "D-Q1", "2026-04-03", "2026-04-29", 60.0, "S", 20.0, 75.0);
+		$denied = false;
+		try {
+			win_opportunity($deal, $quote, $rep, "2026-04-05");
+		}
+		catch (Exception $error) {
+			$denied = true;
+		}
+		if (!$denied || $deal->Stage !== "proposal" || $quote->GrossAmount !== 72.0) {
+			throw new Exception("Unaccepted or incorrectly priced opportunity");
+		}
+		$quote = check_option_revision($quote, $product);
+		accept_quote($quote, 2, "2026-04-06", "Buyer", "PO-0406");
+		win_opportunity($deal, $quote, $rep, "2026-04-06");
+		$order = confirm_order($quote, "SO-0406", "2026-04-06");
+		if ($deal->Value !== 72.5 || $deal->Stage !== "won" || count($deal->StageHistory) !== 4
+			|| $order->Lines[0]->BaseQuantity !== 4.0 || $deal->StageHistory[3]->PreviousProbability !== 75.0) {
+			throw new Exception("Lost stage history or commercial terms between deal and order");
+		}
+		$lost = start_opportunity($app, $lead, "Expansion", "2026-04-08", "2026-06-01");
+		lose_opportunity($lost, $rep, "2026-04-10", "budget_withdrawn", "call2");
+		if ($lost->Qualification->LossReasonCode !== "budget_withdrawn" || $lost->StageHistory[1]->NewProbability !== 0.0) {
+			throw new Exception("Lost deal did not retain the buyer decision");
+		}
+	}
+}
