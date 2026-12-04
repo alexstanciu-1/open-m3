@@ -43,11 +43,12 @@ class WriterOccurrence {
 	public string $reference_column;
 	public string $sequence;
 	public bool $auto_increment;
+	public bool $has_dependents;
 	public hash<WriterField,string> $fields;
 
 	/** Decode the build-time field records once when this occurrence is requested. */
 	public function __construct(string $path, string $table, string $identity, string $owner,
-		string $junction, string $target, string $reference, string $sequence, bool $auto_increment, string $specs)
+		string $junction, string $target, string $reference, string $sequence, bool $auto_increment, string $specs, bool $has_dependents = false)
 	{
 		$this->path = $path;
 		$this->table = $table;
@@ -58,6 +59,7 @@ class WriterOccurrence {
 		$this->reference_column = $reference;
 		$this->sequence = $sequence;
 		$this->auto_increment = $auto_increment;
+		$this->has_dependents = $has_dependents;
 		$this->fields = [];
 		if ($specs === "") { return; }
 		foreach (explode(";", $specs) as $spec) {

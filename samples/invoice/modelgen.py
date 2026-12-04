@@ -30,8 +30,8 @@ def generate_invoice(reader, compiler, output, models, selectors, *, storage=Non
     files.update(writer_files(metadata, rows, fresh=fresh))
     models_by_name = {m["name"]: m for m in metadata.values()}
     app, = [m for m in models_by_name.values() if m.get("orm.entry")]
-    files["writer_records.phs"] += owned_adapters(app, models_by_name)
-    files["write_fields.phs"] += catalog(compiler, selectors, metadata)
+    files["writer_records.phs"] += owned_adapters(app, models_by_name, fresh)
+    files["write_fields.phs"] += catalog(compiler, selectors, metadata, fresh)
     for name, code in files.items():
         path = output / name
         path.write_text(code)

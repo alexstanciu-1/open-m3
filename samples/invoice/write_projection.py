@@ -196,6 +196,14 @@ def writer_files(metadata, rows, *, fresh=False):
     tables = {}
     edges = set()
     owners = {r[0]: r[1] for r in rows}
+    dependents = set()
+    for path, table, _, owner, junction, _, reference, _ in rows:
+        if path == entry["name"]:
+            continue
+        if reference or junction:
+            dependents.add(table)
+        if junction or owner:
+            dependents.add(owners[path.rsplit(".", 1)[0]])
     for path, table, identity, owner, junction, target, reference, columns in sorted(rows, key=lambda r: r[0].count(".")):
         m = entry
         for key in path.split(".")[1:]:
@@ -217,7 +225,8 @@ def writer_files(metadata, rows, *, fresh=False):
             if any("|" in v or ";" in v for v in values):
                 raise ValueError(f"Unsupported field descriptor at {path}.{key}")
             specs.append("|".join(values))
-        code.append(f"    if ($path === {literal(path)}) {{ return new WriterOccurrence({args}, {str(pk[4]).lower()}, {literal(';'.join(specs))}); }}")
+        has_children = ", true" if (fresh and table in dependents) else ""
+        code.append(f"    if ($path === {literal(path)}) {{ return new WriterOccurrence({args}, {str(pk[4]).lower()}, {literal(';'.join(specs))}{has_children}); }}")
         if path == entry["name"] or (not fresh and table not in by_table):
             continue
         physical = [(table, m["name"])]

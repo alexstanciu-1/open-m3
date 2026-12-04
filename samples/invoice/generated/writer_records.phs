@@ -58,10 +58,11 @@ class OwnedOneRoutes {
         $this->route_1 = writer_occurrence('App.Invoices.Address');
         $this->parent_1 = writer_occurrence('App.Invoices');
     }
-    public function save(Omi\OpenM3\InvoiceProject\App $graph, InvoiceSaveSelection $selection, SaveStatements $statements, DatabaseTransaction $tx, OwnedParentIds $parents): void {
+    public function save(Omi\OpenM3\InvoiceProject\App $graph, InvoiceSaveSelection $selection, SaveStatements $statements, DatabaseTransaction $tx, OwnedParentIds $parents, hash<bool,string> $replace): void {
         $this->save_0($graph, $selection, $statements, $tx, $parents);
         $this->save_1($graph, $selection, $statements, $tx, $parents);
     }
+    public function collection_paths(): vector<string> { return []; }
     private function save_0(Omi\OpenM3\InvoiceProject\App $graph, InvoiceSaveSelection $selection, SaveStatements $statements, DatabaseTransaction $tx, OwnedParentIds $parents): void {
         $route = $this->route_0;
         $mask = $selection->owned_mask($route->path);
@@ -69,14 +70,16 @@ class OwnedOneRoutes {
         $rows vector<OwnedOneEdit> = [];
         foreach ($graph->Customers as $position => $parent) {
             $source = $parent->Address;
-            if ($source === null) {
-                if ($parent->orm_has('Address')) { throw new Exception('Explicit removal is unsupported at ' . $route->path); }
-                continue;
-            }
+            if ($source === null && (!$parent->orm_has('Address') || $parent->Id === null)) { continue; }
             $parent->orm_check_write_id('App.Customers.Id');
             $owner = $parent->Id;
             if ($owner === null) { $owner = $parents->get($this->parent_0->path, $position); }
-            $rows[] = $this->bind_Address($source, $owner, $route, $mask, $tx);
+            if ($source === null) {
+                $rows[] = new OwnedOneEdit($owner, null, true);
+            } else {
+                $row = $this->bind_Address($source, $owner, $route, $mask, $tx);
+                $rows[] = $row;
+            }
             if (count($rows) === 500) {
                 save_owned_one_batch($statements, $this->parent_0, $route, $rows);
                 $rows = [];
@@ -91,14 +94,16 @@ class OwnedOneRoutes {
         $rows vector<OwnedOneEdit> = [];
         foreach ($graph->Invoices as $position => $parent) {
             $source = $parent->Address;
-            if ($source === null) {
-                if ($parent->orm_has('Address')) { throw new Exception('Explicit removal is unsupported at ' . $route->path); }
-                continue;
-            }
+            if ($source === null && (!$parent->orm_has('Address') || $parent->Id === null)) { continue; }
             $parent->orm_check_write_id('App.Invoices.Id');
             $owner = $parent->Id;
             if ($owner === null) { $owner = $parents->get($this->parent_1->path, $position); }
-            $rows[] = $this->bind_Address($source, $owner, $route, $mask, $tx);
+            if ($source === null) {
+                $rows[] = new OwnedOneEdit($owner, null, true);
+            } else {
+                $row = $this->bind_Address($source, $owner, $route, $mask, $tx);
+                $rows[] = $row;
+            }
             if (count($rows) === 500) {
                 save_owned_one_batch($statements, $this->parent_1, $route, $rows);
                 $rows = [];

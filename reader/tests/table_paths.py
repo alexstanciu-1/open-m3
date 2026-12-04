@@ -121,4 +121,28 @@ with tempfile.TemporaryDirectory() as directory:
         assert row[1:4] == [table_name, "Id", owner]
         columns = {column[0]: column for column in row[-1]}
         assert columns["Id"][4:6] == [False, "Item_Id_seq"] and owner in columns
+
+    # Resolve by declared root collection even when both homes share one element type.
+    app = work / "App.json"
+    app_model = json.loads(app.read_text())
+    app_model["properties"]["Archive"] = {"type": "Hotel", "type.list": True}
+    app.write_text(json.dumps(app_model))
+    guide = work / "Guide.json"
+    guide_model = json.loads(guide.read_text())
+    edge = {"type": "Hotel", "struct.weakref": True, "struct.target": "App::Archive"}
+    guide_model["properties"]["Place"] = edge
+    guide_model["properties"]["Places"] = {**edge, "type.list": True, "struct.target": "Hotels"}
+    guide.write_text(json.dumps(guide_model))
+    cmd = [reader, "--occurrence-storage", "App", "Test", manifest]
+    records = {row[0]: row for row in json.loads(subprocess.check_output(cmd))}
+    assert records["App.Guides.Place"][1] == "Archive"
+    assert records["App.Guides.Places"][1:6] == ["Hotels", "Id", "GuideId", "Guides_Places", "HotelId"]
+    for target in ("Missing", "App::Guides", None):
+        if target is None:
+            del edge["struct.target"]
+        else:
+            edge["struct.target"] = target
+        guide.write_text(json.dumps(guide_model))
+        failed = subprocess.run(cmd, capture_output=True, text=True)
+        assert failed.returncode and "App.Guides.Place" in failed.stderr, failed
 print("Offline App initialization, two Address homes, shared sequence and full invoice graph DDL passed.")

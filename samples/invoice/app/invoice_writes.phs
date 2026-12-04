@@ -211,6 +211,19 @@ class CustomerColumnMerge {
 	public hash<ItemFieldValue,int> $rows;
 }
 
+/** Locks and coalesced scalar edits for one physical Customer home. */
+class CustomerTableMerge
+{
+	public WriterOccurrence $route;
+	public hash<bool,int> $ids;
+	public hash<CustomerColumnMerge,string> $fields;
+
+	public function __construct(WriterOccurrence $route)
+	{
+		$this->route = $route;
+	}
+}
+
 /** Invoice membership edits waiting for the same generated customer identity. */
 class PendingRecipientLinks {
 	public hash<InvoiceRecipientEdit,int> $owners;
@@ -230,12 +243,20 @@ class PendingCustomers
 	private hash<PendingRecipientLinks,int> $recipient_links;
 	private hash<InvoiceRecipientEdit,int> $new_invoice_recipient_edits;
 	private hash<int,int> $existing_links;
-	private hash<bool,int> $lock_ids;
-	private hash<bool,int> $root_ids;
-	private hash<CustomerColumnMerge,string> $updates;
+	private hash<CustomerTableMerge,string> $tables;
+	private vector<WriterOccurrence> $homes;
 	private vector<string> $recipient_pairs;
 
 	/** METHODS */
+	/** Share one identity check for equal targets only within the same home. */
+	private function target_table(WriterOccurrence $route): CustomerTableMerge
+	{
+		if (!hash_contains($this->tables, $route->table)) {
+			$this->tables[$route->table] = new CustomerTableMerge($route);
+		}
+		return $this->tables[$route->table];
+	}
+
 	/** Validate at each occurrence before coalescing equal assignments to a stored row. */
 	public function merge_fields(AuthoredCustomer $customer, WriterOccurrence $route, SaveFieldMask $mask): bool
 	{
@@ -243,17 +264,19 @@ class PendingCustomers
 		$id int = $customer->Id;
 		if ($id < 1 || $id > OrmIdentity::MAX_ID) { throw new Exception("Invalid Id at " . $route->path); }
 		$fields = CustomerWriteFields::supplied($customer, $mask);
+		if (count($fields) === 0) { return false; }
+		$table = $this->target_table($route);
+		$table->ids[$id] = true;
 		foreach ($fields as $field => $entry)
 		{
 			$rule = $route->fields[$field];
 			resolved_text_binding($rule, $entry->value);
-			if (!hash_contains($this->updates, $field)) { $this->updates[$field] = new CustomerColumnMerge(); }
-			$group = $this->updates[$field];
+			if (!hash_contains($table->fields, $field)) { $table->fields[$field] = new CustomerColumnMerge(); }
+			$group = $table->fields[$field];
 			if (hash_contains($group->rows, $id) && $group->rows[$id]->value !== $entry->value) {
 				throw new Exception("Conflicting values at " . $rule->path);
 			}
 			$group->rows[$id] = $entry;
-			if (!hash_contains($this->root_ids, $id)) { $this->lock_ids[$id] = true; }
 		}
 		return count($fields) > 0;
 	}
@@ -295,7 +318,9 @@ class PendingCustomers
 	/** Collect the occurrence and return the shared insert slot, or -1 for a persisted customer. */
 	public function collect(AuthoredCustomer $customer, int $invoice_slot): int
 	{
-		$path = $invoice_slot === 0 ? "App.Customers.Id" : "App.Invoices.Customer.Id";
+		$model = InvoiceWriteModel::get();
+		$route = $invoice_slot === 0 ? $model->customers : $model->customer_reference;
+		$path = $route->path . "." . $route->identity;
 		$customer->orm_check_write_id($path);
 		$id = $customer->Id;
 		if ($id !== null)
@@ -304,15 +329,13 @@ class PendingCustomers
 				throw new Exception("Invalid Id at " . $path);
 			}
 			$key int = $id;
-			if ($invoice_slot === 0) { $this->root_ids[$key] = true; }
-			else {
-				$this->existing_links[$invoice_slot] = $key;
-				if (!hash_contains($this->root_ids, $key)) { $this->lock_ids[$key] = true; }
-			}
+			$table = $this->target_table($route);
+			$table->ids[$key] = true;
+			if ($invoice_slot !== 0) { $this->existing_links[$invoice_slot] = $key; }
 			return -1;
 		}
 
-		$slot = $this->claim_new($customer);
+		$slot = $this->claim_new($customer, $route);
 		if ($invoice_slot === 0) {
 			$this->roots[$slot] = true;
 		}
@@ -326,7 +349,7 @@ class PendingCustomers
 	/** Record a locked invoice whose new customer will receive its identity later in this save. */
 	public function reassign_new(int $invoice_id, AuthoredCustomer $customer): void
 	{
-		$slot = $this->claim_new($customer);
+		$slot = $this->claim_new($customer, InvoiceWriteModel::get()->customer_reference);
 		$this->references[$slot] = true;
 		$this->reassignments[$invoice_id] = $slot;
 	}
@@ -350,7 +373,7 @@ class PendingCustomers
 
 	private function recipient_links_for(AuthoredCustomer $customer): PendingRecipientLinks
 	{
-		$slot = $this->claim_new($customer);
+		$slot = $this->claim_new($customer, InvoiceWriteModel::get()->recipients);
 		if (!hash_contains($this->recipient_links, $slot)) {
 			$this->recipient_links[$slot] = new PendingRecipientLinks();
 		}
@@ -358,11 +381,12 @@ class PendingCustomers
 	}
 
 	/** Share one insert slot across every occurrence of the same unsaved object. */
-	private function claim_new(AuthoredCustomer $customer): int
+	private function claim_new(AuthoredCustomer $customer, WriterOccurrence $route): int
 	{
 		$slot = count($this->records);
 		if ($customer->orm_claim_insert()) {
 			$this->records[] = $customer;
+			$this->homes[] = $route;
 		}
 		else
 		{
@@ -375,6 +399,9 @@ class PendingCustomers
 			}
 			if ($slot === count($this->records)) {
 				throw new Exception("Customer already pending in another save");
+			}
+			if ($this->homes[$slot]->table !== $route->table) {
+				throw new Exception("Conflicting customer homes at " . $route->path);
 			}
 		}
 		return $slot;
@@ -394,20 +421,21 @@ class PendingCustomers
 			}
 		}
 		if (count($pairs) > 0) { $this->check_recipient_pairs($statements->db(), $model->recipients, $pairs); }
-		$updating = count($this->updates) > 0;
-		self::lock_targets($statements->db(), $model->customers, $this->root_ids, $updating);
-		self::lock_targets($statements->db(), $model->customer_reference, $this->lock_ids, $updating);
-		foreach ($this->updates as $field => $group)
+		foreach ($this->tables as $table)
 		{
-			$update = new ScalarColumnUpdate();
-			foreach ($group->rows as $id => $entry)
+			self::lock_targets($statements->db(), $table->route, $table->ids, count($table->fields) > 0);
+			foreach ($table->fields as $field => $group)
 			{
-				$update->cases[] = "WHEN " . (string)$id . " THEN ?";
-				$update->pairs[] = (string)$id;
-				$update->values[] = $entry->value;
-				if (count($update->pairs) === 500) { $update->flush($statements->db(), $model->customers, $field); }
+				$update = new ScalarColumnUpdate();
+				foreach ($group->rows as $id => $entry)
+				{
+					$update->cases[] = "WHEN " . (string)$id . " THEN ?";
+					$update->pairs[] = (string)$id;
+					$update->values[] = $entry->value;
+					if (count($update->pairs) === 500) { $update->flush($statements->db(), $table->route, $field); }
+				}
+				if (count($update->pairs) > 0) { $update->flush($statements->db(), $table->route, $field); }
 			}
-			if (count($update->pairs) > 0) { $update->flush($statements->db(), $model->customers, $field); }
 		}
 		if (count($this->records) === 0) {
 			return;
@@ -436,15 +464,15 @@ class PendingCustomers
 			$root = hash_contains($this->roots, $begin);
 			$reference = hash_contains($this->references, $begin);
 			$recipient = hash_contains($this->recipient_links, $begin);
-			if (!$selection->unrestricted && (($selection->root_fields->selected && $selection->invoices)
-				|| ($selection->customer_scalars && $selection->recipient_scalars)))
+			$split_masks = !$selection->unrestricted && (($selection->root_fields->selected && $selection->invoices)
+				|| ($selection->customer_scalars && $selection->recipient_scalars));
+			for ($slot = $begin + 1; $slot < $end; $slot += 1)
 			{
-				for ($slot = $begin + 1; $slot < $end; $slot += 1) {
-					if ($root !== hash_contains($this->roots, $slot) || $reference !== hash_contains($this->references, $slot)
-						|| $recipient !== hash_contains($this->recipient_links, $slot)) {
-						$end = $slot;
-						break;
-					}
+				if ($this->homes[$slot]->table !== $this->homes[$begin]->table || ($split_masks && (
+					$root !== hash_contains($this->roots, $slot) || $reference !== hash_contains($this->references, $slot)
+					|| $recipient !== hash_contains($this->recipient_links, $slot)))) {
+					$end = $slot;
+					break;
 				}
 			}
 			$this->insert_customer_batch($statements, $model, $selection, $begin, $end, $root, $reference, $recipient);
@@ -469,6 +497,7 @@ class PendingCustomers
 	private function insert_customer_batch(SaveStatements $statements, InvoiceWriteModel $model,
 		InvoiceSaveSelection $selection, int $begin, int $end, bool $root, bool $reference, bool $recipient): void
 	{
+		$home = $this->homes[$begin];
 		$rules hash<WriterField,string> = [];
 		$columns vector<string> = [];
 		if ($selection->unrestricted) {
@@ -485,7 +514,7 @@ class PendingCustomers
 		if (($root && ($reference || $recipient)) || ($reference && $recipient)) {
 			$mask = $model->selectors->all->root_fields;
 		}
-		$batch = new InvoiceInsertBatch($model->customers->table, $columns);
+		$batch = new InvoiceInsertBatch($home->table, $columns);
 		for ($slot = $begin; $slot < $end; $slot += 1)
 		{
 			$customer = $this->records[$slot];
@@ -499,7 +528,7 @@ class PendingCustomers
 				if (hash_contains($this->recipient_links, $slot)) { $routes[] = $model->recipient_scalars; }
 				$fields->bind_fields($routes[0], $batch);
 				for ($route = 1; $route < count($routes); $route += 1) {
-					$validation = new InvoiceInsertBatch($model->customers->table, $columns);
+					$validation = new InvoiceInsertBatch($home->table, $columns);
 					$fields->bind_fields($routes[$route], $validation);
 				}
 			}
@@ -514,8 +543,8 @@ class PendingCustomers
 			}
 		}
 		$rows = $end - $begin;
-		$sql = insert_batch_sql($model->customers->table, $columns, $rows,
-			" RETURNING " . mysql_identifier($model->customers->identity));
+		$sql = insert_batch_sql($home->table, $columns, $rows,
+			" RETURNING " . mysql_identifier($home->identity));
 		$types = str_repeat("s", count($columns));
 		$stmt = $statements->execute_statement($sql, str_repeat($types, $rows), $batch->values, "Insert customers");
 		$result = $stmt->get_result();
@@ -850,7 +879,7 @@ function reconcile_owned_items(mysqli $db, WriterOccurrence $items, vector<strin
 		}
 		$remove[] = "(" . (string)$parent . "," . (string)$item . ")";
 		if (count($remove) === 500) {
-			delete_locked_items($db, $items, $remove);
+			delete_locked_owned_rows($db, $items, $remove);
 			$remove = [];
 		}
 	}
@@ -858,7 +887,7 @@ function reconcile_owned_items(mysqli $db, WriterOccurrence $items, vector<strin
 		throw new Exception("Missing item or incorrect owner at App.Invoices.Items");
 	}
 	if (count($remove) > 0) {
-		delete_locked_items($db, $items, $remove);
+		delete_locked_owned_rows($db, $items, $remove);
 	}
 }
 
@@ -1036,7 +1065,7 @@ function merge_invoice_batch(SaveStatements $statements, vector<AuthoredInvoice>
 				$edits->ItemEdits[] = $items;
 			}
 		}
-		if ($selection->note_text)
+		if ($selection->note_text && $model->note->owner_column === $model->note->identity)
 		{
 			$note = $record->DeliveryNote;
 			if ($note !== null) { $note->orm_check_id("App.Invoices.DeliveryNote.Id"); }
@@ -1438,7 +1467,9 @@ class OrmTransaction {
 	public function db_replace(AppRoot $input): void
 	{
 		$model = InvoiceWriteModel::get();
-		$this->db_save($input, [$model->item->path, $model->recipients->path]);
+		$paths dynamic = [$model->item->path, $model->recipients->path];
+		foreach ($model->owned->collection_paths() as $path) { $paths[] = $path; }
+		$this->db_save($input, $paths);
 	}
 
 	/** Resolve replacement intent once before graph or database mutations. */
@@ -1450,6 +1481,7 @@ class OrmTransaction {
 			$model = InvoiceWriteModel::get();
 			$selection = $model->selectors->all;
 			if ($selector !== null) { $selection = $selector; }
+			$replace_nested hash<bool,string> = [];
 			$replace_items = false;
 			$replace_recipients = false;
 			if (is_string($replace_paths))
@@ -1459,6 +1491,9 @@ class OrmTransaction {
 					throw new Exception("Unknown save mode: $mode");
 				}
 				$replace_items = $mode === Orm::REPLACE;
+				if ($replace_items) {
+					foreach ($model->owned->collection_paths() as $path) { $replace_nested[$path] = true; }
+				}
 				// Unrestricted REPLACE retains its original Items-only scope.
 				$replace_recipients = $replace_items && !$selection->unrestricted && $selection->recipients_id;
 			}
@@ -1477,7 +1512,10 @@ class OrmTransaction {
 						$replace_recipients = true;
 					}
 					else {
-						throw new Exception("Unknown replacement collection: $path");
+						foreach ($model->owned->collection_paths() as $nested) {
+							if ($nested === $path) { $replace_nested[$path] = true; break; }
+						}
+						if (!hash_contains($replace_nested, $path)) { throw new Exception("Unknown replacement collection: $path"); }
 					}
 				}
 			}
@@ -1618,7 +1656,7 @@ class OrmTransaction {
 			apply_recipient_edits($statements, $data->RecipientEdits);
 			apply_delivery_note_edits($statements, $data->DeliveryNoteEdits);
 			if ($graph !== null) {
-				$model->owned->save($graph, $selection, $statements, $tx, $parents);
+				$model->owned->save($graph, $selection, $statements, $tx, $parents, $replace_nested);
 			}
 			$statements->close();
 		});

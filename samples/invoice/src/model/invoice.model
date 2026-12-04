@@ -42,12 +42,14 @@
     Recipients: {
       type: "Customer",
       "struct.weakref": true,
+      "struct.target": "Customers",
       "type.list": true,
       storage: { manyToMany: "InvoiceRecipients" }
     },
     Customer: {
       type: "Customer",
       "struct.weakref": true,
+      "struct.target": "Customers",
       storage: { reference: "CustomerId" }
     },
     DeliveryNote: {

@@ -1,0 +1,73 @@
+/** Exercise one declared collection on two address paths, including a new owner. */
+function save_nested_owned(mysqli $db, int $stored_customer, int $other_note): void
+{
+	$graph = new AuthoredApp();
+	$customer = new AuthoredCustomer();
+	$customer->Id = $stored_customer;
+	$ca = new Omi\OpenM3\InvoiceProject\Address();
+	$ca->set_Street("customer nested");
+	$customer->set_Address($ca);
+	$graph->Customers[] = $customer;
+	$invoice = new AuthoredInvoice();
+	$invoice->set_Number("nested");
+	$invoice->set_CustomerName("nested");
+	$addr = new Omi\OpenM3\InvoiceProject\Address();
+	$addr->set_Street("invoice nested");
+	$invoice->set_Address($addr);
+	$graph->Invoices[] = $invoice;
+	$a = new AuthoredDeliveryNote();
+	$a->set_Text("customer nested note");
+	$ca->set_Notes([$a]);
+	$b = new AuthoredDeliveryNote();
+	$b->set_Text("first");
+	$c = new AuthoredDeliveryNote();
+	$c->set_Text("invalid nested");
+	$addr->set_Notes([$b, $c]);
+	try {
+		Orm::db_save($db, $graph);
+		throw new Exception("Expected nested constraint failure");
+	}
+	catch (Exception $error) {
+		if (!str_contains($error->get_message(), "reject_nested")) { throw $error; }
+	}
+	if ($invoice->Id !== null || $addr->Id !== null || $ca->Id !== null || $a->Id !== null || $b->Id !== null || $c->Id !== null) {
+		throw new Exception("Published an identity after nested rollback");
+	}
+	$result mysqli_result = $db->query("SELECT (SELECT COUNT(*) FROM Invoices WHERE Number='nested') + "
+		. "(SELECT COUNT(*) FROM Customers_Address WHERE Street='customer nested') + "
+		. "(SELECT COUNT(*) FROM Customers_Address_Notes WHERE Text='customer nested note')");
+	if ((int)$result->fetch_row()[0] !== 0) { throw new Exception("Nested failure left rows"); }
+	$c->set_Text("second");
+	Orm::db_save($db, $graph);
+	$owner int = $addr->Id;
+	$keep int = $b->Id;
+	$omitted int = $c->Id;
+	$selection = InvoiceWriteModel::get()->selectors->nested_notes;
+	$b->set_Text("merged");
+	$addr->set_Notes([$b]);
+	Orm::db_save($db, $graph, Orm::MERGE, $selection);
+	$result = $db->query("SELECT COUNT(*) FROM Invoices_Address_Notes WHERE AddressId=$owner AND "
+		. "((Id=$keep AND Text='merged') OR (Id=$omitted AND Text='second'))");
+	if ((int)$result->fetch_row()[0] !== 2) { throw new Exception("Nested merge lost an omitted sibling"); }
+	$wrong = new AuthoredDeliveryNote();
+	$wrong->Id = $other_note;
+	$wrong->set_Text("wrong owner");
+	$addr->set_Notes([$wrong]);
+	try {
+		Orm::db_save($db, $graph, Orm::REPLACE, $selection);
+		throw new Exception("Accepted a wrong owner under replacement");
+	}
+	catch (Exception $error) {
+		if (!str_contains($error->get_message(), "App.Invoices.Address.Notes.Id")) { throw $error; }
+	}
+	$addr->set_Notes([$b]);
+	Orm::db_save($db, $graph, ["App.Invoices.Address.Notes"], $selection);
+	echo (string)$invoice->Id, " ", (string)$ca->Id, " ", (string)$a->Id, " ", (string)$owner, " ", (string)$keep, "\n";
+}
+
+$nested_args = cli_arguments();
+if (count($nested_args) === 5 && $nested_args[2] === "--nested-owned") {
+	$connection = new mysqli("localhost", "root", "", "occurrence_items_test", 0, $nested_args[1]);
+	save_nested_owned($connection, (int)$nested_args[3], (int)$nested_args[4]);
+	return 0;
+}

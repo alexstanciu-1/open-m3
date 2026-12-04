@@ -131,6 +131,15 @@ function model_from_node(json_node $root, string $path, string $expected_namespa
 			throw new Exception("Invalid reference storage at $location");
 		}
 		$field->weak_ref = optional_flag($property, "struct.weakref", $location);
+		if (json_node_has($property, "struct.target"))
+		{
+			$home_node json_node = json_node_member($property, "struct.target");
+			$home = json_node_string($home_node);
+			if (!$field->weak_ref || !isset($home) || $home === "") {
+				throw new Exception("Expected a weak reference target collection at $location.struct.target");
+			}
+			$field->reference_home = $home;
+		}
 		$field->sub = optional_flag($property, "struct.sub", $location);
 		if (($field->sub && $field->weak_ref) || json_node_has($property, "struct.ref")) {
 			throw new Exception("Unsupported structural metadata at $location");

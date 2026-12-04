@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 from write_projection import scalar_type, relation_kind, literal
-from owned_projection import owned_properties
+from owned_projection import owned_properties, nested_lists
 
 
 def resolve_fields(source, fields, models, root, prefix):
@@ -48,7 +48,7 @@ def resolve_fields(source, fields, models, root, prefix):
     return occurrences, masks, identities
 
 
-def compile_tree(tree, source, app, models, *, owned_masks=None):
+def compile_tree(tree, source, app, models, *, owned_masks=None, fresh=False):
     invoice = models[scalar_type(app["properties"]["Invoices"])]
     entry = (app["name"],)
     invoices, customers = (*entry, "Invoices"), (*entry, "Customers")
@@ -58,7 +58,10 @@ def compile_tree(tree, source, app, models, *, owned_masks=None):
     occurrences, masks, ids = resolve_fields(source, tree["nodes"], models, models[tree["root"]], prefix)
     items, note, reference, recipients = [(*invoices, key) for key in ("Items", "DeliveryNote", "Customer", "Recipients")]
     # The invoice adapter currently implements these occurrences. Never redirect an unknown path by target type.
-    owned = {(*entry, collection, key) for collection, _, key, _ in owned_properties(app, models)}
+    owned = {(*entry, collection, key) for collection, _, key, _ in owned_properties(app, models, fresh)}
+    if fresh:
+        for collection, _, field, record in owned_properties(app, models, fresh):
+            owned.update(path for path, *_ in nested_lists(record, models, (*entry, collection, field)))
     for path in occurrences - owned - {entry, invoices, customers, items, note, reference, recipients}:
         raise ValueError(f"{source}: unsupported writer occurrence {'.'.join(path)}")
     if entry in ids:
@@ -132,7 +135,7 @@ def compile_selection(compiler, source, app, models):
     return compile_tree(record["tree"], source, app, models)
 
 
-def catalog(compiler, sources, metadata):
+def catalog(compiler, sources, metadata, fresh=False):
     models = {model["name"]: model for model in metadata.values()}
     app, = [model for model in models.values() if model.get("orm.entry")]
     code = ["class InvoiceSaveSelectors {",
@@ -146,7 +149,7 @@ def catalog(compiler, sources, metadata):
             raise ValueError(f"Invalid save selector name: {source}")
         code.append(f"    public readonly InvoiceSaveSelection ${name};")
         owned_masks = {}
-        value = compile_tree(record["tree"], source, app, models, owned_masks=owned_masks)
+        value = compile_tree(record["tree"], source, app, models, owned_masks=owned_masks, fresh=fresh)
         init.append(f"        $this->{name} = {value};")
         for path, words in owned_masks.items():
             init.append(f"        $this->{name}->set_owned_mask({literal(path)}, {words});")

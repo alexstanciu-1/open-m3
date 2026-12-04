@@ -149,7 +149,8 @@ function invoice_create_input(AuthoredInvoice $record, InvoiceSaveSelection $sel
 			}
 		}
 	}
-	if (!$selection->note_text) { return $invoice; }
+	$route = InvoiceWriteModel::get()->note;
+	if (!$selection->note_text || $route->owner_column !== $route->identity) { return $invoice; }
 	$note = $record->DeliveryNote;
 	if ($note !== null) {
 		$note->orm_check_id("App.Invoices.DeliveryNote.Id");

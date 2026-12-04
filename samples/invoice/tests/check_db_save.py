@@ -1281,8 +1281,32 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
 
         if len(sys.argv) > 4:
             shutil.copy(Path(__file__).with_name("db_save.phs"), app / manifest["entry"])
+            fresh_models = work / "fresh-models"
+            shutil.copytree(sample / "src/model", fresh_models)
+            address_model = fresh_models / "address.model"
+            address_model.write_text(address_model.read_text().replace("properties: { Street:", """
+  properties: {
+    Notes: { type: "DeliveryNote", "type.list": true, "struct.sub": true },
+    Street:"""))
+            selectors = work / "fresh-selectors"
+            shutil.copytree(sample / "src/selectors", selectors)
+            (selectors / "nested_notes.phs").write_text("return Invoice::{Address.{Notes.{Text}}};")
+            fixture = app / manifest["entry"]
+            prefix = Path(__file__).with_name("nested_owned.phs").read_text()
+            fixture.write_text(fixture.read_text().replace("$args = cli_arguments();", prefix + "\n$args = cli_arguments();"))
+            app_model = fresh_models / "app.model"
+            app_model.write_text(app_model.read_text().replace("    Customers: {",
+                '    ArchivedCustomers: { type: "Customer", "type.list": true },\n    Customers: {'))
             subprocess.run([sys.executable, sample / "refresh_writer.py", Path(sys.argv[4]).resolve(), compiler,
-                            "--storage", "occurrence", "--output", app / "samples/invoice/generated"], check=True)
+                            "--storage", "occurrence", "--models", fresh_models, "--selectors", selectors,
+                            "--output", app / "samples/invoice/generated"], check=True)
+            sys.path.insert(0, str(sample.parents[1] / "reader"))
+            from generate import generate, publish_metadata
+            ddl_inputs = work / "fresh-ddl-inputs"
+            _, fresh_metadata = generate(Path(sys.argv[4]), compiler, work / "fresh-model-output",
+                                         sorted(fresh_models.glob("*.model")), "php")
+            publish_metadata(ddl_inputs, fresh_metadata)
+            files.write_text(json.dumps([str(path) for path in ddl_inputs.glob("*.json")]))
             compile_writer()
             query("CREATE DATABASE occurrence_items_test")
 
@@ -1330,3 +1354,84 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             assert fresh_sql("SELECT Id,InvoiceId,Street FROM Invoices_Address") == [f"{b}\t{new_invoice}\tinvoice street"]
             assert items() == survivors
             print("Verified both new parents and owned addresses, late rollback, private IDs and same-object retry.")
+
+            kept_customer, = fresh_sql(f"INSERT INTO Customers_Address (CustomerId,Street) VALUES ({customer},'kept customer') RETURNING Id")
+            kept_invoice, = fresh_sql(f"INSERT INTO Invoices_Address (InvoiceId,Street) VALUES ({right},'kept invoice') RETURNING Id")
+            for table, cleared, kept in (("Customers_Address_Notes", a, kept_customer),
+                                         ("Invoices_Address_Notes", b, kept_invoice)):
+                fresh_sql(f"INSERT INTO {table} (AddressId,Text) VALUES ({cleared},'clear'),({kept},'keep')")
+            query("SET GLOBAL log_output='TABLE'; SET GLOBAL general_log=ON")
+            thread = int(subprocess.check_output([work / "native/program", socket, "--clear-addresses",
+                                                  *map(str, (new_customer, new_invoice, right, a, b, kept_invoice))]))
+            statements = query(f"SELECT argument FROM mysql.general_log WHERE thread_id={thread} "
+                               "AND command_type IN ('Query','Execute') ORDER BY event_time")
+            query("SET GLOBAL general_log=OFF")
+            rollback = next(i for i, sql in enumerate(statements) if sql.upper().startswith("ROLLBACK"))
+            before = [sql for sql in statements[:rollback] if sql.startswith(("DELETE FROM", "UPDATE "))]
+            assert [stmt.split("`")[1] for stmt in before] == [
+                "Customers_Address_Notes", "Customers_Address", "Invoices_Address_Notes", "Invoices_Address", "Invoices_Address"], before
+            assert before[-1].startswith("UPDATE") and "rejected street" in before[-1], before
+            for table, kept in (("Customers_Address_Notes", kept_customer), ("Invoices_Address_Notes", kept_invoice)):
+                assert fresh_sql(f"SELECT AddressId,Text FROM {table}") == [f"{kept}\tkeep"]
+            assert fresh_sql("SELECT Id,CustomerId,Street FROM Customers_Address") == [f"{kept_customer}\t{customer}\tkept customer"]
+            assert fresh_sql("SELECT Id,InvoiceId,Street FROM Invoices_Address") == [f"{kept_invoice}\t{right}\tkept invoice"]
+            assert fresh_sql("SELECT Id FROM Customers ORDER BY Id") == [customer, str(new_customer)]
+            assert fresh_sql("SELECT Id FROM Invoices ORDER BY Id") == [str(right), str(new_invoice)]
+            assert items() == survivors
+            print("Verified omitted Address, owner-scoped clears on both paths, late rollback and same-graph retry.")
+
+            archived, = fresh_sql("INSERT INTO ArchivedCustomers (Name) VALUES ('archived') RETURNING Id")
+            fresh_sql(f"INSERT INTO Invoices_Recipients VALUES ({right},{customer}),({new_invoice},{customer})")
+            subprocess.run([work / "native/program", socket, "--weak-homes",
+                            *map(str, (right, customer, new_customer, archived))], check=True)
+            assert fresh_sql("SELECT Id,CustomerId FROM Invoices ORDER BY Id") == [
+                f"{right}\t{new_customer}", f"{new_invoice}\t{new_customer}"]
+            assert fresh_sql("SELECT InvoiceId,CustomerId FROM Invoices_Recipients ORDER BY InvoiceId") == [
+                f"{right}\t{new_customer}", f"{new_invoice}\t{customer}"]
+            assert fresh_sql("SELECT Id FROM Customers ORDER BY Id") == [customer, str(new_customer)]
+            assert fresh_sql("SELECT Id FROM ArchivedCustomers") == [archived]
+            print("Verified both weak edges reject archive-only IDs and retry against the declared customer home.")
+
+            # Use an empty junction when changing its declared target in this fixture.
+            fresh_sql("DELETE FROM Invoices_Recipients")
+            invoice_model = fresh_models / "invoice.model"
+            invoice_model.write_text(invoice_model.read_text().replace(
+                '"struct.target": "Customers"', '"struct.target": "ArchivedCustomers"', 1))
+            subprocess.run([sys.executable, sample / "refresh_writer.py", Path(sys.argv[4]).resolve(), compiler,
+                            "--storage", "occurrence", "--models", fresh_models, "--selectors", selectors,
+                            "--output", app / "samples/invoice/generated"], check=True)
+            compile_writer()
+            subprocess.run([work / "native/program", socket, "--split-homes", str(right)], check=True)
+            assert fresh_sql("SELECT Name FROM Customers WHERE Name LIKE 'split%'") == ["split active"]
+            assert fresh_sql("SELECT Name,Email FROM ArchivedCustomers WHERE Name LIKE 'split%'") == [
+                "split archive\tarchive@example.test"]
+            assert fresh_sql("SELECT i.Id,c.Name FROM Invoices i JOIN Customers c ON c.Id=i.CustomerId "
+                             f"WHERE i.Id={right}") == [f"{right}\tsplit active"]
+            assert fresh_sql("SELECT j.InvoiceId,c.Name FROM Invoices_Recipients j "
+                             "JOIN ArchivedCustomers c ON c.Id=j.CustomerId") == [f"{right}\tsplit archive"]
+            print("Verified separate weak target tables, shared sequence, conflicting-home rollback and retry.")
+
+            fresh_sql("ALTER SEQUENCE DeliveryNote_Id_seq RESTART WITH 3001; "
+                      "ALTER TABLE Invoices_DeliveryNote ADD CONSTRAINT reject_note_text CHECK (Text <> 'invalid note')")
+            saved = subprocess.check_output([work / "native/program", socket, "--occurrence-notes", str(right)], text=True)
+            note_owner, note_id, cleared_id = map(int, saved.split())
+            assert min(note_id, cleared_id) >= 3001 and note_owner != note_id
+            assert fresh_sql("SELECT Id,InvoiceId,Text FROM Invoices_DeliveryNote") == [
+                f"{note_id}\t{note_owner}\tfresh note"]
+            print("Verified independent note IDs, owner matching, selected clear, rollback and same-graph retry.")
+
+
+            fresh_sql("ALTER TABLE Invoices_Address_Notes ADD CONSTRAINT reject_nested CHECK (Text <> 'invalid nested')")
+            other_note, = fresh_sql(f"SELECT Id FROM Invoices_Address_Notes WHERE AddressId={kept_invoice}")
+            printed = subprocess.check_output([work / "native/program", socket, "--nested-owned",
+                                               str(new_customer), other_note], text=True)
+            owner, customer_address, customer_note, invoice_address, kept = map(int, printed.split())
+            assert fresh_sql(f"SELECT Id,Text FROM Customers_Address_Notes WHERE AddressId={customer_address}") == [
+                f"{customer_note}\tcustomer nested note"]
+            assert fresh_sql(f"SELECT Id,Text FROM Invoices_Address_Notes WHERE AddressId={invoice_address}") == [
+                f"{kept}\tmerged"]
+            items_command("delete", owner)
+            assert fresh_sql(f"SELECT Id FROM Invoices_Address_Notes WHERE AddressId={invoice_address}") == []
+            assert fresh_sql("SELECT Id,Text FROM Invoices_Address_Notes") == [f"{other_note}\tkeep"]
+            assert fresh_sql(f"SELECT Text FROM Customers_Address_Notes WHERE Id={customer_note}") == ["customer nested note"]
+            print("Verified nested owned notes at two paths, merge, matched replacement, rollback, retry and invoice deletion.")

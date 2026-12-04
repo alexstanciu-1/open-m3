@@ -10,6 +10,7 @@ class ModelProperty {
 	public bool $is_list;
 	public string $owner_column;
 	public bool $weak_ref;
+	public string $reference_home;
 	public bool $sub;
 	public string $junction;
 	public string $shared_key;

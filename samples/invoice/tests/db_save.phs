@@ -1487,6 +1487,164 @@ function occurrence_items_lifecycle(mysqli $db, vector<string> $args): void
 	Orm::db_save($db, $app, $mode);
 }
 
+/** Publish independent note identities only after the parent and both notes commit. */
+function save_occurrence_notes(mysqli $db, int $stored): void
+{
+	$app = new AuthoredApp();
+	$a = new AuthoredInvoice();
+	$a->set_Number("occurrence note");
+	$a->set_CustomerName("note owner");
+	$b = new AuthoredInvoice();
+	$b->Id = $stored;
+	$app->set_Invoices([$a, $b]);
+	$first = new AuthoredDeliveryNote();
+	$first->set_Text("fresh note");
+	$a->set_DeliveryNote($first);
+	$second = new AuthoredDeliveryNote();
+	$second->set_Text("invalid note");
+	$b->set_DeliveryNote($second);
+	try {
+		Orm::db_save($db, $app);
+		throw new Exception("Expected note constraint failure");
+	}
+	catch (Exception $error) {
+		if (!str_contains($error->get_message(), "reject_note_text")) { throw $error; }
+	}
+	if ($a->Id !== null || $first->Id !== null || $second->Id !== null) { throw new Exception("Published rolled-back note graph"); }
+	$result mysqli_result = $db->query("SELECT (SELECT COUNT(*) FROM Invoices_DeliveryNote) + "
+		. "(SELECT COUNT(*) FROM Invoices WHERE Number='occurrence note')");
+	if ((int)$result->fetch_row()[0] !== 0) { throw new Exception("Rolled-back note graph left rows"); }
+	$second->set_Text("existing owner's note");
+	Orm::db_save($db, $app);
+	$selector = InvoiceWriteModel::get()->selectors->delivery_note_text;
+	$edit = new AuthoredDeliveryNote();
+	$edit->set_Text("matched note");
+	Orm::update_only($edit);
+	$b->set_DeliveryNote($edit);
+	$app->set_Invoices([$b]);
+	Orm::db_save($db, $app, Orm::MERGE, $selector);
+	if ($edit->Id !== $second->Id || $first->Id === $second->Id) { throw new Exception("Incorrect matched note identity"); }
+	$b->set_DeliveryNote($first);
+	try {
+		Orm::db_save($db, $app, Orm::MERGE, $selector);
+		throw new Exception("Accepted a note from another invoice");
+	}
+	catch (Exception $error) {
+		if (!str_contains($error->get_message(), "App.Invoices.DeliveryNote.Id")) { throw $error; }
+	}
+	$b->set_DeliveryNote(null);
+	Orm::db_save($db, $app, Orm::MERGE, $selector);
+	echo (string)$a->Id, " ", (string)$first->Id, " ", (string)$second->Id, "\n";
+}
+
+/** Claim a new identity in exactly one home, then retry with distinct targets. */
+function save_split_homes(mysqli $db, int $owner): void
+{
+	$app = new AuthoredApp();
+	$invoice = new AuthoredInvoice();
+	$invoice->Id = $owner;
+	$app->Invoices[] = $invoice;
+	$active = new AuthoredCustomer();
+	$active->set_Name("split active");
+	$invoice->set_Customer($active);
+	$invoice->set_Recipients([$active]);
+	try {
+		Orm::db_save($db, $app);
+		throw new Exception("Accepted a new customer with two storage homes");
+	}
+	catch (Exception $error) {
+		if (!str_contains($error->get_message(), "Conflicting customer homes") || $active->Id !== null) { throw $error; }
+	}
+	$archive = new AuthoredCustomer();
+	$archive->set_Name("split archive");
+	$invoice->set_Recipients([$archive]);
+	Orm::db_save($db, $app);
+	if ($active->Id === null || $archive->Id === null || $active->Id === $archive->Id) {
+		throw new Exception("Invalid customer identities after retry");
+	}
+	$archive->set_Email("archive@example.test");
+	Orm::db_save($db, $app, Orm::MERGE, InvoiceWriteModel::get()->selectors->recipients_email);
+}
+
+/** Reject archive-only targets independently, then reassign and unlink using the same graph. */
+function verify_weak_homes(mysqli $db, int $owner, int $previous, int $active, int $archived): void
+{
+	$app = new AuthoredApp();
+	$invoice = new AuthoredInvoice();
+	$invoice->Id = $owner;
+	$app->Invoices[] = $invoice;
+	$invoice->set_Number("weak home verified");
+	$reference = new AuthoredCustomer();
+	$reference->Id = $archived;
+	$invoice->set_Customer($reference);
+	$recipient = new AuthoredCustomer();
+	$recipient->Id = $active;
+	$invoice->Recipients[] = $recipient;
+	$invoice->unlink_Recipients($previous);
+	$edges vector<string> = ["Customer", "Recipients"];
+	foreach ($edges as $edge)
+	{
+		try {
+			Orm::db_save($db, $app);
+			throw new Exception("Archive target accepted on " . $edge);
+		}
+		catch (Exception $error) {
+			if (!str_contains($error->get_message(), "App.Invoices." . $edge)) { throw $error; }
+		}
+		$result mysqli_result = $db->query("SELECT Number,COALESCE(CustomerId,0) FROM Invoices WHERE Id=" . (string)$owner);
+		$row = $result->fetch_row();
+		if ((string)$row[0] === "weak home verified" || (int)$row[1] !== 0) { throw new Exception("Weak save survived rollback"); }
+		$links mysqli_result = $db->query("SELECT CustomerId FROM Invoices_Recipients WHERE InvoiceId=" . (string)$owner);
+		if ($links->num_rows !== 1 || (int)$links->fetch_row()[0] !== $previous) {
+			throw new Exception("Weak links survived rollback");
+		}
+		$reference->Id = $active;
+		$recipient->Id = $archived;
+	}
+	$recipient->Id = $active;
+	Orm::db_save($db, $app);
+}
+
+/** Preserve omitted addresses, roll back two explicit clears on a later update, then retry. */
+function clear_owned_addresses(mysqli $db, vector<string> $args): void
+{
+	$app = new AuthoredApp();
+	$customer = new AuthoredCustomer();
+	$customer->Id = (int)$args[3];
+	$invoice = new AuthoredInvoice();
+	$invoice->Id = (int)$args[4];
+	$other = new AuthoredInvoice();
+	$other->Id = (int)$args[5];
+	$app->set_Customers([$customer]);
+	$app->set_Invoices([$invoice, $other]);
+	$sql = "SELECT CONCAT_WS('/', (SELECT Id FROM Customers_Address WHERE CustomerId=" . (string)$customer->Id
+		. "), (SELECT Id FROM Invoices_Address WHERE InvoiceId=" . (string)$invoice->Id . "))";
+	$expected = $args[6] . "/" . $args[7];
+	Orm::db_save($db, $app);
+	$result mysqli_result = $db->query($sql);
+	if ((string)$result->fetch_row()[0] !== $expected) { throw new Exception("Omitted Address changed"); }
+	$customer->set_Address(null);
+	$invoice->set_Address(null);
+	$edit = new Omi\OpenM3\InvoiceProject\Address();
+	$edit->Id = (int)$args[8];
+	$edit->set_Street("rejected street");
+	$other->set_Address($edit);
+	try {
+		Orm::db_save($db, $app);
+		throw new Exception("Expected late Address failure");
+	}
+	catch (Exception $error) {
+		if (!str_contains($error->get_message(), "reject_new_address")) { throw $error; }
+	}
+	$restored mysqli_result = $db->query($sql);
+	if ((string)$restored->fetch_row()[0] !== $expected) { throw new Exception("Address clear survived rollback"); }
+	$edit->set_Street("kept invoice");
+	Orm::db_save($db, $app);
+	Orm::db_save($db, $app);
+	$connection mysqli_result = $db->query("SELECT CONNECTION_ID()");
+	echo (string)$connection->fetch_row()[0], "\n";
+}
+
 /** Roll back both new parents and their owned rows, then retry the original graph. */
 function new_parent_addresses(mysqli $db, int $stored_customer, int $stored_invoice): void
 {
@@ -1620,9 +1778,25 @@ $args = cli_arguments();
 $socket string = $args[1];
 $entry_test = count($args) === 4 && $args[2] === "--entry-save";
 $database = ($entry_test || (count($args) === 3 && $args[2] === "--owned-addresses")) ? "occurrence_test" : "invoice_test";
-if (count($args) >= 4 && ($args[2] === "--occurrence-items" || $args[2] === "--new-parent-addresses")) { $database = "occurrence_items_test"; }
+if (count($args) >= 4 && ($args[2] === "--occurrence-items" || $args[2] === "--new-parent-addresses" || $args[2] === "--clear-addresses" || $args[2] === "--weak-homes" || $args[2] === "--split-homes" || $args[2] === "--occurrence-notes")) { $database = "occurrence_items_test"; }
 $db = new mysqli("localhost", "root", "", $database, 0, $socket);
 try {
+	if (count($args) === 4 && $args[2] === "--occurrence-notes") {
+		save_occurrence_notes($db, (int)$args[3]);
+		return 0;
+	}
+	if (count($args) === 4 && $args[2] === "--split-homes") {
+		save_split_homes($db, (int)$args[3]);
+		return 0;
+	}
+	if (count($args) === 7 && $args[2] === "--weak-homes") {
+		verify_weak_homes($db, (int)$args[3], (int)$args[4], (int)$args[5], (int)$args[6]);
+		return 0;
+	}
+	if (count($args) === 9 && $args[2] === "--clear-addresses") {
+		clear_owned_addresses($db, $args);
+		return 0;
+	}
 	if (count($args) === 5 && $args[2] === "--new-parent-addresses") {
 		new_parent_addresses($db, (int)$args[3], (int)$args[4]);
 		return 0;

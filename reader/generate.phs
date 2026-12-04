@@ -365,15 +365,17 @@ function record_at_path(const hash<ModelDefinition,string> &$types, string $entr
 }
 
 /** Find the single declared root collection that owns a referenced type. */
-function reference_home(const hash<ModelDefinition,string> &$types, string $entry, string $type, string $path): string
+function reference_home(const hash<ModelDefinition,string> &$types, string $entry, ModelProperty $edge, string $path): string
 {
 	$home = "";
+	$target = $edge->reference_home;
 	foreach ($types[$entry]->properties as $key => $property) {
-		if (!$property->is_list || $property->weak_ref || $property->type !== $type) { continue; }
+		if (!$property->is_list || $property->weak_ref || $property->type !== $edge->type) { continue; }
+		if ($target !== "" && $target !== $key && $target !== $entry . "::" . $key) { continue; }
 		if ($home !== "") { throw new Exception("Ambiguous reference home at $path"); }
 		$home = "$entry.$key";
 	}
-	if ($home === "") { throw new Exception("Missing reference home at $path"); }
+	if ($home === "") { throw new Exception("Missing or incompatible target collection '$target' at $path"); }
 	return $home;
 }
 
@@ -392,7 +394,7 @@ function occurrence_storage_records(const hash<ModelDefinition,string> &$types, 
 		{
 			if (!$edge->weak_ref) { continue; }
 			$child = "$path.$key";
-			$home = reference_home($types, $entry, $edge->type, $child);
+			$home = reference_home($types, $entry, $edge, $child);
 			$target = $schema->paths[$home];
 			$row = record_at_path($types, $entry, $child, $target, $schema->tables[$target]);
 			if ($edge->is_list)

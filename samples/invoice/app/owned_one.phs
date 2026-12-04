@@ -42,11 +42,16 @@ class OwnedOneEdit
 	public int $owner;
 	public ?int $id;
 	public ?int $allocated;
+	public bool $clear;
+	public bool $match_owner;
+	public bool $require_existing;
 	public hash<ItemFieldValue,string> $fields;
+	public hash<ItemFieldValue,string> $create_fields;
 
-	public function __construct(int $owner, ?int $id)
+	public function __construct(int $owner, ?int $id, bool $clear = false)
 	{
 		$this->owner = $owner;
+		$this->clear = $clear;
 		$this->id = $id;
 		$this->fields = [];
 	}
@@ -81,30 +86,65 @@ function save_owned_one_batch(SaveStatements $statements, WriterOccurrence $pare
 		$stored[(int)$pair[0]] = (int)$pair[1];
 	}
 	$new vector<OwnedOneEdit> = [];
+	$remove vector<string> = [];
 	$updates hash<ScalarColumnUpdate,string> = [];
 	foreach ($rows as $row)
 	{
 		$id = $row->id;
 		$owner = $row->owner;
-		if ($id === null) {
-			if (hash_contains($stored, $owner)) { throw new Exception("Occupied owner at " . $route->path); }
-			$new[] = $row;
+		if ($row->clear) {
+			if (hash_contains($stored, $owner)) {
+				$remove[] = "(" . (string)$owner . "," . (string)$stored[$owner] . ")";
+			}
 			continue;
+		}
+		if ($id === null) {
+			if (!hash_contains($stored, $owner)) {
+				if ($row->require_existing) { throw new Exception("Missing " . $route->path); }
+				foreach ($row->create_fields as $field => $value) { $row->fields[$field] = $value; }
+				$new[] = $row;
+				continue;
+			}
+			if (!$row->match_owner) { throw new Exception("Occupied owner at " . $route->path); }
+			$id = $stored[$owner];
+			$row->allocated = $id;
 		}
 		if (!hash_contains($stored, $owner) || $stored[$owner] !== $id) {
 			throw new Exception("Incorrect Id or owner at " . $route->path . ".Id");
 		}
-		foreach ($row->fields as $field => $value)
-		{
-			if (!hash_contains($updates, $field)) { $updates[$field] = new ScalarColumnUpdate(); }
-			$update = $updates[$field];
-			$update->cases[] = "WHEN " . (string)$id . " THEN ?";
-			$update->pairs[] = "(" . (string)$owner . "," . (string)$id . ")";
-			$update->values[] = resolved_text_binding($route->fields[$field], $value->value);
-		}
+		collect_owned_updates($db, $route, $row, $id, $updates);
+	}
+	flush_owned_changes($statements, $route, $new, $remove, $updates);
+}
+
+/** Queue only the supplied columns, scoped by stored identity and owner. */
+function collect_owned_updates(mysqli $db, WriterOccurrence $route, OwnedOneEdit $row, int $id,
+	hash<ScalarColumnUpdate,string> &$updates): void
+{
+	$owner = $row->owner;
+	foreach ($row->fields as $field => $value)
+	{
+		if (!hash_contains($updates, $field)) { $updates[$field] = new ScalarColumnUpdate(); }
+		$update = $updates[$field];
+		$update->cases[] = "WHEN " . (string)$id . " THEN ?";
+		$update->pairs[] = "(" . (string)$owner . "," . (string)$id . ")";
+		$update->values[] = resolved_text_binding($route->fields[$field], $value->value);
+		if (count($update->pairs) === 500) { $update->flush($db, $route, $field); }
+	}
+}
+
+/** Apply changes validated against locked membership of an owned occurrence. */
+function flush_owned_changes(SaveStatements $statements, WriterOccurrence $route, vector<OwnedOneEdit> $new,
+	vector<string> $remove, hash<ScalarColumnUpdate,string> $updates): void
+{
+	$db = $statements->db();
+	$key = mysql_identifier($route->identity);
+	$owner_key = mysql_identifier($route->owner_column);
+	if (count($remove) > 0) {
+		delete_locked_owned_rows($db, $route, $remove);
 	}
 	foreach ($updates as $field => $update) {
-		$update->flush($db, $route, $field);
+		if (count($update->pairs) > 0) { $update->flush($db, $route, $field); }
 	}
 	if (count($new) === 0) { return; }
 	$ids = allocate_record_ids($db, $route->sequence, count($new));
@@ -128,4 +168,134 @@ function save_owned_one_batch(SaveStatements $statements, WriterOccurrence $pare
 		}
 	}
 	execute_create_batch($statements, $route->table, $columns, "ii" . str_repeat("s", count($columns) - 2), count($new), $bindings);
+}
+
+/** One supplied collection whose owner may acquire its identity earlier in this save. */
+class OwnedListEdit
+{
+	public OwnedOneEdit $parent;
+	public bool $replace;
+	public vector<OwnedOneEdit> $members;
+	public vector<int> $remove;
+
+	public function __construct(OwnedOneEdit $parent, bool $replace)
+	{
+		$this->parent = $parent;
+		$this->replace = $replace;
+	}
+}
+
+/** Save a bounded set of owner collections after their parents have been locked or inserted. */
+function save_owned_lists(SaveStatements $statements, WriterOccurrence $route, vector<OwnedListEdit> $edits): void
+{
+	$db = $statements->db();
+	$owners vector<string> = [];
+	$by_owner hash<OwnedListEdit,int> = [];
+	foreach ($edits as $edit) {
+		$id = $edit->parent->id;
+		if ($id === null) { $id = $edit->parent->allocated; }
+		if ($id === null || hash_contains($by_owner, (int)$id)) { throw new Exception("Invalid parent at " . $route->path); }
+		$by_owner[(int)$id] = $edit;
+		$owners[] = (string)$id;
+	}
+	$table = mysql_identifier($route->table);
+	$key = mysql_identifier($route->identity);
+	$owner_key = mysql_identifier($route->owner_column);
+	$found = $db->query("SELECT $key,$owner_key FROM $table WHERE $owner_key IN (" . implode(",", $owners) . ") FOR UPDATE");
+	if ($db->errno !== 0) { throw new Exception($db->error); }
+	$locked mysqli_result = $found;
+	$stored hash<int,int> = [];
+	for ($i = 0; $i < $locked->num_rows; $i += 1) {
+		$pair = $locked->fetch_row();
+		$stored[(int)$pair[0]] = (int)$pair[1];
+	}
+	$seen hash<bool,int> = [];
+	$drop hash<int,int> = [];
+	$new vector<OwnedOneEdit> = [];
+	$updates hash<ScalarColumnUpdate,string> = [];
+	foreach ($by_owner as $owner => $edit)
+	{
+		foreach ($edit->members as $row)
+		{
+			$row->owner = $owner;
+			$id = $row->id;
+			if ($id === null) { $new[] = $row; continue; }
+			$member int = $id;
+			if (!hash_contains($stored, $member) || $stored[$member] !== $owner || hash_contains($seen, $member)) {
+				throw new Exception("Incorrect or repeated Id at " . $route->path . ".Id");
+			}
+			$seen[$member] = true;
+			collect_owned_updates($db, $route, $row, $member, $updates);
+		}
+		foreach ($edit->remove as $member) {
+			if (!hash_contains($stored, $member) || $stored[$member] !== $owner
+				|| hash_contains($seen, $member) || hash_contains($drop, $member)) {
+				throw new Exception("Incorrect or repeated Id at " . $route->path . ".Id");
+			}
+			$drop[$member] = $owner;
+		}
+	}
+	foreach ($stored as $member => $owner) {
+		if ($by_owner[$owner]->replace && !hash_contains($seen, $member)) { $drop[$member] = $owner; }
+	}
+	$pairs vector<string> = [];
+	foreach ($drop as $member => $owner) {
+		$pairs[] = "(" . (string)$owner . "," . (string)$member . ")";
+		if (count($pairs) === 500) { delete_locked_owned_rows($db, $route, $pairs); $pairs = []; }
+	}
+	$batch vector<OwnedOneEdit> = [];
+	foreach ($new as $row) {
+		$batch[] = $row;
+		if (count($batch) === 500) {
+			flush_owned_changes($statements, $route, $batch, $pairs, $updates);
+			$batch = [];
+			$pairs = [];
+			$updates = [];
+		}
+	}
+	flush_owned_changes($statements, $route, $batch, $pairs, $updates);
+}
+
+/** Schedule each nested collection after the collection that owns its parents. */
+class OwnedCollectionBatch
+{
+	public WriterOccurrence $route;
+	public vector<OwnedListEdit> $edits;
+
+	public function __construct(WriterOccurrence $route)
+	{
+		$this->route = $route;
+	}
+}
+
+/** Group pending collection edits by their prepared storage occurrence. */
+class OwnedCollectionWrites
+{
+	public hash<bool,string> $replace;
+	private hash<OwnedCollectionBatch,string> $paths;
+	private vector<OwnedCollectionBatch> $ordered;
+
+	/** Register the parent collection before collecting its descendants. */
+	public function add(WriterOccurrence $route, OwnedListEdit $edit): void
+	{
+		if (!hash_contains($this->paths, $route->path)) {
+			$batch = new OwnedCollectionBatch($route);
+			$this->paths[$route->path] = $batch;
+			$this->ordered[] = $batch;
+		}
+		$this->paths[$route->path]->edits[] = $edit;
+	}
+
+	/** Execute the collected occurrences in dependency order. */
+	public function save(SaveStatements $statements): void
+	{
+		foreach ($this->ordered as $path) {
+			$batch vector<OwnedListEdit> = [];
+			foreach ($path->edits as $edit) {
+				$batch[] = $edit;
+				if (count($batch) === 500) { save_owned_lists($statements, $path->route, $batch); $batch = []; }
+			}
+			if (count($batch) > 0) { save_owned_lists($statements, $path->route, $batch); }
+		}
+	}
 }
