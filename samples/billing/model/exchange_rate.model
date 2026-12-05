@@ -1,0 +1,17 @@
+{
+  "name": "ExchangeRate",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Source": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "BaseCurrency": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "QuoteCurrency": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "EffectiveDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "Rate": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "ProviderReference": {"type": "string"},
+    "RateType": {"type": "string"},
+    "PublishedDate": {"type": "date"},
+    "ValidUntil": {"type": "date"},
+    "BaseQuantity": {"type": "float"},
+    "InverseRate": {"type": "float"}
+  }
+}

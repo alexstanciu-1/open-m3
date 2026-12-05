@@ -1,0 +1,20 @@
+{
+  "name": "CommissionLine",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Position": {"type": "int", "required": true, "storage": {"notnull": true}},
+    "Invoice": {"type": "Invoice", "struct.weakref": true, "struct.target": "Invoices"},
+    "Customer": {"type": "Customer", "struct.weakref": true, "struct.target": "Customers"},
+    "Opportunity": {"type": "Opportunity", "struct.weakref": true, "struct.target": "Opportunities"},
+    "BasisCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "EligibleAmount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "CommissionRate": {"type": "float"},
+    "CommissionAmount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "SplitPercent": {"type": "float"},
+    "EarnedDate": {"type": "date"},
+    "ReleaseDate": {"type": "date"},
+    "ReversalReason": {"type": "string"},
+    "OriginalLineReference": {"type": "string"},
+    "ProductGroup": {"type": "string"}
+  }
+}

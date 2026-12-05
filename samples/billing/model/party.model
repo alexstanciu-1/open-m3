@@ -1,0 +1,15 @@
+{
+  "name": "Party",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "DisplayName": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "LegalName": {"type": "string"},
+    "Status": {"type": "string"},
+    "CountryCode": {"type": "string"},
+    "BillingAddress": {"type": "Address", "struct.sub": true},
+    "DeliveryAddresses": {"type": "NamedAddress", "type.list": true, "struct.sub": true},
+    "Registrations": {"type": "Registration", "type.list": true, "struct.sub": true},
+    "Endpoints": {"type": "Endpoint", "type.list": true, "struct.sub": true},
+    "Parent": {"type": "Party", "struct.weakref": true, "struct.target": "Parties"}
+  }
+}

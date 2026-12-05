@@ -1,0 +1,19 @@
+{
+  "name": "DispatchAttempt",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "AttemptNo": {"type": "int", "required": true, "storage": {"notnull": true}},
+    "SentDate": {"type": "date"},
+    "ResultCode": {"type": "string"},
+    "ProviderMessageId": {"type": "string"},
+    "Receipt": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
+    "ErrorMessage": {"type": "string"},
+    "Protocol": {"type": "string"},
+    "RemoteStatus": {"type": "string"},
+    "RetryAfterDate": {"type": "date"},
+    "ResponseFile": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
+    "RequestReference": {"type": "string"},
+    "ReceiptDate": {"type": "date"},
+    "FailureCategory": {"type": "string"}
+  }
+}

@@ -1,0 +1,7 @@
+{
+  name: "AddressNote",
+  namespace: "Omi\\OpenM3\\InvoiceProject",
+  properties: {
+    Text: { type: "string", required: true }
+  }
+}

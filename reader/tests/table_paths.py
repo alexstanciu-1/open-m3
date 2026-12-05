@@ -29,6 +29,8 @@ with tempfile.TemporaryDirectory() as directory:
     invoice = run(sorted(invoice_models.glob("*.json")), r"Omi\OpenM3\InvoiceProject", work)
     assert invoice == {"App": "$App", "App.Customers": "Customers", "App.Invoices": "Invoices",
                        "App.Customers.Address": "Customers_Address", "App.Invoices.Address": "Invoices_Address",
+                       "App.Customers.Address.Notes": "Customers_Address_Notes",
+                       "App.Invoices.Address.Notes": "Invoices_Address_Notes",
                        "App.Invoices.Items": "Invoices_Items", "App.Invoices.DeliveryNote": "Invoices_DeliveryNote",
                        "App.Invoices.Recipients": "Invoices_Recipients"}
 

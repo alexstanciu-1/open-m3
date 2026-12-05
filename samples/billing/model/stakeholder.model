@@ -1,0 +1,15 @@
+{
+  "name": "Stakeholder",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Contact": {"type": "Contact", "struct.weakref": true, "struct.target": "Contacts", "required": true, "storage": {"notnull": true}},
+    "Role": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Influence": {"type": "string"},
+    "DecisionRole": {"type": "string"},
+    "Priority": {"type": "int"},
+    "PositionTitle": {"type": "string"},
+    "Preference": {"type": "string"},
+    "LastEngagedDate": {"type": "date"},
+    "NextEngagementDate": {"type": "date"}
+  }
+}

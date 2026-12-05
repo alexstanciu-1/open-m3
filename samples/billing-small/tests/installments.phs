@@ -1,0 +1,44 @@
+namespace OpenM3\Billing {
+	/** Split one invoice across leap day and age the remaining installments after a partial payment. */
+	function check_installments(): void
+	{
+		$seller Party = {DisplayName: "Seller"};
+		$buyer Party = {DisplayName: "Customer"};
+		$account Customer = {Seller: $seller, Party: $buyer, AccountCode: "1", DisplayName: "Buyer", State: "active", Currency: "EUR"};
+		$invoice Invoice = {
+			Seller: $seller, Customer: $account, Number: "S1", Kind: "invoice", IssueDate: "2024-02-01",
+			Currency: "EUR", Status: "open", AmountDueAtIssue: 100.0, OpenAmount: 100.0
+		};
+		$dates vector<string> = ["2024-02-29", "2024-03-31", "2024-04-30"];
+		$shares vector<int> = [3333, 3333, 3334];
+		schedule_installments($invoice, $dates, $shares, 2);
+		$cash Payment = {
+			Seller: $seller, Payer: $buyer, Amount: 20.0, UnappliedAmount: 20.0, Currency: "EUR",
+			ReceiptNumber: "C1", ReceivedDate: "2024-03-20", State: "received"
+		};
+		apply_receipt($cash, $invoice);
+		$documents vector<Invoice> = [$invoice];
+		$aging = age_account($account, "EUR", "2024-04-03", $documents);
+		if ($aging->days31To60 !== 1333 || $aging->days1To30 !== 3333 || $aging->currentCents !== 3334
+			|| $invoice->Installments[0]->Amount !== 33.33 || $invoice->DueDate !== "2024-04-30") {
+			throw new Exception("Incorrect installment rounding, grace or payment aging");
+		}
+		$early Invoice = {
+			Seller: $seller, Customer: $account, Number: "S2", Kind: "invoice", IssueDate: "2024-02-28",
+			Currency: "EUR", Status: "open", AmountDueAtIssue: 125.0, OpenAmount: 125.0
+		};
+		$details = new IssuedDetail();
+		$terms SettlementDiscount = {DaysFromIssue: 2, DiscountPercent: 2.0, ExcludedTaxAmount: 25.0, Currency: "EUR"};
+		$details->set_SettlementDiscounts([$terms]);
+		$early->set_Issued($details);
+		$timely Payment = {
+			Seller: $seller, Payer: $buyer, Amount: 130.0, UnappliedAmount: 130.0, Currency: "EUR",
+			ReceiptNumber: "C2", ReceivedDate: "2024-03-01", State: "received"
+		};
+		apply_early_receipt($timely, $early);
+		if ($early->Status !== "paid" || $timely->Allocations[0]->CashDiscountAmount !== 2.0
+			|| $timely->Allocations[0]->Amount !== 123.0 || receipt_cash_balance($timely) !== 700) {
+			throw new Exception("Incorrect closing cash, discount or excess at leap-day deadline");
+		}
+	}
+}

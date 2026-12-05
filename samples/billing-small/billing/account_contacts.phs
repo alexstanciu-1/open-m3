@@ -1,0 +1,99 @@
+namespace OpenM3\Billing {
+	/** Attach an existing address-book contact for one role over a defined period. */
+	function assign_account_contact(Customer $account, Contact $contact, string $role, string $from,
+		nullable<string> $until, string $invoiceRole, string $statementRole, int $priority): AccountContact
+	{
+		if ($role === "" || $priority < 0 || ($until !== null && $until < $from)
+			|| !effective_on($from, $contact->ActiveFrom, $contact->ActiveTo)
+			|| ($until !== null && $contact->ActiveTo !== null && $until > $contact->ActiveTo)) {
+			throw new Exception("Invalid account contact appointment");
+		}
+		foreach ($account->Contacts as $existing)
+		{
+			if ($existing->Contact !== $contact || $existing->Role !== $role
+				|| ($until !== null && $existing->EffectiveFrom !== null && $until < $existing->EffectiveFrom)
+				|| ($existing->EffectiveTo !== null && $existing->EffectiveTo < $from)) {
+				continue;
+			}
+			if ($existing->EffectiveFrom === $from && $existing->EffectiveTo === $until
+				&& $existing->InvoiceDeliveryRole === $invoiceRole && $existing->StatementDeliveryRole === $statementRole
+				&& $existing->EscalationPriority === $priority) {
+				return $existing;
+			}
+			throw new Exception("Overlapping appointments for the same contact role");
+		}
+		$link AccountContact = {
+			Contact: $contact, Role: $role, EffectiveFrom: $from, EffectiveTo: $until,
+			InvoiceDeliveryRole: $invoiceRole, StatementDeliveryRole: $statementRole, EscalationPriority: $priority
+		};
+		$account->Contacts[] = $link;
+		return $link;
+	}
+
+	/** Choose a live account contact for a named document, preferring the lowest escalation priority. */
+	function billing_contact(Customer $account, string $kind, string $date): Contact
+	{
+		if ($kind !== "invoice" && $kind !== "statement" && $kind !== "credit_note") {
+			throw new Exception("Unknown billing correspondence");
+		}
+		$selected nullable<Contact> = null;
+		$rank = 0;
+		$ambiguous = false;
+		$preferences = $account->Preferences;
+		foreach ($account->Contacts as $link)
+		{
+			$person = $link->Contact;
+			if (!effective_on($date, $link->EffectiveFrom, $link->EffectiveTo)
+				|| !effective_on($date, $person->ActiveFrom, $person->ActiveTo) || ($person->Email ?? "") === "") {
+				continue;
+			}
+			$delivery = $kind === "statement" ? $link->StatementDeliveryRole : $link->InvoiceDeliveryRole;
+			if ($delivery !== "recipient") {
+				continue;
+			}
+			if ($preferences !== null && $preferences->Recipient === $person) {
+				return $person;
+			}
+			$priority = $link->EscalationPriority ?? 100;
+			if ($selected === null || $priority < $rank) {
+				$selected = $person;
+				$rank = $priority;
+				$ambiguous = false;
+			}
+			else if ($priority === $rank && $selected !== $person) {
+				$ambiguous = true;
+			}
+		}
+		if ($selected === null || $ambiguous) {
+			throw new Exception("No unambiguous active billing contact");
+		}
+		return $selected;
+	}
+
+	/** Resolve a document-specific shared mailbox or the responsible account contact. */
+	function delivery_mailbox(Customer $account, string $kind, string $date): string
+	{
+		$preferences = $account->Preferences;
+		if ($kind !== "invoice" && $kind !== "credit_note" && $kind !== "statement") {
+			throw new Exception("Unknown document delivery mailbox");
+		}
+		if ($preferences !== null)
+		{
+			if (($preferences->Channel ?? "email") !== "email") {
+				throw new Exception("Customer requires another document delivery channel");
+			}
+			$mailbox = $preferences->InvoiceMailbox ?? "";
+			if ($kind === "statement") {
+				$mailbox = $preferences->StatementMailbox ?? "";
+			}
+			else if ($kind === "credit_note") {
+				$mailbox = $preferences->CreditNoteMailbox ?? "";
+			}
+			if ($mailbox !== "") {
+				return $mailbox;
+			}
+		}
+		$contact = billing_contact($account, $kind, $date);
+		return $contact->Email ?? "";
+	}
+}

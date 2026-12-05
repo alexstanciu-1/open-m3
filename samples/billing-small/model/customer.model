@@ -1,0 +1,20 @@
+{
+  "name": "Customer",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Seller": {"type": "Party", "struct.weakref": true, "struct.target": "Parties", "required": true, "storage": {"notnull": true}},
+    "Party": {"type": "Party", "struct.weakref": true, "struct.target": "Parties", "required": true, "storage": {"notnull": true}},
+    "AccountCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "DisplayName": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "State": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Currency": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "OpenedDate": {"type": "date"},
+    "Owner": {"type": "SalesPerson", "struct.weakref": true, "struct.target": "SalesPeople"},
+    "Credit": {"type": "CreditTerms", "struct.sub": true},
+    "Preferences": {"type": "BillingPreference", "struct.sub": true},
+    "Contacts": {"type": "AccountContact", "type.list": true, "struct.sub": true},
+    "Sites": {"type": "CustomerSite", "type.list": true, "struct.sub": true},
+    "TaxCertificates": {"type": "TaxCertificate", "type.list": true, "struct.sub": true},
+    "Onboarding": {"type": "AccountOnboarding", "struct.sub": true}
+  }
+}

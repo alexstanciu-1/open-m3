@@ -1,0 +1,8 @@
+{
+  "name": "ItemAttribute",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Name": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Value": {"type": "string", "required": true, "storage": {"notnull": true}}
+  }
+}

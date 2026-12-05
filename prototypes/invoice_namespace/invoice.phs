@@ -1,0 +1,6 @@
+namespace Omi\OpenM3\InvoiceProject {
+	use OpenM3\Model\StoredRecord;
+
+	/** Record in a namespace that repeats the imported namespace's first component. */
+	data class Invoice implements StoredRecord {}
+}

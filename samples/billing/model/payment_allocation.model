@@ -1,0 +1,18 @@
+{
+  "name": "PaymentAllocation",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Invoice": {"type": "Invoice", "struct.weakref": true, "struct.target": "Invoices", "required": true, "storage": {"notnull": true}},
+    "AppliedDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "Amount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "InvoiceCurrencyAmount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "ExchangeRate": {"type": "float"},
+    "InvoiceCurrency": {"type": "string"},
+    "SettlementCurrency": {"type": "string"},
+    "CashDiscountAmount": {"type": "float"},
+    "WithholdingAmount": {"type": "float"},
+    "WriteOffAmount": {"type": "float"},
+    "AllocationSequence": {"type": "int"},
+    "JournalReference": {"type": "string"}
+  }
+}

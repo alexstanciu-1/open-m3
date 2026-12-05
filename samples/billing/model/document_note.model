@@ -1,0 +1,15 @@
+{
+  "name": "DocumentNote",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Subject": {"type": "string"},
+    "Text": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "ContinuationFile": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
+    "Language": {"type": "string"},
+    "AudienceCode": {"type": "string"},
+    "AuthorName": {"type": "string"},
+    "RecordedDate": {"type": "date"},
+    "SequenceNo": {"type": "int"},
+    "Classification": {"type": "string"}
+  }
+}

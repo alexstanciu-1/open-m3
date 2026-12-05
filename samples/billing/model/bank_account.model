@@ -1,0 +1,22 @@
+{
+  "name": "BankAccount",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Holder": {"type": "Party", "struct.weakref": true, "struct.target": "Parties", "required": true, "storage": {"notnull": true}},
+    "Alias": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Currency": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Iban": {"type": "string"},
+    "Bic": {"type": "string"},
+    "RoutingCode": {"type": "string"},
+    "AccountNumber": {"type": "string"},
+    "HolderName": {"type": "string"},
+    "CountryCode": {"type": "string"},
+    "BankName": {"type": "string"},
+    "BranchName": {"type": "string"},
+    "BranchCode": {"type": "string"},
+    "ClearingSystem": {"type": "string"},
+    "SwiftIntermediary": {"type": "string"},
+    "ValidFrom": {"type": "date"},
+    "ClosedDate": {"type": "date"}
+  }
+}

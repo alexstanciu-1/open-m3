@@ -1,0 +1,159 @@
+namespace OpenM3\Billing {
+	/** Identify a single contract deliverable by its agreed milestone code. */
+	function contract_milestone(Contract $contract, string $code): Milestone
+	{
+		$selected nullable<Milestone> = null;
+		foreach ($contract->Milestones as $stage)
+		{
+			if ($stage->Code !== $code) {
+				continue;
+			}
+			if ($selected !== null) {
+				throw new Exception("Duplicate contract milestone code");
+			}
+			$selected = $stage;
+		}
+		if ($selected === null || $code === "") {
+			throw new Exception("Unknown contract milestone");
+		}
+		return $selected;
+	}
+
+	/** Record an inspection against a deliverable and move it to rework or buyer acceptance. */
+	function inspect_milestone(Contract $contract, string $code, MilestoneAcceptance $inspection): void
+	{
+		$stage = contract_milestone($contract, $code);
+		$decision = $inspection->DecisionCode;
+		$reference = $inspection->ExternalRef ?? "";
+		$reviewer = $inspection->AcceptedBy;
+		if ($reference === "" || $reviewer === null || ($decision !== "accept" && $decision !== "rework")
+			|| ($inspection->InspectionDate !== null && $inspection->InspectionDate > $inspection->AcceptanceDate)
+			|| !effective_on($inspection->AcceptanceDate, $stage->ScheduledFrom, $contract->EndDate)
+			|| $inspection->AcceptanceDate < ($contract->EffectiveFrom ?? $inspection->AcceptanceDate)
+			|| !effective_on($inspection->AcceptanceDate, $reviewer->ActiveFrom, $reviewer->ActiveTo)
+			|| ($decision === "rework" && ($inspection->ExceptionReason ?? "") === "")) {
+			throw new Exception("Invalid milestone inspection decision");
+		}
+		foreach ($stage->Acceptances as $prior)
+		{
+			if ($prior->ExternalRef === $reference) {
+				if ($prior->DecisionCode !== $decision || $prior->AcceptanceDate !== $inspection->AcceptanceDate
+					|| $prior->AcceptedBy !== $reviewer || $prior->Evidence !== $inspection->Evidence) {
+					throw new Exception("Conflicting inspection reference");
+				}
+				return;
+			}
+			if ($prior->AcceptanceDate > $inspection->AcceptanceDate) {
+				throw new Exception("Milestone decision precedes a recorded inspection");
+			}
+		}
+		if ($stage->Status !== "scheduled" && $stage->Status !== "in_progress" && $stage->Status !== "rework") {
+			throw new Exception("Deliverable has already reached its final decision");
+		}
+		$appointed = false;
+		foreach ($contract->Customer->Contacts as $link) {
+			if ($link->Contact === $reviewer && $link->Role === "service_approver"
+				&& effective_on($inspection->AcceptanceDate, $link->EffectiveFrom, $link->EffectiveTo)) {
+				$appointed = true;
+			}
+		}
+		if (!$appointed) {
+			throw new Exception("Reviewer cannot accept this customer's deliverable");
+		}
+		$record MilestoneAcceptance = {
+			AcceptanceDate: $inspection->AcceptanceDate, AcceptedBy: $reviewer, Evidence: $inspection->Evidence,
+			AcceptedQuantity: $inspection->AcceptedQuantity, ExternalRef: $reference, InspectionDate: $inspection->InspectionDate,
+			RejectedQuantity: $inspection->RejectedQuantity, UnitCode: $inspection->UnitCode, ReviewerRole: $inspection->ReviewerRole,
+			DecisionCode: $decision, ExceptionReason: $inspection->ExceptionReason, FollowUpDate: $inspection->FollowUpDate
+		};
+		$stage->Acceptances[] = $record;
+		if ($decision === "accept") {
+			$stage->set_Status("accepted");
+			$stage->set_CompletedDate($inspection->AcceptanceDate);
+		}
+		else {
+			$stage->set_Status("rework");
+		}
+	}
+
+	/** Find a prior milestone posting from its explicit contract and commercial reference. */
+	function milestone_posting(Contract $contract, string $code, string $kind, vector<Invoice> $history): nullable<Invoice>
+	{
+		$found nullable<Invoice> = null;
+		foreach ($history as $invoice)
+		{
+			if ($invoice->Contract !== $contract || $invoice->Issued === null || $invoice->Kind !== "invoice") {
+				continue;
+			}
+			foreach ($invoice->Issued->References as $reference)
+			{
+				if ($reference->Kind !== $kind || $reference->Number !== $contract->Number || $reference->LineReference !== $code) {
+					continue;
+				}
+				if ($found !== null) {
+					throw new Exception("Duplicate milestone posting in billing history");
+				}
+				$found = $invoice;
+			}
+		}
+		return $found;
+	}
+
+	/** Bill the accepted amount less retainage, or release the residual against the original posting. */
+	function invoice_milestone(Contract $contract, string $code, bool $release, string $releaseReference,
+		string $number, string $date, string $category, float $rate, vector<Invoice> $history): Invoice
+	{
+		$stage = contract_milestone($contract, $code);
+		$value = $stage->ExpectedAmount ?? 0.0;
+		$percent = $stage->HoldbackPercent ?? 0.0;
+		if ($stage->Status !== "accepted" || $stage->CompletedDate === null || $date < $stage->CompletedDate
+			|| count($stage->Acceptances) === 0 || ($stage->InvoiceTrigger ?? "acceptance") !== "acceptance" || $number === "" || $value <= 0.0
+			|| $percent < 0.0 || $percent >= 100.0 || $rate < 0.0 || $category === "") {
+			throw new Exception("Milestone cannot be billed at these terms");
+		}
+		$kind = $release ? "retention_release" : "milestone";
+		$existing = milestone_posting($contract, $code, $kind, $history);
+		if ($existing !== null)
+		{
+			if ($existing->Number !== $number || $existing->IssueDate !== $date
+				|| ($release && $existing->Issued->BuyerReference !== $releaseReference)) {
+				throw new Exception("Milestone amount already invoiced");
+			}
+			return $existing;
+		}
+		$held = cents($value * $percent / 100.0);
+		$amount = cents($value) - $held;
+		if ($release)
+		{
+			$progress = milestone_posting($contract, $code, "milestone", $history);
+			if ($progress === null || $progress->IssueDate > $date || $releaseReference === "" || count($progress->Lines) !== 1
+				|| $progress->Currency !== $contract->Currency || $progress->NetAmount !== $amount / 100.0 || $held === 0) {
+				throw new Exception("Release requires the matching progress invoice and buyer release reference");
+			}
+			$amount = $held;
+		}
+		$detail LineDetail = {ProjectReference: $stage->ProjectCode, ContractLineReference: $code, ServiceTo: $stage->CompletedDate};
+		$last = $stage->Acceptances[count($stage->Acceptances) - 1];
+		$evidence DeliveryEvidence = {ReceiptNumber: $last->ExternalRef, DeliveryDate: $stage->CompletedDate, File: $last->Evidence};
+		$detail->Evidence[] = $evidence;
+		$line InvoiceLine = {
+			Position: 1, ItemName: $stage->Description, ItemCode: $stage->DeliverableCode, UnitCode: "EA",
+			Quantity: 1.0, BaseQuantity: 1.0, UnitPrice: $amount / 100.0, NetAmount: $amount / 100.0,
+			TaxCategory: $category, TaxRate: $rate, Detail: $detail
+		};
+		$reference CommercialReference = {
+			Kind: $kind, Number: $contract->Number, LineReference: $code, ContractRevision: (string)$contract->Revision
+		};
+		$issued IssuedDetail = {BuyerReference: $release ? $releaseReference : ($last->ExternalRef ?? "")};
+		$issued->References[] = $reference;
+		$invoice Invoice = {
+			Number: $number, IssueDate: $date, Status: "open", Kind: "invoice", Seller: $contract->Seller,
+			Customer: $contract->Customer, BuyerName: $contract->Customer->DisplayName, Contract: $contract,
+			Currency: $contract->Currency, Issued: $issued
+		};
+		$invoice->Lines[] = $line;
+		total_invoice($invoice);
+		freeze_invoice_parties($invoice);
+		return $invoice;
+	}
+}

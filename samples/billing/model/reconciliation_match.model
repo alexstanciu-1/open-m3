@@ -1,0 +1,21 @@
+{
+  "name": "ReconciliationMatch",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Statement": {"type": "BankStatement", "struct.weakref": true, "struct.target": "Statements", "required": true, "storage": {"notnull": true}},
+    "EntryPosition": {"type": "int", "required": true, "storage": {"notnull": true}},
+    "Payment": {"type": "Payment", "struct.weakref": true, "struct.target": "Payments"},
+    "Refund": {"type": "Refund", "struct.weakref": true, "struct.target": "Refunds"},
+    "MatchedAmount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "Method": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "MatchedDate": {"type": "date"},
+    "ConfirmedBy": {"type": "string"},
+    "Currency": {"type": "string"},
+    "DifferenceAmount": {"type": "float"},
+    "ToleranceAmount": {"type": "float"},
+    "RuleCode": {"type": "string"},
+    "ConfidencePercent": {"type": "float"},
+    "ConfirmedDate": {"type": "date"},
+    "ReversalDate": {"type": "date"}
+  }
+}

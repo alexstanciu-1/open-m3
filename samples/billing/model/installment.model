@@ -1,0 +1,16 @@
+{
+  "name": "Installment",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "DueDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "Amount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "SequenceNo": {"type": "int", "required": true, "storage": {"notnull": true}},
+    "PercentOfDocument": {"type": "float"},
+    "Currency": {"type": "string"},
+    "PaymentMethod": {"type": "string"},
+    "CollectionReference": {"type": "string"},
+    "DiscountDueDate": {"type": "date"},
+    "DiscountAmount": {"type": "float"},
+    "GraceDays": {"type": "int"}
+  }
+}

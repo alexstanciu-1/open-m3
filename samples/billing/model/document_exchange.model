@@ -1,0 +1,16 @@
+{
+  "name": "DocumentExchange",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "TaxCurrency": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Rate": {"type": "float"},
+    "RateDate": {"type": "date"},
+    "AccountingTaxAmount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "SourceCurrency": {"type": "string"},
+    "RateSource": {"type": "string"},
+    "RateType": {"type": "string"},
+    "UnitMultiplier": {"type": "float"},
+    "CalculationDirection": {"type": "string"},
+    "RoundingDifference": {"type": "float"}
+  }
+}

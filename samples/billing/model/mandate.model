@@ -1,0 +1,22 @@
+{
+  "name": "Mandate",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Debtor": {"type": "Party", "struct.weakref": true, "struct.target": "Parties", "required": true, "storage": {"notnull": true}},
+    "Creditor": {"type": "Party", "struct.weakref": true, "struct.target": "Parties", "required": true, "storage": {"notnull": true}},
+    "Reference": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Scheme": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "SignedDate": {"type": "date"},
+    "ExpiryDate": {"type": "date"},
+    "Status": {"type": "string"},
+    "SignedCopy": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
+    "SequenceType": {"type": "string"},
+    "LocalInstrument": {"type": "string"},
+    "CreditorIdentifier": {"type": "string"},
+    "DebtorAccount": {"type": "BankAccount", "struct.weakref": true, "struct.target": "BankAccounts"},
+    "AmendmentDate": {"type": "date"},
+    "OriginalReference": {"type": "string"},
+    "CancellationDate": {"type": "date"},
+    "CancellationReason": {"type": "string"}
+  }
+}

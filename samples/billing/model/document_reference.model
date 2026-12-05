@@ -1,0 +1,18 @@
+{
+  "name": "DocumentReference",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "DocumentNumber": {"type": "string"},
+    "Purpose": {"type": "string"},
+    "MimeType": {"type": "string"},
+    "File": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
+    "ExternalUri": {"type": "string"},
+    "IssuerName": {"type": "string"},
+    "IssueDate": {"type": "date"},
+    "ExpiryDate": {"type": "date"},
+    "VersionNumber": {"type": "string"},
+    "Language": {"type": "string"},
+    "VerificationCode": {"type": "string"},
+    "Description": {"type": "string"}
+  }
+}

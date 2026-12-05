@@ -1,0 +1,20 @@
+{
+  "name": "ShipmentLine",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Position": {"type": "int", "required": true, "storage": {"notnull": true}},
+    "OrderLineNumber": {"type": "int"},
+    "Product": {"type": "Product", "struct.weakref": true, "struct.target": "Products"},
+    "ShippedQuantity": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "OrderedQuantity": {"type": "float"},
+    "OutstandingQuantity": {"type": "float"},
+    "RejectedQuantity": {"type": "float"},
+    "UnitCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "LotNumber": {"type": "string"},
+    "SerialNumber": {"type": "string"},
+    "CountryOfOrigin": {"type": "string"},
+    "ExpiryDate": {"type": "date"},
+    "ReturnablePackagingCode": {"type": "string"},
+    "ConditionCode": {"type": "string"}
+  }
+}

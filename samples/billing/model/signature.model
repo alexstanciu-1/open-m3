@@ -1,0 +1,19 @@
+{
+  "name": "Signature",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "SignerName": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "SignerRole": {"type": "string"},
+    "SignedDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "Method": {"type": "string"},
+    "CertificateFingerprint": {"type": "string"},
+    "SignedCopy": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
+    "SignerEmail": {"type": "string"},
+    "SignerCompany": {"type": "string"},
+    "IdentityScheme": {"type": "string"},
+    "CertificateIssuer": {"type": "string"},
+    "CertificateSerial": {"type": "string"},
+    "EvidenceEnvelope": {"type": "string"},
+    "SignedTimeZone": {"type": "string"}
+  }
+}

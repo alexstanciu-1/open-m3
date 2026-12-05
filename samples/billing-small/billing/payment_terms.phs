@@ -1,0 +1,66 @@
+namespace OpenM3\Billing {
+	/** Determine the discount authorized by one dated, currency-specific early payment offer. */
+	function terms_discount(Invoice $invoice, SettlementDiscount $terms, Payment $receipt): int
+	{
+		if (($terms->Currency ?? $invoice->Currency) !== $invoice->Currency
+			|| ($terms->PaymentMeansCode !== null && $terms->PaymentMeansCode !== $receipt->MethodCode)) {
+			return 0;
+		}
+		$received = billing_day($receipt->ReceivedDate);
+		$elapsed = $received - billing_day($invoice->IssueDate);
+		$days = $terms->DaysFromIssue;
+		$cutoff = $terms->CutoffDate;
+		if (($cutoff === null && $days === null) || ($days !== null && $days < 0)) {
+			throw new Exception("Discount terms require a valid payment deadline");
+		}
+		if ($elapsed < 0 || ($days !== null && $elapsed > $days) || ($cutoff !== null && $received > billing_day($cutoff))) {
+			return 0;
+		}
+		$excluded = $terms->ExcludedTaxAmount ?? 0.0;
+		$basis = $terms->EligibleAmount ?? $invoice->AmountDueAtIssue;
+		if ($excluded < 0.0 || $excluded > $basis || $basis > $invoice->AmountDueAtIssue) {
+			throw new Exception("Invalid early payment discount basis");
+		}
+		$eligible = cents($basis - $excluded);
+		$percent = $terms->DiscountPercent;
+		$fixed = $terms->DiscountAmount;
+		if (($percent === null && $fixed === null) || ($percent !== null && ($percent <= 0.0 || $percent >= 100.0))
+			|| ($fixed !== null && $fixed <= 0.0)) {
+			throw new Exception("Discount terms need a positive fixed or percentage discount");
+		}
+		$value = cents(($eligible / 100.0) * ($percent ?? 0.0) / 100.0);
+		if ($fixed !== null) {
+			if ($percent !== null && cents($fixed) !== $value) {
+				throw new Exception("Fixed discount differs from the stated percentage");
+			}
+			$value = cents($fixed);
+		}
+		if ($value > $eligible) {
+			throw new Exception("Discount exceeds its eligible amount");
+		}
+		return $value;
+	}
+
+	/** Choose the best available full-settlement discount on an unpaid same-currency invoice. */
+	function apply_early_receipt(Payment $receipt, Invoice $invoice): void
+	{
+		if ($receipt->Currency !== $invoice->Currency) {
+			throw new Exception("Early payment terms require invoice currency");
+		}
+		$best = 0;
+		$issued = $invoice->Issued;
+		$open = cents($invoice->OpenAmount);
+		if ($issued !== null && $open > 0 && $open === cents($invoice->AmountDueAtIssue))
+		{
+			$available = receipt_cash_balance($receipt);
+			foreach ($issued->SettlementDiscounts as $terms)
+			{
+				$discount = terms_discount($invoice, $terms, $receipt);
+				if ($discount < $open && $discount > $best && $available >= $open - $discount) {
+					$best = $discount;
+				}
+			}
+		}
+		allocate_receipt($receipt, $invoice, 1.0, $best);
+	}
+}

@@ -1,0 +1,20 @@
+{
+  "name": "Amendment",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Revision": {"type": "int", "required": true, "storage": {"notnull": true}},
+    "EffectiveDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "SignedDate": {"type": "date"},
+    "Reason": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Copy": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
+    "RateChanges": {"type": "RateChange", "type.list": true, "struct.sub": true},
+    "AmendmentNumber": {"type": "string"},
+    "PreviousRevision": {"type": "int"},
+    "ChangeCategory": {"type": "string"},
+    "CustomerReference": {"type": "string"},
+    "RequestedBy": {"type": "Contact", "struct.weakref": true, "struct.target": "Contacts"},
+    "ApprovedBy": {"type": "SalesPerson", "struct.weakref": true, "struct.target": "SalesPeople"},
+    "NoticeDate": {"type": "date"},
+    "ExpiryDate": {"type": "date"}
+  }
+}

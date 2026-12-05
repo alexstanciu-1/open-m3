@@ -1,0 +1,22 @@
+{
+  "name": "SalesOrderLine",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Position": {"type": "int", "required": true, "storage": {"notnull": true}},
+    "Product": {"type": "Product", "struct.weakref": true, "struct.target": "Products"},
+    "BuyerItemCode": {"type": "string"},
+    "Description": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Quantity": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "UnitCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "UnitPrice": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "BaseQuantity": {"type": "float"},
+    "DiscountAmount": {"type": "float"},
+    "TaxCategory": {"type": "string"},
+    "TaxRate": {"type": "float"},
+    "NetAmount": {"type": "float"},
+    "RequestedDate": {"type": "date"},
+    "ConfirmedDate": {"type": "date"},
+    "QuotedLineNumber": {"type": "int"},
+    "CostCentre": {"type": "string"}
+  }
+}

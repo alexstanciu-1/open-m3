@@ -1,0 +1,29 @@
+namespace OpenM3\Billing {
+	/** Compare a verified exempt supply with the same supply after certificate revocation. */
+	function check_product_tax(Quote $quote, PriceList $list, Product $product): void
+	{
+		$account = $quote->Customer;
+		$site CustomerSite = {SiteCode: "SHOP", Name: "Workshop", Role: "delivery", TaxJurisdiction: "LOCAL"};
+		$account->Sites[] = $site;
+		$policy TaxPolicy = {Code: "goods", Category: "S", Jurisdiction: "LOCAL"};
+		$rate TaxRate = {EffectiveFrom: "2026-01-01", Percent: 20.0, ReportingBox: "goods"};
+		$rule TaxExemption = {
+			ReasonCode: "resale", Description: "Authorized reseller", CustomerCategory: "reseller", CertificateRequiredCode: "trade"
+		};
+		$policy->set_Rates([$rate]);
+		$policy->set_Exemptions([$rule]);
+		$product->set_DefaultTax($policy);
+		$cert TaxCertificate = {
+			CountryCode: "LOCAL", Category: "trade", CertificateNumber: "T01", VerificationDate: "2026-11-01",
+			RevokedDate: "2026-12-02"
+		};
+		$account->TaxCertificates[] = $cert;
+		$policies vector<TaxPolicy> = [$policy];
+		$line = site_catalogue_offer($quote, $list, $product, 1, 10.0, "EA", 80.0, "SHOP", "reseller", $policies);
+		$decision = resolve_product_tax($product, $account, "reseller", "LOCAL", "2026-12-02", $policies);
+		if ($line->TaxRate !== 0.0 || $line->TaxCategory !== "E" || $decision->Rate !== 20.0
+			|| $decision->ReportingCategory !== "goods" || $decision->ExemptionCode !== null) {
+			throw new Exception("Tax evidence was applied beyond its revocation date");
+		}
+	}
+}

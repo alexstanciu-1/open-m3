@@ -1,0 +1,20 @@
+{
+  "name": "PurchaseLimit",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Position": {"type": "int", "required": true, "storage": {"notnull": true}},
+    "BuyerLineReference": {"type": "string"},
+    "Product": {"type": "Product", "struct.weakref": true, "struct.target": "Products"},
+    "CategoryCode": {"type": "string"},
+    "Description": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "MaximumQuantity": {"type": "float"},
+    "UnitCode": {"type": "string"},
+    "MaximumNetAmount": {"type": "float"},
+    "UnitPriceCap": {"type": "float"},
+    "DeliveryFrom": {"type": "date"},
+    "DeliveryUntil": {"type": "date"},
+    "ChargeAccount": {"type": "string"},
+    "ProjectCode": {"type": "string"},
+    "Approver": {"type": "Contact", "struct.weakref": true, "struct.target": "Contacts"}
+  }
+}

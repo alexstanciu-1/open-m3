@@ -1,0 +1,19 @@
+{
+  "name": "CustomerSite",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "SiteCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Name": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Role": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Address": {"type": "Address", "struct.sub": true},
+    "Contact": {"type": "Contact", "struct.weakref": true, "struct.target": "Contacts"},
+    "TimeZone": {"type": "string"},
+    "DeliveryWindowFrom": {"type": "string"},
+    "DeliveryWindowTo": {"type": "string"},
+    "TaxJurisdiction": {"type": "string"},
+    "BuyerLocationNumber": {"type": "string"},
+    "AccessInstructions": {"type": "string"},
+    "OpenedDate": {"type": "date"},
+    "ClosedDate": {"type": "date"}
+  }
+}

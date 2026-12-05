@@ -353,3 +353,29 @@ nullable identity. In `samples/invoice/write/generator/owned_projection.py::bind
 the emitted commit callback calls the setter separately in each branch.
 Retest the conditional argument with the native compiler and the rollback
 and retry case before simplifying the callback.
+
+### Billing purchase commitments and float-valued hashes
+
+At the billing-small compiler pin `c1f3c8010`, declaring
+`$units hash<float,int> = [];` fails with “Unavailable runtime specialization:
+hash<float,int>”. The intended operation is to accumulate fractional quantities
+by purchase-limit position. In `samples/billing-small/billing/purchasing.phs`,
+`authorize_purchase` stores units and net cents together in a
+`PurchaseCommitment` per position. Retest the scalar declaration on compiler
+upgrade. The grouped record remains useful when both balances are needed.
+
+### Billing party snapshot and coalescing optional names
+
+At `c1f3c8010`, passing `$company->LegalName ?? $party->LegalName` to
+`set_LegalName` when both operands are nullable strings produces “Coalescing
+fallback requires the exact payload type or a matching nullable<int>”.
+In `samples/billing-small/billing/issued_parties.phs`, `issue_party` initializes
+the snapshot from the party and overrides it only for a present registration
+name. After upgrading, retest the two-nullable-string expression with a
+nullable-string setter and restore direct coalescing when supported.
+
+The same float-valued hash limitation also occurs with string keys at
+`c1f3c8010` (`hash<float,string>`). In
+`samples/billing-small/billing/carrier_manifest.phs`, `receive_consignment`
+uses a `DeliveryRejection` per numeric position so the delivery quantity and
+condition travel together. Retest the scalar specialization on upgrade.

@@ -1,0 +1,23 @@
+{
+  "name": "CollectionCase",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Customer": {"type": "Customer", "struct.weakref": true, "struct.target": "Customers", "required": true, "storage": {"notnull": true}},
+    "Owner": {"type": "string"},
+    "OpenedDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "Status": {"type": "string"},
+    "NextActionDate": {"type": "date"},
+    "PromisedAmount": {"type": "float"},
+    "Currency": {"type": "string"},
+    "Invoices": {"type": "Invoice", "struct.weakref": true, "struct.target": "Invoices", "type.list": true},
+    "Actions": {"type": "CollectionAction", "type.list": true, "struct.sub": true},
+    "CaseNumber": {"type": "string"},
+    "Severity": {"type": "string"},
+    "OpeningBalance": {"type": "float"},
+    "DisputedBalance": {"type": "float"},
+    "LastContactDate": {"type": "date"},
+    "EscalationLevel": {"type": "int"},
+    "ClosedDate": {"type": "date"},
+    "ClosureReason": {"type": "string"}
+  }
+}

@@ -1,0 +1,153 @@
+namespace OpenM3\Billing {
+	/** Freeze the postal address printed on a commercial document. */
+	function issued_address(Address $source): Address
+	{
+		$copy Address = {
+			Street: $source->Street, AdditionalStreet: $source->AdditionalStreet, StreetNumber: $source->StreetNumber,
+			Building: $source->Building, City: $source->City, PostalCode: $source->PostalCode, Region: $source->Region,
+			CountryCode: $source->CountryCode, Apartment: $source->Apartment, Floor: $source->Floor, District: $source->District,
+			Municipality: $source->Municipality, CountrySubdivisionCode: $source->CountrySubdivisionCode,
+			PostOfficeBox: $source->PostOfficeBox, CareOf: $source->CareOf
+		};
+		return $copy;
+	}
+
+	/** Choose the registration for the document jurisdiction that was effective on the issue date. */
+	function issue_registration(Party $party, string $scheme, string $country, string $date): nullable<Registration>
+	{
+		$selected nullable<Registration> = null;
+		foreach ($party->Registrations as $entry)
+		{
+			if ($entry->Scheme !== $scheme || ($entry->CountryCode ?? $country) !== $country
+				|| !effective_on($date, $entry->ValidFrom, $entry->ValidUntil)) {
+				continue;
+			}
+			if ($selected !== null || $entry->Identifier === "") {
+				throw new Exception("Missing identifier or ambiguous party registration on issue date");
+			}
+			$selected = $entry;
+		}
+		return $selected;
+	}
+
+	/** Resolve a declared production routing endpoint for the requested network and document usage. */
+	function document_endpoint(Party $party, string $network, string $usage, string $date): Endpoint
+	{
+		$selected nullable<Endpoint> = null;
+		$ambiguous = false;
+		foreach ($party->Endpoints as $endpoint)
+		{
+			if ($endpoint->Network !== $network || ($endpoint->EnvironmentCode ?? "production") !== "production"
+				|| !effective_on($date, $endpoint->ValidFrom, $endpoint->ValidUntil)
+				|| ($endpoint->UsageCode !== null && $endpoint->UsageCode !== $usage)) {
+				continue;
+			}
+			if ($selected !== null && $selected->UsageCode === $usage && $endpoint->UsageCode === null) {
+				continue;
+			}
+			$ambiguous = $selected !== null && $selected->UsageCode === $endpoint->UsageCode;
+			$selected = $endpoint;
+		}
+		if ($selected === null || $ambiguous || $selected->Identifier === "" || $selected->Scheme === "") {
+			throw new Exception("No usable electronic document endpoint");
+		}
+		return $selected;
+	}
+
+	/** Capture the identity, address and registrations known on issue day. */
+	function issue_party(Party $party, string $date, string $country): PartySnapshot
+	{
+		$copy PartySnapshot = {
+			Name: $party->DisplayName, TradingName: $party->DisplayName, LegalName: $party->LegalName,
+			CountryOfTaxResidence: $party->CountryCode
+		};
+		if ($party->BillingAddress !== null) {
+			$copy->set_Address(issued_address($party->BillingAddress));
+		}
+		$company = issue_registration($party, "company", $country, $date);
+		if ($company !== null) {
+			$copy->set_RegistrationScheme($company->Scheme);
+			$copy->set_RegistrationNumber($company->Identifier);
+			if ($company->LegalName !== null) {
+				$copy->set_LegalName($company->LegalName);
+			}
+		}
+		$tax = issue_registration($party, "vat", $country, $date);
+		if ($tax !== null) {
+			$copy->set_TaxScheme($tax->Scheme);
+			$copy->set_TaxNumber($tax->Identifier);
+		}
+		return $copy;
+	}
+
+	/** Freeze billing parties at issuance and retain any payment or delivery terms already prepared. */
+	function freeze_invoice_parties(Invoice $invoice): void
+	{
+		$issued = $invoice->Issued;
+		if ($issued === null) {
+			$issued = new IssuedDetail();
+		}
+		if ($issued->Seller !== null || $issued->Buyer !== null) {
+			throw new Exception("Invoice parties already frozen");
+		}
+		$seller = issue_party($invoice->Seller, $invoice->IssueDate, $invoice->Seller->CountryCode ?? "");
+		$buyerParty = $invoice->Customer->Party;
+		$buyer = issue_party($buyerParty, $invoice->IssueDate, $buyerParty->CountryCode ?? "");
+		$buyer->set_BuyerAccountCode($invoice->Customer->AccountCode);
+		$preferences = $invoice->Customer->Preferences;
+		if ($preferences !== null && $preferences->Channel === "electronic")
+		{
+			$network = $preferences->DeliveryEndpointCode ?? "";
+			$endpoint = document_endpoint($buyerParty, $network, $invoice->Kind, $invoice->IssueDate);
+			$buyer->set_EndpointId($endpoint->Identifier);
+			$buyer->set_EndpointScheme($endpoint->Scheme);
+			$buyer->set_ElectronicAddressUsage($invoice->Kind);
+		}
+		if ($preferences !== null && $preferences->Channel === "email") {
+			$buyer->set_ContactEmail(delivery_mailbox($invoice->Customer, $invoice->Kind, $invoice->IssueDate));
+		}
+		$issued->set_Seller($seller);
+		$issued->set_Buyer($buyer);
+		$invoice->set_Issued($issued);
+	}
+
+	/** Translate issued tax into accounting currency and retain the category rounding difference. */
+	function freeze_tax_exchange(Invoice $invoice, string $currency, string $source, vector<ExchangeRate> $rates): void
+	{
+		$issued = $invoice->Issued;
+		if ($issued === null || $issued->Exchange !== null || $currency === $invoice->Currency
+			|| $currency === "" || count($invoice->TaxBreakdown) === 0) {
+			throw new Exception("Expected issued tax categories and a separate accounting currency");
+		}
+		$date = $issued->TaxPointDate ?? $invoice->IssueDate;
+		$rate = settlement_rate($rates, $source, "spot", $date, $invoice->Currency, $currency);
+		$cumulative = 0;
+		$converted = 0;
+		$independent = 0;
+		foreach ($invoice->TaxBreakdown as $group)
+		{
+			if ($group->TaxAmount < 0.0) {
+				throw new Exception("Unexpected negative issued tax");
+			}
+			$cumulative += cents($group->TaxAmount);
+			$independent += cents($group->TaxAmount * $rate);
+		}
+		if ($cumulative !== cents($invoice->TaxAmount)) {
+			throw new Exception("Tax breakdown does not reconcile to document tax");
+		}
+		$cumulative = 0;
+		foreach ($invoice->TaxBreakdown as $group) {
+			$cumulative += cents($group->TaxAmount);
+			$target = cents(($cumulative / 100.0) * $rate);
+			$group->set_AccountingTaxAmount(($target - $converted) / 100.0);
+			$group->set_AccountingCurrency($currency);
+			$converted = $target;
+		}
+		$exchange DocumentExchange = {
+			SourceCurrency: $invoice->Currency, TaxCurrency: $currency, RateDate: $date, Rate: $rate,
+			RateSource: $source, RateType: "spot", CalculationDirection: "multiply", UnitMultiplier: 1.0,
+			AccountingTaxAmount: $converted / 100.0, RoundingDifference: ($converted - $independent) / 100.0
+		};
+		$issued->set_Exchange($exchange);
+	}
+}

@@ -1,0 +1,61 @@
+namespace OpenM3\Billing {
+	/** Accumulate accepted metered consumption for one component across the supplied import runs. */
+	function settled_units(Subscription $service, SubscriptionComponent $component, string $from, string $until,
+		vector<UsageRun> $runs): float
+	{
+		if ($from > $until || $component->UsageMeterCode === null) {
+			throw new Exception("Invalid usage settlement interval or meter");
+		}
+		$total = 0.0;
+		$seen hash<UsageRecord,string> = [];
+		foreach ($runs as $run)
+		{
+			if ($run->State !== "accepted" && $run->State !== "accepted_with_exceptions") {
+				throw new Exception("Usage import must be closed before settlement");
+			}
+			foreach ($run->Records as $row)
+			{
+				if ($row->Subscription !== $service || $row->MeterCode !== $component->UsageMeterCode
+					|| $row->UnitCode !== $component->UnitCode || !effective_on($row->UsageDate, $from, $until)
+					|| !effective_on($row->UsageDate, $component->ServiceFrom, $component->ServiceTo)
+					|| ($row->Product !== null && $row->Product !== $component->Product)) {
+					continue;
+				}
+				$key = (string)strlen($run->Source) . ":" . $run->Source . $row->ExternalKey;
+				if (hash_contains($seen, $key))
+				{
+					if (!same_usage($seen[$key], $row)) {
+						throw new Exception("Conflicting accepted readings in billing period");
+					}
+					continue;
+				}
+				$seen[$key] = $row;
+				$total += $row->Quantity;
+			}
+		}
+		return $total;
+	}
+
+	/** Price consumption above the contracted allowance once per component and billing period. */
+	function usage_charge(Subscription $service, SubscriptionComponent $component, string $from, string $until,
+		vector<UsageRun> $runs, int $position, string $taxCategory, float $taxRate): nullable<InvoiceLine>
+	{
+		$allowance = $component->IncludedQuantity ?? 0.0;
+		$rate = $component->OverageRate;
+		if ($allowance < 0.0 || $rate === null || $rate < 0.0 || $taxRate < 0.0) {
+			throw new Exception("Invalid metered service tariff");
+		}
+		$units = settled_units($service, $component, $from, $until, $runs) - $allowance;
+		if ($units <= 0.0 || $rate === 0.0) {
+			return null;
+		}
+		$detail LineDetail = {ServiceFrom: $from, ServiceTo: $until, CostCentre: $component->CostCentre};
+		$line InvoiceLine = {
+			Position: $position, Product: $component->Product, ItemCode: $component->ComponentCode,
+			ItemName: $component->ComponentCode . " metered overage", UnitCode: $component->UnitCode,
+			Quantity: $units, UnitPrice: $rate, BaseQuantity: 1.0, TaxCategory: $taxCategory,
+			TaxRate: $taxRate, NetAmount: cents($units * $rate) / 100.0, Detail: $detail
+		};
+		return $line;
+	}
+}

@@ -1,0 +1,16 @@
+{
+  "name": "NamedAddress",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Label": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "SiteCode": {"type": "string"},
+    "Address": {"type": "Address", "struct.sub": true},
+    "Contact": {"type": "Contact", "struct.weakref": true, "struct.target": "Contacts"},
+    "LocationScheme": {"type": "string"},
+    "DeliveryZone": {"type": "string"},
+    "AccessCode": {"type": "string"},
+    "EffectiveFrom": {"type": "date"},
+    "EffectiveTo": {"type": "date"},
+    "RouteHint": {"type": "string"}
+  }
+}

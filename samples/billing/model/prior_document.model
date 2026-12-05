@@ -1,0 +1,17 @@
+{
+  "name": "PriorDocument",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "OriginalInvoice": {"type": "Invoice", "struct.weakref": true, "struct.target": "Invoices"},
+    "ExternalNumber": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "IssueDate": {"type": "date"},
+    "ReasonCode": {"type": "string"},
+    "RelationCode": {"type": "string"},
+    "ExternalScheme": {"type": "string"},
+    "SellerRegistrationNumber": {"type": "string"},
+    "OriginalCurrency": {"type": "string"},
+    "OriginalNetAmount": {"type": "float"},
+    "OriginalTaxAmount": {"type": "float"},
+    "AffectedLineNumber": {"type": "int"}
+  }
+}

@@ -20,8 +20,6 @@ def model_inputs(work):
             props["ArchivedCustomers"] = props["Customers"]
         elif data["name"] == "Invoice":
             props["Recipients"]["struct.target"] = "ArchivedCustomers"
-        elif data["name"] == "Address":
-            props["Notes"] = {"type": "DeliveryNote", "type.list": True, "struct.sub": True}
         target = work / path.name
         target.write_text(json.dumps(data))
         files.append(str(target))
@@ -43,7 +41,6 @@ def build_fixture(work):
         ("app", '    Customers: { type: "Customer", "type.list": true, "struct.sub": true },',
          '    Customers: { type: "Customer", "type.list": true, "struct.sub": true, '
          'properties: { Email: { required: true }, Address: { properties: { Street: { required: true } } } } },'),
-        ("address", "properties: {", 'properties: { Notes: { type: "DeliveryNote", "type.list": true, "struct.sub": true },'),
         ("customer", 'Address: { type: "Address", "struct.sub": true }', 'Address: { type: "Address" }'),
         ("invoice", '"struct.target": "Customers"', '"struct.target": "ArchivedCustomers"'),
     ]:

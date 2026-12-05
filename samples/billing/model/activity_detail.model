@@ -1,0 +1,17 @@
+{
+  "name": "ActivityDetail",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Summary": {"type": "string"},
+    "NextStep": {"type": "string"},
+    "ExternalThreadKey": {"type": "string"},
+    "Attachment": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
+    "MeetingLocation": {"type": "string"},
+    "MeetingUrl": {"type": "string"},
+    "DurationMinutes": {"type": "int"},
+    "Agenda": {"type": "string"},
+    "Decision": {"type": "string"},
+    "OwnerFollowUpDate": {"type": "date"},
+    "CampaignCode": {"type": "string"}
+  }
+}

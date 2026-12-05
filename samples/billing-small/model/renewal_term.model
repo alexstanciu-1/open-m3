@@ -1,0 +1,18 @@
+{
+  "name": "RenewalTerm",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "RenewalIntervalMonths": {"type": "int"},
+    "NoticeDays": {"type": "int"},
+    "NoticeDeadline": {"type": "date"},
+    "NextRenewalDate": {"type": "date"},
+    "RenewalMode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "ExtensionMonths": {"type": "int"},
+    "MaximumRenewals": {"type": "int"},
+    "RenewalCount": {"type": "int"},
+    "CancellationCutoffDate": {"type": "date"},
+    "ReviewOwner": {"type": "SalesPerson", "struct.weakref": true, "struct.target": "SalesPeople"},
+    "LastNoticeDate": {"type": "date"},
+    "ProposedEndDate": {"type": "date"}
+  }
+}

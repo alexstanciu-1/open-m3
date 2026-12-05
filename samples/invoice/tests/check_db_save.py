@@ -1285,11 +1285,6 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
             shutil.copy(Path(__file__).with_name("db_save.phs"), app / manifest["entry"])
             fresh_models = work / "fresh-models"
             shutil.copytree(sample / "src/model", fresh_models)
-            address_model = fresh_models / "address.model"
-            address_model.write_text(address_model.read_text().replace("properties: { Street:", """
-  properties: {
-    Notes: { type: "DeliveryNote", "type.list": true, "struct.sub": true },
-    Street:"""))
             selectors = work / "fresh-selectors"
             shutil.copytree(sample / "src/selectors", selectors)
             (selectors / "nested_notes.phs").write_text("return Invoice::{Address.{Notes.{Text}}};")

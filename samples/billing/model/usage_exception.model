@@ -1,0 +1,17 @@
+{
+  "name": "UsageException",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "SourceRow": {"type": "int"},
+    "ErrorCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Message": {"type": "string"},
+    "RawFile": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
+    "SubscriptionReference": {"type": "string"},
+    "MeterCode": {"type": "string"},
+    "RecordedDate": {"type": "date"},
+    "ResolutionDate": {"type": "date"},
+    "ResolutionCode": {"type": "string"},
+    "OperatorNote": {"type": "string"},
+    "CorrectedQuantity": {"type": "float"}
+  }
+}

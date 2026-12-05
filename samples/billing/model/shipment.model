@@ -1,0 +1,21 @@
+{
+  "name": "Shipment",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Seller": {"type": "Party", "struct.weakref": true, "struct.target": "Parties", "required": true, "storage": {"notnull": true}},
+    "Customer": {"type": "Customer", "struct.weakref": true, "struct.target": "Customers", "required": true, "storage": {"notnull": true}},
+    "Order": {"type": "SalesOrder", "struct.weakref": true, "struct.target": "Orders"},
+    "Number": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Status": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "DespatchDate": {"type": "date"},
+    "EstimatedArrival": {"type": "date"},
+    "ReceivedDate": {"type": "date"},
+    "ConsignmentNumber": {"type": "string"},
+    "CarrierName": {"type": "string"},
+    "TrackingUrl": {"type": "string"},
+    "ShipTo": {"type": "Address", "struct.sub": true},
+    "Lines": {"type": "ShipmentLine", "type.list": true, "struct.sub": true},
+    "Packages": {"type": "ShipmentPackage", "type.list": true, "struct.sub": true},
+    "Proof": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"}
+  }
+}

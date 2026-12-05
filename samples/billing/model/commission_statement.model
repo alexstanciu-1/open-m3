@@ -1,0 +1,20 @@
+{
+  "name": "CommissionStatement",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Number": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Seller": {"type": "Party", "struct.weakref": true, "struct.target": "Parties", "required": true, "storage": {"notnull": true}},
+    "Representative": {"type": "SalesPerson", "struct.weakref": true, "struct.target": "SalesPeople", "required": true, "storage": {"notnull": true}},
+    "PeriodFrom": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "PeriodTo": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "Currency": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Status": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "AccruedAmount": {"type": "float"},
+    "AdjustmentAmount": {"type": "float"},
+    "ApprovedAmount": {"type": "float"},
+    "PayDate": {"type": "date"},
+    "ApprovedBy": {"type": "SalesPerson", "struct.weakref": true, "struct.target": "SalesPeople"},
+    "Lines": {"type": "CommissionLine", "type.list": true, "struct.sub": true},
+    "AgreementReference": {"type": "string"}
+  }
+}

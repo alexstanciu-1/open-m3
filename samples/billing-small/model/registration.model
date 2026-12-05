@@ -1,0 +1,17 @@
+{
+  "name": "Registration",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Scheme": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Identifier": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "CountryCode": {"type": "string"},
+    "ValidFrom": {"type": "date"},
+    "ValidUntil": {"type": "date"},
+    "AuthorityName": {"type": "string"},
+    "LegalName": {"type": "string"},
+    "RegisterName": {"type": "string"},
+    "RegionCode": {"type": "string"},
+    "VerificationDate": {"type": "date"},
+    "VerificationSource": {"type": "string"}
+  }
+}

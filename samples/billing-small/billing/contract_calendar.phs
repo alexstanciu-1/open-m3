@@ -1,0 +1,178 @@
+namespace OpenM3\Billing {
+	/** Format an already-resolved contract date and enforce Gregorian bounds. */
+	function contract_date(int $year, int $month, int $day): string
+	{
+		if ($day < 1 || $day > month_length($year, $month)) {
+			throw new Exception("Invalid contract day");
+		}
+		$yearText = (string)$year;
+		$monthText = (string)$month;
+		$dayText = (string)$day;
+		return str_repeat("0", 4 - strlen($yearText)) . $yearText . "-" . str_repeat("0", 2 - strlen($monthText))
+			. $monthText . "-" . str_repeat("0", 2 - strlen($dayText)) . $dayText;
+	}
+
+	/** Shift a contractual anniversary while preserving end-of-month conventions. */
+	function contract_anniversary(string $date, int $months): string
+	{
+		billing_day($date);
+		$year = (int)substr($date, 0, 4);
+		$month = (int)substr($date, 5, 2);
+		$day = (int)substr($date, 8, 2);
+		$index = ($year - 1) * 12 + $month - 1 + $months;
+		if ($index < 0 || $index >= 9999 * 12) {
+			throw new Exception("Contract anniversary is outside the supported calendar");
+		}
+		$nextYear = (int)($index / 12) + 1;
+		$nextMonth = $index % 12 + 1;
+		$limit = month_length($nextYear, $nextMonth);
+		if ($day === month_length($year, $month) || $day > $limit) {
+			$day = $limit;
+		}
+		return contract_date($nextYear, $nextMonth, $day);
+	}
+
+	/** Convert a notice, cure or payment offset into a dated deadline. */
+	function shift_calendar_days(string $date, int $offset): string
+	{
+		$target = billing_day($date) + $offset;
+		if ($target <= 0 || $target > billing_day("9999-12-31")) {
+			throw new Exception("Contract deadline outside supported calendar");
+		}
+		$low = 1;
+		$high = 9999;
+		while ($low < $high)
+		{
+			$mid = (int)(($low + $high + 1) / 2);
+			if (billing_day(contract_date($mid, 1, 1)) <= $target) {
+				$low = $mid;
+			}
+			else {
+				$high = $mid - 1;
+			}
+		}
+		$remaining = $target - billing_day(contract_date($low, 1, 1)) + 1;
+		$month = 1;
+		while ($remaining > month_length($low, $month)) {
+			$remaining -= month_length($low, $month);
+			$month++;
+		}
+		return contract_date($low, $month, $remaining);
+	}
+
+	/** Resolve the last timely cancellation date under the current renewal term. */
+	function cancellation_deadline(Contract $contract): string
+	{
+		$term = $contract->Renewal;
+		$end = $contract->EndDate;
+		if ($term === null || $end === null || ($term->NoticeDays ?? 0) < 0) {
+			throw new Exception("Renewal requires a fixed term and nonnegative notice");
+		}
+		$deadline = shift_calendar_days($end, -($term->NoticeDays ?? 0));
+		if ($term->CancellationCutoffDate !== null) {
+			if ($term->CancellationCutoffDate > $end) {
+				throw new Exception("Cancellation cutoff exceeds contract term");
+			}
+			$deadline = $term->CancellationCutoffDate;
+		}
+		return $deadline;
+	}
+
+	/** Prepare the next contract extension and the deadline for the commercial owner to notify the buyer. */
+	function prepare_renewal(Contract $contract, SalesPerson $owner, string $reviewDate): string
+	{
+		$term = $contract->Renewal;
+		$end = $contract->EndDate;
+		if ($term === null || $end === null || $contract->Status !== "active" || $reviewDate > $end
+			|| ($term->RenewalMode !== "automatic" && $term->RenewalMode !== "by_agreement")
+			|| !effective_on($reviewDate, $owner->ActiveFrom, $owner->ActiveTo)
+			|| ($term->MaximumRenewals !== null && ($term->RenewalCount ?? 0) >= $term->MaximumRenewals)) {
+			throw new Exception("Contract is not eligible for another renewal");
+		}
+		$months = $term->ExtensionMonths ?? ($term->RenewalIntervalMonths ?? 0);
+		if ($months <= 0) {
+			throw new Exception("Missing positive renewal extension");
+		}
+		$deadline = cancellation_deadline($contract);
+		$proposed = contract_anniversary($end, $months);
+		$term->set_NoticeDeadline($deadline);
+		$term->set_ReviewOwner($owner);
+		$term->set_ProposedEndDate($proposed);
+		$term->set_NextRenewalDate($end);
+		return $proposed;
+	}
+
+	/** Record delivery of the renewal decision notice and preserve its original date on a replay. */
+	function notify_renewal(Contract $contract, string $notice): void
+	{
+		$term = $contract->Renewal;
+		if ($term === null || $term->ProposedEndDate === null || $term->ReviewOwner === null
+			|| $term->NoticeDeadline === null || $notice > $term->NoticeDeadline
+			|| !effective_on($notice, $contract->EffectiveFrom, $contract->EndDate)) {
+			throw new Exception("Renewal notice is outside the current notice window");
+		}
+		if ($term->LastNoticeDate !== null && $term->LastNoticeDate !== $notice) {
+			throw new Exception("Renewal notice already recorded for another date");
+		}
+		$term->set_LastNoticeDate($notice);
+	}
+
+	/** Apply a prepared extension to a known contract end after notice or express buyer agreement. */
+	function complete_renewal(Contract $contract, string $expectedEnd, string $date, bool $buyerConfirmed): void
+	{
+		$term = $contract->Renewal;
+		if ($term === null || $contract->Status !== "active" || $expectedEnd !== $contract->EndDate
+			|| $term->NextRenewalDate !== $expectedEnd || $term->ProposedEndDate === null || $term->ProposedEndDate <= $expectedEnd
+			|| $term->LastNoticeDate === null || $term->LastNoticeDate > $date || $date > $expectedEnd
+			|| ($term->MaximumRenewals !== null && ($term->RenewalCount ?? 0) >= $term->MaximumRenewals)) {
+			throw new Exception("Contract extension is stale or lacks a timely notice");
+		}
+		if (!$buyerConfirmed && ($term->RenewalMode !== "automatic" || $date <= cancellation_deadline($contract))) {
+			throw new Exception("Renewal needs explicit agreement while buyer may still cancel");
+		}
+		$end = $term->ProposedEndDate;
+		$contract->set_EndDate($end);
+		$term->set_RenewalCount(($term->RenewalCount ?? 0) + 1);
+		$term->set_NextRenewalDate($end);
+		$term->set_CancellationCutoffDate(null);
+		$term->set_NoticeDeadline(null);
+		$term->set_ProposedEndDate(null);
+		$term->set_LastNoticeDate(null);
+		if ($contract->Terms !== null) {
+			$contract->Terms->set_RenewalDate($end);
+		}
+	}
+
+	/** Schedule an agreed termination across attached subscriptions, preserving earlier expiries. */
+	function schedule_contract_exit(Contract $contract, string $noticeDate, string $method, string $exitDate,
+		vector<Subscription> $services): void
+	{
+		$terms = $contract->Termination;
+		if ($terms === null || $contract->Status !== "active" || $method === "" || $terms->NoticeMethod !== $method
+			|| ($terms->NoticePeriodDays ?? 0) < 0 || ($terms->CurePeriodDays ?? 0) < 0
+			|| !effective_on($noticeDate, $contract->EffectiveFrom, $contract->EndDate)
+			|| !effective_on($exitDate, $terms->EarliestExitDate, $contract->EndDate)) {
+			throw new Exception("Invalid contract termination request");
+		}
+		$elapsed = billing_day($exitDate) - billing_day($noticeDate);
+		if ($elapsed < ($terms->NoticePeriodDays ?? 0) || $elapsed < ($terms->CurePeriodDays ?? 0)) {
+			throw new Exception("Contractual notice or cure period has not elapsed");
+		}
+		foreach ($services as $service) {
+			if ($service->Contract !== $contract || ($service->StartDate !== null && $service->StartDate > $exitDate)) {
+				throw new Exception("Exit requires separate resolution of foreign or future subscriptions");
+			}
+		}
+		foreach ($services as $service) {
+			if ($service->EndDate === null || $service->EndDate > $exitDate) {
+				$service->set_EndDate($exitDate);
+			}
+		}
+		$contract->set_EndDate($exitDate);
+		$contract->set_Status("termination_scheduled");
+		if ($contract->Renewal !== null) {
+			$contract->Renewal->set_ProposedEndDate(null);
+			$contract->Renewal->set_NextRenewalDate(null);
+		}
+	}
+}

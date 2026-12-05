@@ -1,0 +1,18 @@
+{
+  "name": "Withholding",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "SchemeCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "CategoryCode": {"type": "string"},
+    "Jurisdiction": {"type": "string"},
+    "BasisAmount": {"type": "float"},
+    "Rate": {"type": "float"},
+    "Amount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "Currency": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "CertificateNumber": {"type": "string"},
+    "AuthorityName": {"type": "string"},
+    "AccountingCode": {"type": "string"},
+    "ReliefReasonCode": {"type": "string"},
+    "TreatyReference": {"type": "string"}
+  }
+}

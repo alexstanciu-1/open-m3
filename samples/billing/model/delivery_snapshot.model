@@ -1,0 +1,20 @@
+{
+  "name": "DeliverySnapshot",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "LocationCode": {"type": "string"},
+    "RecipientName": {"type": "string"},
+    "ActualDate": {"type": "date"},
+    "PeriodStart": {"type": "date"},
+    "PeriodEnd": {"type": "date"},
+    "Address": {"type": "Address", "struct.sub": true},
+    "LocationScheme": {"type": "string"},
+    "DespatchNumber": {"type": "string"},
+    "ConsignmentNumber": {"type": "string"},
+    "CarrierName": {"type": "string"},
+    "TransportMode": {"type": "string"},
+    "Incoterm": {"type": "string"},
+    "NamedPlace": {"type": "string"},
+    "CountryOfDispatch": {"type": "string"}
+  }
+}

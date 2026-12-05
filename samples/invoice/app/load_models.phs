@@ -1,7 +1,10 @@
 function load_invoice_models(string $model_namespace): hash<ModelDefinition,string>
 {
 	$types hash<ModelDefinition,string> = [];
-	$files vector<string> = ["address.json", "app.json", "customer.json", "invoice.json", "invoice_item.json", "delivery_note.json"];
+	$files vector<string> = [
+		"address.json", "address_note.json", "app.json", "customer.json",
+		"invoice.json", "invoice_item.json", "delivery_note.json"
+	];
 	foreach ($files as $file) {
 		$model = read_model("model/$file", $model_namespace);
 		$name = $model->name;

@@ -1,0 +1,19 @@
+{
+  "name": "CatalogPrice",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Product": {"type": "Product", "struct.weakref": true, "struct.target": "Products"},
+    "UnitPrice": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "BaseQuantity": {"type": "float"},
+    "MinimumQuantity": {"type": "float"},
+    "UnitCode": {"type": "string"},
+    "MaximumQuantity": {"type": "float"},
+    "ValidFrom": {"type": "date"},
+    "ValidUntil": {"type": "date"},
+    "TaxInclusionCode": {"type": "string"},
+    "TierCode": {"type": "string"},
+    "ListPrice": {"type": "float"},
+    "DiscountPercent": {"type": "float"},
+    "MinimumOrderValue": {"type": "float"}
+  }
+}

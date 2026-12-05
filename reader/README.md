@@ -102,7 +102,7 @@ A path refinement such as `App.Invoices.Items.Quantity.required` applies at that
 The generated `InvoiceItem.Quantity` field uses its declaration's optionality.
 
 PHP-flavor Simple C++ (`.phs`) is the default. Each model is a typed `data class`.
-For the native reference tools, `reader/generate.py` requests `--reflection` from the model reader.
+The default emits plain classes with compiler reflection disabled. Pass `--reflection` for the native reflection exporter. The native `--storage` and `--library` modes also request reflection.
 In that output, typed attributes expose the table and ID sequence, property type and
 declaration flags, relation storage, and the method implementing `readonly_if`.
 For a JS-authored rule, the PHP method calls a typed function in a generated
@@ -130,7 +130,7 @@ annotations. The native [reflection test](tests/reflection.cpp) uses both APIs.
 The previous include name `reflection.hpp` forwards to the application header.
 Pass `--library` to generate a header without requiring a root.
 
-Omit `--entry` to prepare reflection and generate classes, metadata and maps without linking an application.
+Omit `--entry` to generate classes, metadata and maps without linking an application.
 Without `--metadata-dir`, runtime JSON is written under `OUTPUT/model/`.
 Each map identifies the original model and gives half-open UTF-8 byte ranges.
 Generated signatures map to their authored declarations. Copied rule bodies map

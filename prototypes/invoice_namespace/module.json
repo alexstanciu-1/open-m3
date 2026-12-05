@@ -1,0 +1,6 @@
+{
+  "name": "invoice_namespace",
+  "entry": "main.phs",
+  "reflection": false,
+  "sources": ["main.phs", "stored_record.phs", "invoice.phs"]
+}

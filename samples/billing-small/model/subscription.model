@@ -1,0 +1,15 @@
+{
+  "name": "Subscription",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Code": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Contract": {"type": "Contract", "struct.weakref": true, "struct.target": "Contracts", "required": true, "storage": {"notnull": true}},
+    "Status": {"type": "string"},
+    "StartDate": {"type": "date"},
+    "EndDate": {"type": "date"},
+    "NextBillDate": {"type": "date"},
+    "Components": {"type": "SubscriptionComponent", "type.list": true, "struct.sub": true},
+    "Changes": {"type": "SubscriptionChange", "type.list": true, "struct.sub": true},
+    "Proration": {"type": "ProrationRule", "struct.sub": true}
+  }
+}

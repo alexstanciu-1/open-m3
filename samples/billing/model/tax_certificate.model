@@ -1,0 +1,19 @@
+{
+  "name": "TaxCertificate",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "CountryCode": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Category": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "CertificateNumber": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "ValidFrom": {"type": "date"},
+    "ExpiresOn": {"type": "date"},
+    "Copy": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
+    "IssuingAuthority": {"type": "string"},
+    "IssuedDate": {"type": "date"},
+    "HolderName": {"type": "string"},
+    "TaxIdentifier": {"type": "string"},
+    "ExemptionReason": {"type": "string"},
+    "VerificationDate": {"type": "date"},
+    "RevokedDate": {"type": "date"}
+  }
+}

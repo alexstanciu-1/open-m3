@@ -1,0 +1,21 @@
+{
+  "name": "AccountOnboarding",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "RequestedDate": {"type": "date"},
+    "SubmittedDate": {"type": "date"},
+    "CompletedDate": {"type": "date"},
+    "Reviewer": {"type": "SalesPerson", "struct.weakref": true, "struct.target": "SalesPeople"},
+    "SourceChannel": {"type": "string"},
+    "BusinessSector": {"type": "string"},
+    "ExpectedMonthlySpend": {"type": "float"},
+    "Currency": {"type": "string"},
+    "RegistrationCheckedDate": {"type": "date"},
+    "TaxCheckedDate": {"type": "date"},
+    "CreditDecision": {"type": "string"},
+    "ApprovedTermsCode": {"type": "string"},
+    "RiskClass": {"type": "string"},
+    "ReviewDueDate": {"type": "date"},
+    "Evidence": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"}
+  }
+}

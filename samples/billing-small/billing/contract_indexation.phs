@@ -1,0 +1,84 @@
+namespace OpenM3\Billing {
+	/** Apply the signed indexed share, increase bounds and price precision to a rate. */
+	function indexed_contract_price(PriceIndexClause $clause, float $basePrice, float $publishedIndex): float
+	{
+		$base = $clause->BaseIndexValue;
+		$fixed = $clause->FixedSharePercent ?? 0.0;
+		$indexed = $clause->IndexedSharePercent ?? (100.0 - $fixed);
+		$floor = $clause->FloorPercent;
+		$cap = $clause->CapPercent;
+		$scale = $clause->RoundingScale ?? 2;
+		if ($base === null || $base <= 0.0 || $publishedIndex <= 0.0 || $basePrice < 0.0
+			|| $fixed < 0.0 || $indexed < 0.0 || $fixed + $indexed !== 100.0
+			|| ($floor !== null && $cap !== null && $floor > $cap) || $scale < 0 || $scale > 6) {
+			throw new Exception("Invalid index series basis, shares or rounding rule");
+		}
+		$change = ($publishedIndex / $base - 1.0) * $indexed;
+		if ($floor !== null && $change < $floor) {
+			$change = $floor;
+		}
+		if ($cap !== null && $change > $cap) {
+			$change = $cap;
+		}
+		if ($change < -100.0) {
+			throw new Exception("Index clause would produce a negative price");
+		}
+		$factor = 1;
+		for ($n = 0; $n < $scale; $n++) {
+			$factor *= 10;
+		}
+		return (int)($basePrice * (1.0 + $change / 100.0) * $factor + 0.5) / (float)$factor;
+	}
+
+	/** Prepare a review using the original indexed base and the current signed rate for comparison. */
+	function prepare_index_review(Contract $contract, vector<int> $positions, string $series, string $referenceMonth,
+		float $index, string $effective, string $number): Amendment
+	{
+		$clause = $contract->Indexation;
+		if ($clause === null || $series === "" || $series !== $clause->SeriesCode || $number === "" || count($positions) === 0
+			|| $clause->FirstReviewDate === null || $effective < $clause->FirstReviewDate || $contract->EffectiveFrom === null) {
+			throw new Exception("Missing or ineligible contract index review");
+		}
+		billing_day($effective);
+		billing_day($clause->FirstReviewDate);
+		billing_day($referenceMonth . "-01");
+		$effectiveMonth = (int)substr($effective, 5, 2);
+		$effectiveSerial = ((int)substr($effective, 0, 4)) * 12 + $effectiveMonth;
+		$firstSerial = ((int)substr($clause->FirstReviewDate, 0, 4)) * 12 + (int)substr($clause->FirstReviewDate, 5, 2);
+		$referenceSerial = ((int)substr($referenceMonth, 0, 4)) * 12 + (int)substr($referenceMonth, 5, 2);
+		$interval = $clause->ReviewIntervalMonths ?? 12;
+		$lag = $clause->LagMonths ?? 0;
+		if ($interval < 1 || $lag < 0 || ($effectiveSerial - $firstSerial) % $interval !== 0
+			|| $effectiveSerial - $referenceSerial !== $lag
+			|| ($clause->AdjustmentMonth !== null && $clause->AdjustmentMonth !== $effectiveMonth)
+			|| ($clause->ReferenceMonth !== null && $clause->ReferenceMonth !== (int)substr($referenceMonth, 5, 2))) {
+			throw new Exception("Index observation does not match the contract review calendar");
+		}
+		$draft Amendment = {
+			Revision: $contract->Revision + 1, PreviousRevision: $contract->Revision, EffectiveDate: $effective,
+			Reason: "Index review " . $series . " " . $referenceMonth, ChangeCategory: "indexation", AmendmentNumber: $number
+		};
+		$seen hash<bool,int> = [];
+		foreach ($positions as $position)
+		{
+			if (hash_contains($seen, $position)) {
+				throw new Exception("Duplicate contract line in index review");
+			}
+			$seen[$position] = true;
+			$initial = contract_tariff($contract, $position, $contract->EffectiveFrom);
+			$current = contract_tariff($contract, $position, $effective);
+			if ($initial->BaseQuantity !== $current->BaseQuantity || $initial->UnitCode !== $current->UnitCode) {
+				throw new Exception("Indexed rate basis has changed since signature");
+			}
+			$newPrice = indexed_contract_price($clause, $initial->UnitPrice ?? 0.0, $index);
+			$change RateChange = {
+				LineNumber: $position, Product: $current->Product, UnitCode: $current->UnitCode,
+				PreviousUnitPrice: $current->UnitPrice, NewUnitPrice: $newPrice, Currency: $contract->Currency,
+				BaseQuantity: $current->BaseQuantity ?? 1.0, EffectiveDate: $effective,
+				ChangeReason: "price index", IndexReference: $series . "/" . $referenceMonth
+			};
+			$draft->RateChanges[] = $change;
+		}
+		return $draft;
+	}
+}

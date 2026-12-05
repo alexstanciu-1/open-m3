@@ -1,0 +1,185 @@
+namespace OpenM3\Billing {
+	/** Convert the supported manifest weights to kilograms for carrier reconciliation. */
+	function manifest_kilograms(float $weight, string $unit): float
+	{
+		if ($weight < 0.0) {
+			throw new Exception("Negative package weight");
+		}
+		if ($unit === "KGM") {
+			return $weight;
+		}
+		if ($unit === "GRM") {
+			return $weight / 1000.0;
+		}
+		if ($unit === "LBR") {
+			return $weight * 0.45359237;
+		}
+		throw new Exception("Unknown manifest weight unit");
+	}
+
+	/** Validate packed units and nesting, including package references entered in any order. */
+	function validate_packages(vector<ShipmentPackage> $packages): void
+	{
+		$byNumber hash<ShipmentPackage,string> = [];
+		$seals hash<bool,string> = [];
+		foreach ($packages as $package)
+		{
+			$key = $package->PackageNumber;
+			$gross = $package->GrossWeight;
+			$net = $package->NetWeight;
+			if ($key === "" || hash_contains($byNumber, $key) || $gross === null || $gross <= 0.0
+				|| $package->WeightUnit === null || ($net !== null && ($net < 0.0 || $net > $gross))) {
+				throw new Exception("Invalid gross, net or package number");
+			}
+			manifest_kilograms($gross, $package->WeightUnit);
+			if ($package->Length !== null || $package->Width !== null || $package->Height !== null)
+			{
+				if (($package->Length ?? 0.0) <= 0.0 || ($package->Width ?? 0.0) <= 0.0
+					|| ($package->Height ?? 0.0) <= 0.0 || ($package->DimensionUnit !== "CMT" && $package->DimensionUnit !== "MTR")) {
+					throw new Exception("Incomplete or unsupported package dimensions");
+				}
+			}
+			$seal = $package->SealNumber ?? "";
+			if ($seal !== "") {
+				if (hash_contains($seals, $seal)) {
+					throw new Exception("Duplicate package seal");
+				}
+				$seals[$seal] = true;
+			}
+			$byNumber[$key] = $package;
+		}
+		$checked hash<bool,string> = [];
+		foreach ($packages as $package)
+		{
+			$path vector<string> = [];
+			$ancestors hash<bool,string> = [];
+			$key = $package->PackageNumber;
+			while ($key !== "" && !hash_contains($checked, $key))
+			{
+				if (hash_contains($ancestors, $key) || !hash_contains($byNumber, $key)) {
+					throw new Exception("Cycle or missing parent in package manifest");
+				}
+				$ancestors[$key] = true;
+				$path[] = $key;
+				$key = $byNumber[$key]->ParentPackageNumber ?? "";
+			}
+			foreach ($path as $member) {
+				$checked[$member] = true;
+			}
+		}
+	}
+
+	/** Determine the chargeable shipment weight from each outer package and its dimensional weight. */
+	function freight_weight(vector<ShipmentPackage> $packages, float $cubicCmPerKg): float
+	{
+		if ($cubicCmPerKg <= 0.0 || count($packages) === 0) {
+			throw new Exception("Carrier dimensional divisor and packed shipment are required");
+		}
+		validate_packages($packages);
+		$total = 0.0;
+		foreach ($packages as $package)
+		{
+			if (($package->ParentPackageNumber ?? "") !== "") {
+				continue;
+			}
+			$actual = manifest_kilograms($package->GrossWeight ?? 0.0, $package->WeightUnit ?? "");
+			$volume = ($package->Length ?? 0.0) * ($package->Width ?? 0.0) * ($package->Height ?? 0.0);
+			if ($package->DimensionUnit === "MTR") {
+				$volume *= 1000000.0;
+			}
+			$dimensional = $volume / $cubicCmPerKg;
+			$total += $actual > $dimensional ? $actual : $dimensional;
+		}
+		return $total;
+	}
+
+	/** Hand the shipment to a carrier with a snapshot of the chosen dated delivery address. */
+	function consign_shipment(Shipment $shipment, string $site, string $carrier, string $consignment, string $arrival,
+		vector<ShipmentPackage> $packages): void
+	{
+		$date = $shipment->DespatchDate;
+		if ($shipment->Status !== "dispatched" || $date === null || $arrival < $date || $carrier === "" || $consignment === ""
+			|| $site === "" || count($packages) === 0 || count($shipment->Lines) === 0) {
+			throw new Exception("Incomplete handover or invalid shipment state");
+		}
+		$target nullable<Address> = null;
+		foreach ($shipment->Customer->Party->DeliveryAddresses as $place)
+		{
+			if ($place->SiteCode !== $site || !effective_on($date, $place->EffectiveFrom, $place->EffectiveTo)) {
+				continue;
+			}
+			if ($target !== null || $place->Address === null) {
+				throw new Exception("Ambiguous or incomplete delivery address");
+			}
+			$target = $place->Address;
+		}
+		if ($target === null) {
+			throw new Exception("Requested delivery site is not active");
+		}
+		validate_packages($packages);
+		$manifest vector<ShipmentPackage> = [];
+		foreach ($packages as $package)
+		{
+			$entry ShipmentPackage = {
+				PackageNumber: $package->PackageNumber, ParentPackageNumber: $package->ParentPackageNumber,
+				PackagingCode: $package->PackagingCode, SealNumber: $package->SealNumber, TrackingReference: $package->TrackingReference,
+				GrossWeight: $package->GrossWeight, NetWeight: $package->NetWeight, WeightUnit: $package->WeightUnit,
+				Length: $package->Length, Width: $package->Width, Height: $package->Height, DimensionUnit: $package->DimensionUnit,
+				HandlingCode: $package->HandlingCode, ContentsSummary: $package->ContentsSummary
+			};
+			$manifest[] = $entry;
+		}
+		$shipment->set_ShipTo(issued_address($target));
+		$shipment->set_CarrierName($carrier);
+		$shipment->set_ConsignmentNumber($consignment);
+		$shipment->set_EstimatedArrival($arrival);
+		$shipment->set_Packages($manifest);
+		$shipment->set_Status("in_transit");
+	}
+
+	/** Quantity and condition recorded for a rejected shipment position. */
+	class DeliveryRejection {
+		public float $quantity = 0.0;
+		public string $condition = "";
+	}
+
+	/** Close the consignee's receipt and record rejected quantities without rewriting shipped quantities. */
+	function receive_consignment(Shipment $shipment, string $date, hash<DeliveryRejection,int> $rejected, nullable<StoredFile> $proof): void
+	{
+		if ($shipment->Status !== "in_transit" || $date < ($shipment->DespatchDate ?? $date)) {
+			throw new Exception("Shipment cannot be received");
+		}
+		$matched = 0;
+		$damaged = false;
+		foreach ($shipment->Lines as $line)
+		{
+			$key = $line->Position;
+			if (!hash_contains($rejected, $key)) {
+				continue;
+			}
+			$decision = $rejected[$key];
+			$quantity = $decision->quantity;
+			if ($quantity <= 0.0 || $quantity > $line->ShippedQuantity || $decision->condition === "") {
+				throw new Exception("Rejected quantity exceeds shipment");
+			}
+			$matched++;
+			$damaged = true;
+		}
+		if ($matched !== count($rejected)) {
+			throw new Exception("Unknown rejected shipment line");
+		}
+		foreach ($shipment->Lines as $line) {
+			$key = $line->Position;
+			if (hash_contains($rejected, $key)) {
+				$line->set_RejectedQuantity($rejected[$key]->quantity);
+				$line->set_ConditionCode($rejected[$key]->condition);
+			}
+			else {
+				$line->set_RejectedQuantity(0.0);
+			}
+		}
+		$shipment->set_Proof($proof);
+		$shipment->set_ReceivedDate($date);
+		$shipment->set_Status($damaged ? "received_with_exceptions" : "received");
+	}
+}

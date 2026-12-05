@@ -1,0 +1,156 @@
+namespace OpenM3\Billing {
+	/** Compare the billing and meter evidence associated with one supplier event key. */
+	function same_usage(UsageRecord $a, UsageRecord $b): bool
+	{
+		return $a->Subscription === $b->Subscription && $a->Product === $b->Product
+			&& $a->UsageDate === $b->UsageDate && $a->UnitCode === $b->UnitCode && $a->Quantity === $b->Quantity
+			&& $a->MeterCode === $b->MeterCode && $a->MeterSerial === $b->MeterSerial
+			&& $a->ReadingStart === $b->ReadingStart && $a->ReadingEnd === $b->ReadingEnd
+			&& $a->Multiplier === $b->Multiplier && $a->MeasurementMethod === $b->MeasurementMethod
+			&& $a->CorrectionReference === $b->CorrectionReference && $a->ServicePointCode === $b->ServicePointCode;
+	}
+
+	/** Freeze an accepted reading so later changes to the import buffer cannot reprice usage. */
+	function freeze_usage(UsageRecord $source): UsageRecord
+	{
+		$record UsageRecord = {
+			ExternalKey: $source->ExternalKey, Subscription: $source->Subscription, Product: $source->Product,
+			UsageDate: $source->UsageDate, Quantity: $source->Quantity, UnitCode: $source->UnitCode,
+			MeterCode: $source->MeterCode, MeterSerial: $source->MeterSerial, ReadingStart: $source->ReadingStart,
+			ReadingEnd: $source->ReadingEnd, Multiplier: $source->Multiplier, MeasurementMethod: $source->MeasurementMethod,
+			CorrectionReference: $source->CorrectionReference, ServicePointCode: $source->ServicePointCode
+		};
+		return $record;
+	}
+
+	/** Resolve a reading against the billed service and reconcile register deltas to supplied units. */
+	function usage_problem(UsageRecord $row, string $from, string $until): string
+	{
+		if ($row->ExternalKey === "") {
+			return "missing_event_key";
+		}
+		if ($row->CorrectionReference !== null) {
+			return "requires_correction_review";
+		}
+		if (!effective_on($row->UsageDate, $from, $until)) {
+			return "outside_import_period";
+		}
+		$subscription = $row->Subscription;
+		if ($subscription === null || !effective_on($row->UsageDate, $subscription->StartDate, $subscription->EndDate)) {
+			return "outside_subscription";
+		}
+		if ($row->MeterCode === null || $row->MeterCode === "" || $row->UnitCode === "") {
+			return "missing_meter_or_unit";
+		}
+		$matches = 0;
+		foreach ($subscription->Components as $component)
+		{
+			if ($component->UsageMeterCode === $row->MeterCode && $component->UnitCode === $row->UnitCode
+				&& ($row->Product === null || $component->Product === $row->Product)
+				&& effective_on($row->UsageDate, $component->ServiceFrom, $component->ServiceTo)) {
+				$matches++;
+			}
+		}
+		if ($matches !== 1) {
+			return "unresolved_meter_component";
+		}
+		if ($row->Quantity < 0.0) {
+			return "negative_consumption";
+		}
+		$start = $row->ReadingStart;
+		$end = $row->ReadingEnd;
+		$factor = $row->Multiplier ?? 1.0;
+		if ($start === null && $end === null && $row->Multiplier === null) {
+			return "";
+		}
+		if ($start === null || $end === null || $end < $start || $factor <= 0.0) {
+			return "invalid_meter_register";
+		}
+		$difference = ($end - $start) * $factor - $row->Quantity;
+		if ($difference < -0.000001 || $difference > 0.000001) {
+			return "meter_quantity_mismatch";
+		}
+		return "";
+	}
+
+	/** Accept new source events once and retain row-level exceptions for the operator. */
+	function import_usage(string $source, string $batch, string $from, string $until, string $date,
+		vector<UsageRecord> $rows, vector<UsageRun> $history): UsageRun
+	{
+		if ($source === "" || $batch === "" || $from > $until) {
+			throw new Exception("Invalid usage import header");
+		}
+		$seen hash<UsageRecord,string> = [];
+		foreach ($history as $previous)
+		{
+			if ($previous->Source !== $source) {
+				continue;
+			}
+			if ($previous->BatchKey === $batch) {
+				throw new Exception("Usage batch key already used by this source");
+			}
+			foreach ($previous->Records as $accepted)
+			{
+				if (hash_contains($seen, $accepted->ExternalKey)) {
+					throw new Exception("Duplicate accepted event in usage history");
+				}
+				$seen[$accepted->ExternalKey] = $accepted;
+			}
+		}
+		$run UsageRun = {
+			Source: $source, BatchKey: $batch, PeriodStart: $from, PeriodEnd: $until,
+			ImportedDate: $date, InputCount: count($rows)
+		};
+		$quantity = 0.0;
+		$controlUnit = "";
+		$mixedUnits = false;
+		foreach ($rows as $offset => $row)
+		{
+			$key = $row->ExternalKey;
+			$code = "";
+			if (hash_contains($seen, $key)) {
+				if (same_usage($seen[$key], $row)) {
+					continue;
+				}
+				$code = "conflicting_event_key";
+			}
+			else {
+				$code = usage_problem($row, $from, $until);
+			}
+			if ($code !== "")
+			{
+				$problem UsageException = {
+					ErrorCode: $code, SourceRow: $offset + 1, RecordedDate: $date, MeterCode: $row->MeterCode,
+					Message: "Usage event " . $key
+				};
+				if ($row->Subscription !== null) {
+					$problem->set_SubscriptionReference($row->Subscription->Code);
+				}
+				$run->Exceptions[] = $problem;
+				continue;
+			}
+			$accepted = freeze_usage($row);
+			$seen[$key] = $accepted;
+			$run->Records[] = $accepted;
+			if ($controlUnit === "") {
+				$controlUnit = $accepted->UnitCode;
+			}
+			if ($controlUnit !== $accepted->UnitCode) {
+				$mixedUnits = true;
+			}
+			$quantity += $accepted->Quantity;
+		}
+		$run->set_AcceptedCount(count($run->Records));
+		$run->set_RejectedCount(count($run->Exceptions));
+		if (!$mixedUnits) {
+			$run->set_ControlQuantity($quantity);
+		}
+		if (count($run->Exceptions) > 0) {
+			$run->set_State("accepted_with_exceptions");
+		}
+		else {
+			$run->set_State("accepted");
+		}
+		return $run;
+	}
+}

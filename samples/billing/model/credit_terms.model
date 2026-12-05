@@ -1,0 +1,19 @@
+{
+  "name": "CreditTerms",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "LimitAmount": {"type": "float"},
+    "PaymentDays": {"type": "int"},
+    "DunningPolicy": {"type": "string"},
+    "HoldReason": {"type": "string"},
+    "LastReviewed": {"type": "date"},
+    "Currency": {"type": "string"},
+    "RiskRating": {"type": "string"},
+    "Insurer": {"type": "string"},
+    "PolicyNumber": {"type": "string"},
+    "InsuredLimit": {"type": "float"},
+    "PaymentGraceDays": {"type": "int"},
+    "LastApprovedBy": {"type": "SalesPerson", "struct.weakref": true, "struct.target": "SalesPeople"},
+    "NextReviewDate": {"type": "date"}
+  }
+}

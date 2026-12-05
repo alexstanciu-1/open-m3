@@ -1,0 +1,18 @@
+{
+  "name": "ExportEntry",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Invoice": {"type": "Invoice", "struct.weakref": true, "struct.target": "Invoices", "required": true, "storage": {"notnull": true}},
+    "BatchPosition": {"type": "int"},
+    "LedgerRef": {"type": "string"},
+    "ResultCode": {"type": "string"},
+    "ErrorMessage": {"type": "string"},
+    "CustomerAccountCode": {"type": "string"},
+    "TaxLedgerCode": {"type": "string"},
+    "PostingDate": {"type": "date"},
+    "DebitAmount": {"type": "float"},
+    "CreditAmount": {"type": "float"},
+    "Currency": {"type": "string"},
+    "JournalLineNumber": {"type": "int"}
+  }
+}

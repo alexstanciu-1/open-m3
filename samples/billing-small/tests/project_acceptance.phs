@@ -1,0 +1,40 @@
+namespace OpenM3\Billing {
+	/** Rework a rejected delivery and release retained value only after progress billing. */
+	function check_project_acceptance(Contract $contract, Contact $buyer): void
+	{
+		$stage Milestone = {
+			Code: "M1", Description: "Commissioning", Status: "scheduled", ExpectedAmount: 1250.0,
+			HoldbackPercent: 10.0, InvoiceTrigger: "acceptance", ScheduledFrom: "2027-01-03"
+		};
+		$contract->set_Milestones([$stage]);
+		$rework MilestoneAcceptance = {
+			AcceptedBy: $buyer, AcceptanceDate: "2027-01-04", ExternalRef: "inspection1",
+			DecisionCode: "rework", ExceptionReason: "Retest required"
+		};
+		inspect_milestone($contract, "M1", $rework);
+		$history vector<Invoice> = [];
+		$denied = false;
+		try {
+			invoice_milestone($contract, "M1", false, "", "M-1", "2027-01-04", "S", 20.0, $history);
+		}
+		catch (Exception $error) {
+			$denied = true;
+		}
+		if (!$denied || $stage->Status !== "rework") {
+			throw new Exception("Unaccepted deliverable billed");
+		}
+		$approval MilestoneAcceptance = {
+			AcceptedBy: $buyer, AcceptanceDate: "2027-01-05", ExternalRef: "inspection2", DecisionCode: "accept"
+		};
+		inspect_milestone($contract, "M1", $approval);
+		inspect_milestone($contract, "M1", $approval);
+		$progress = invoice_milestone($contract, "M1", false, "", "M-1", "2027-01-06", "S", 20.0, $history);
+		$history[] = $progress;
+		$release = invoice_milestone($contract, "M1", true, "REL-1", "M-2", "2027-03-01", "S", 20.0, $history);
+		$history[] = $release;
+		if ($progress->NetAmount !== 1125.0 || $release->NetAmount !== 125.0 || count($stage->Acceptances) !== 2
+			|| invoice_milestone($contract, "M1", true, "REL-1", "M-2", "2027-03-01", "S", 20.0, $history) !== $release) {
+			throw new Exception("Incorrect retention, progress billing or release replay");
+		}
+	}
+}

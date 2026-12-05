@@ -1,0 +1,18 @@
+{
+  "name": "Payment",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Seller": {"type": "Party", "struct.weakref": true, "struct.target": "Parties", "required": true, "storage": {"notnull": true}},
+    "Payer": {"type": "Party", "struct.weakref": true, "struct.target": "Parties"},
+    "ReceiptNumber": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "ReceivedDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "Currency": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Amount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "UnappliedAmount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "MethodCode": {"type": "string"},
+    "State": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Allocations": {"type": "PaymentAllocation", "type.list": true, "struct.sub": true},
+    "Remittance": {"type": "RemittanceDetail", "struct.sub": true},
+    "Processor": {"type": "ProcessorSettlement", "struct.sub": true}
+  }
+}

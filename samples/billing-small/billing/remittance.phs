@@ -1,0 +1,204 @@
+namespace OpenM3\Billing {
+	/** Normalize a structured creditor reference and verify its two check digits using streaming mod 97. */
+	function creditor_reference(string $input): string
+	{
+		$compact = strtoupper(str_replace(" ", "", $input));
+		$size = strlen($compact);
+		if ($size < 5 || $size > 25 || substr($compact, 0, 2) !== "RF") {
+			throw new Exception("Invalid creditor reference prefix or length");
+		}
+		$digits = "0123456789";
+		$letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+		if (!str_contains($digits, substr($compact, 2, 1)) || !str_contains($digits, substr($compact, 3, 1))) {
+			throw new Exception("Invalid creditor reference check digits");
+		}
+		$rotated = substr($compact, 4) . substr($compact, 0, 4);
+		$remainder = 0;
+		for ($n = 0; $n < $size; $n++)
+		{
+			$symbol = substr($rotated, $n, 1);
+			if (str_contains($digits, $symbol)) {
+				$remainder = ($remainder * 10 + (int)$symbol) % 97;
+				continue;
+			}
+			$found = false;
+			for ($index = 0; $index < 26; $index++) {
+				if (substr($letters, $index, 1) === $symbol) {
+					$remainder = ($remainder * 100 + 10 + $index) % 97;
+					$found = true;
+					break;
+				}
+			}
+			if (!$found) {
+				throw new Exception("Invalid creditor reference character");
+			}
+		}
+		if ($remainder !== 1) {
+			throw new Exception("Incorrect creditor reference checksum");
+		}
+		return $compact;
+	}
+
+	/** Register incoming bank cash once by seller, bank and provider transaction identifier. */
+	function book_bank_receipt(App $app, Party $seller, nullable<Party> $payer, string $number, string $currency,
+		float $amount, RemittanceDetail $advice): Payment
+	{
+		$date = $advice->ValueDate;
+		$provider = $advice->ProviderReference ?? "";
+		$bank = $advice->CreditorAgent ?? "";
+		if ($number === "" || $currency === "" || $date === null || $bank === "" || $provider === "" || cents($amount) <= 0
+			|| $amount !== cents($amount) / 100.0) {
+			throw new Exception("Incomplete or nonpositive incoming bank transaction");
+		}
+		billing_day($date);
+		$structured = $advice->StructuredReference ?? "";
+		if ($structured !== "") {
+			if ($advice->SchemeCode !== "SCOR") {
+				throw new Exception("Unsupported structured remittance scheme");
+			}
+			$structured = creditor_reference($structured);
+		}
+		foreach ($app->Payments as $payment)
+		{
+			if ($payment->Seller !== $seller) {
+				continue;
+			}
+			$prior = $payment->Remittance;
+			if ($prior !== null && $prior->CreditorAgent === $bank && $prior->ProviderReference === $provider)
+			{
+				if ($payment->Payer !== $payer || $payment->ReceiptNumber !== $number || $payment->Currency !== $currency
+					|| $payment->Amount !== $amount || $payment->ReceivedDate !== $date || $prior->Reference !== $advice->Reference
+					|| ($prior->StructuredReference ?? "") !== $structured || $prior->DebtorAccount !== $advice->DebtorAccount
+					|| $prior->EndToEndReference !== $advice->EndToEndReference) {
+					throw new Exception("Conflicting replay of imported bank transaction");
+				}
+				return $payment;
+			}
+			if ($payment->ReceiptNumber === $number) {
+				throw new Exception("Bank receipt number is already assigned");
+			}
+		}
+		$record RemittanceDetail = {
+			Reference: $advice->Reference, DebtorName: $advice->DebtorName, DebtorAccount: $advice->DebtorAccount,
+			ProviderReference: $provider, ValueDate: $date, AdviceFile: $advice->AdviceFile, EndToEndReference: $advice->EndToEndReference,
+			InstructionReference: $advice->InstructionReference, ClearingReference: $advice->ClearingReference,
+			DebtorAgent: $advice->DebtorAgent, CreditorAgent: $bank, PurposeCode: $advice->PurposeCode, SchemeCode: $advice->SchemeCode
+		};
+		if ($structured !== "") {
+			$record->set_StructuredReference($structured);
+		}
+		$receipt Payment = {
+			Seller: $seller, Payer: $payer, ReceiptNumber: $number, ReceivedDate: $date, Currency: $currency, Amount: $amount,
+			UnappliedAmount: $amount, State: "received", MethodCode: "transfer", Remittance: $record
+		};
+		$app->Payments[] = $receipt;
+		return $receipt;
+	}
+
+	/** Match an explicit invoice number or a structured payment instruction without guessing by amount. */
+	function remittance_invoice(Payment $payment, vector<Invoice> $invoices): nullable<Invoice>
+	{
+		$advice = $payment->Remittance;
+		if ($advice === null) {
+			throw new Exception("Expected a booked bank receipt");
+		}
+		$structured = $advice->StructuredReference ?? "";
+		$reference = $advice->Reference ?? "";
+		if ($structured === "" && $reference === "") {
+			return null;
+		}
+		$matched nullable<Invoice> = null;
+		foreach ($invoices as $invoice)
+		{
+			if ($invoice->Seller !== $payment->Seller || $invoice->Kind !== "invoice" || $invoice->IssueDate > $payment->ReceivedDate
+				|| ($payment->Payer !== null && $payment->Payer !== $invoice->Customer->Party)) {
+				continue;
+			}
+			$matches = $structured === "" && $invoice->Number === $reference;
+			if ($structured !== "" && $invoice->Issued !== null)
+			{
+				foreach ($invoice->Issued->Instructions as $method)
+				{
+					$info = $method->RemittanceInfo ?? "";
+					if ($method->MethodCode === "transfer" && strtoupper(str_replace(" ", "", $info)) === $structured) {
+						$matches = true;
+						break;
+					}
+				}
+			}
+			if ($matches) {
+				if ($matched !== null && $matched !== $invoice) {
+					throw new Exception("Multiple invoices match the same bank reference");
+				}
+				$matched = $invoice;
+			}
+		}
+		return $matched;
+	}
+
+	/** Settle a matched remittance and retain unmatched or excess receipts as customer cash. */
+	function post_remittance(Payment $receipt, vector<Invoice> $invoices, vector<ExchangeRate> $rates, string $rateSource): bool
+	{
+		$invoice = remittance_invoice($receipt, $invoices);
+		if ($invoice === null) {
+			return false;
+		}
+		foreach ($receipt->Allocations as $prior) {
+			if ($prior->Invoice === $invoice) {
+				return true;
+			}
+		}
+		if ($invoice->OpenAmount <= 0.0 || receipt_cash_balance($receipt) === 0) {
+			return false;
+		}
+		$before = count($receipt->Allocations);
+		if ($receipt->Currency === $invoice->Currency) {
+			apply_early_receipt($receipt, $invoice);
+		}
+		else {
+			apply_converted_receipt($receipt, $invoice, $rates, $rateSource);
+		}
+		if (count($receipt->Allocations) === $before) {
+			return false;
+		}
+		$entry = $receipt->Allocations[$before];
+		$entry->set_JournalReference($receipt->Remittance->ProviderReference);
+		return true;
+	}
+
+	/** Verify a batched processor payout against its component captures and original clearing currency. */
+	function reconcile_payout(Party $seller, string $processor, string $account, string $payout, string $currency,
+		float $bankNet, vector<Payment> $receipts): int
+	{
+		if ($processor === "" || $account === "" || $payout === "" || $bankNet < 0.0 || $currency === "") {
+			throw new Exception("Invalid payout statement");
+		}
+		$captures hash<bool,string> = [];
+		$total = 0;
+		$rows = 0;
+		foreach ($receipts as $receipt)
+		{
+			$line = $receipt->Processor;
+			if ($receipt->Seller !== $seller || $line === null || $line->ProcessorName !== $processor
+				|| $line->MerchantAccount !== $account || $line->PayoutReference !== $payout) {
+				continue;
+			}
+			$key = $line->CaptureReference ?? "";
+			if ($key === "" || hash_contains($captures, $key) || $line->SettlementCurrency !== $currency
+				|| $line->NetSettlement === null || $line->GrossSettlement === null) {
+				throw new Exception("Incomplete or duplicate capture on payout");
+			}
+			$net = cents($line->GrossSettlement) - cents($line->ProcessorFee ?? 0.0) - cents($line->FeeTax ?? 0.0);
+			if ($net < 0 || $net !== cents($line->NetSettlement)) {
+				throw new Exception("Unreconciled capture on payout");
+			}
+			$captures[$key] = true;
+			$total += $net;
+			$rows++;
+		}
+		if ($rows === 0 || $total !== cents($bankNet)) {
+			throw new Exception("Cleared captures do not match the bank payout");
+		}
+		return $rows;
+	}
+}

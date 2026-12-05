@@ -1,0 +1,14 @@
+{
+  "name": "ProductIdentifier",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Scheme": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Value": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "IssuerName": {"type": "string"},
+    "IssueDate": {"type": "date"},
+    "ExpiryDate": {"type": "date"},
+    "PackagingLevel": {"type": "string"},
+    "UnitCode": {"type": "string"},
+    "MarketCode": {"type": "string"}
+  }
+}

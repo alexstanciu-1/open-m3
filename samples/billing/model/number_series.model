@@ -1,0 +1,19 @@
+{
+  "name": "NumberSeries",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Seller": {"type": "Party", "struct.weakref": true, "struct.target": "Parties", "required": true, "storage": {"notnull": true}},
+    "Code": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "DocumentKind": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Prefix": {"type": "string"},
+    "FiscalYear": {"type": "int"},
+    "NextNumber": {"type": "int", "required": true, "storage": {"notnull": true}},
+    "FiscalStartDate": {"type": "date"},
+    "FiscalEndDate": {"type": "date"},
+    "ResetFrequency": {"type": "string"},
+    "PaddingWidth": {"type": "int"},
+    "Suffix": {"type": "string"},
+    "LastIssueDate": {"type": "date"},
+    "Status": {"type": "string"}
+  }
+}

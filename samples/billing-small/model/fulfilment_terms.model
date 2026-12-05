@@ -1,0 +1,19 @@
+{
+  "name": "FulfilmentTerms",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Incoterm": {"type": "string"},
+    "NamedPlace": {"type": "string"},
+    "TransportMode": {"type": "string"},
+    "FreightPayer": {"type": "string"},
+    "CarrierAccount": {"type": "string"},
+    "DeliveryWindowStart": {"type": "date"},
+    "DeliveryWindowEnd": {"type": "date"},
+    "DeliveryInstructions": {"type": "string"},
+    "PackingInstructions": {"type": "string"},
+    "SplitShipmentPolicy": {"type": "string"},
+    "SubstitutionPolicy": {"type": "string"},
+    "AcceptanceDeadlineDays": {"type": "int"},
+    "Contact": {"type": "Contact", "struct.weakref": true, "struct.target": "Contacts"}
+  }
+}

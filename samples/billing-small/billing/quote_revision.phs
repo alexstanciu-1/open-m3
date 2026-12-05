@@ -1,0 +1,155 @@
+namespace OpenM3\Billing {
+	/** Add a priced alternative in document currency, with net and tax available before the buyer chooses. */
+	function offer_alternative(Quote $quote, string $code, string $group, string $title, Product $product,
+		float $units, float $price, float $taxRate, string $until): QuoteOption
+	{
+		if ($quote->Status !== "offered" || $code === "" || $title === "" || $units <= 0.0 || $price < 0.0
+			|| $taxRate < 0.0 || $until < $quote->IssueDate || ($quote->ExpiresOn !== null && $until > $quote->ExpiresOn)) {
+			throw new Exception("Invalid alternative on offered quote");
+		}
+		foreach ($quote->Options as $existing) {
+			if ($existing->Code === $code) {
+				throw new Exception("Duplicate quote alternative code");
+			}
+		}
+		$net = cents($units * $price);
+		$tax = cents(($net / 100.0) * $taxRate / 100.0);
+		$option QuoteOption = {
+			Code: $code, Title: $title, AlternativeGroup: $group, Product: $product, Units: $units,
+			UnitCode: $product->UnitCode, UnitPrice: $price, NetAmount: $net / 100.0, TaxAmount: $tax / 100.0,
+			GrossAmount: ($net + $tax) / 100.0, Currency: $quote->Currency, ValidUntil: $until, SelectionStatus: "offered"
+		};
+		$quote->Options[] = $option;
+		return $option;
+	}
+
+	/** Copy a priced offer line with its negotiated service dates and purchase conditions. */
+	function revised_offer_line(QuoteLine $source): QuoteLine
+	{
+		$copy QuoteLine = {
+			Position: $source->Position, Product: $source->Product, ItemCode: $source->ItemCode, ItemName: $source->ItemName,
+			Quantity: $source->Quantity, UnitCode: $source->UnitCode, UnitPrice: $source->UnitPrice, BaseQuantity: $source->BaseQuantity,
+			TaxCategory: $source->TaxCategory, TaxRate: $source->TaxRate, NetAmount: $source->NetAmount,
+			LeadTimeDays: $source->LeadTimeDays, MinimumOrderQuantity: $source->MinimumOrderQuantity,
+			PriceValidUntil: $source->PriceValidUntil, ServiceStart: $source->ServiceStart, ServiceEnd: $source->ServiceEnd,
+			ListUnitPrice: $source->ListUnitPrice, DiscountAmount: $source->DiscountAmount
+		};
+		return $copy;
+	}
+
+	/** Total the priced lines on a proposal, rounding VAT on the combined base for each category and rate. */
+	function total_proposal(Quote $quote): void
+	{
+		$totals hash<int,string> = [];
+		$rates hash<TaxSubtotal,string> = [];
+		$net = 0;
+		foreach ($quote->Lines as $line)
+		{
+			if ($line->NetAmount < 0.0 || ($line->TaxRate ?? 0.0) < 0.0) {
+				throw new Exception("Negative sales quote line or tax rate");
+			}
+			$category = $line->TaxCategory ?? "";
+			$rate = $line->TaxRate ?? 0.0;
+			$key = $category . "/" . (string)$rate;
+			if (!hash_contains($totals, $key)) {
+				$totals[$key] = 0;
+				$group TaxSubtotal = {Category: $category, Rate: $rate, TaxableAmount: 0.0, TaxAmount: 0.0};
+				$rates[$key] = $group;
+			}
+			$cents = cents($line->NetAmount);
+			$totals[$key] += $cents;
+			$net += $cents;
+		}
+		$tax = 0;
+		foreach ($rates as $key => $group) {
+			$tax += cents(($totals[$key] / 100.0) * ($group->Rate ?? 0.0) / 100.0);
+		}
+		$quote->set_NetAmount($net / 100.0);
+		$quote->set_TaxAmount($tax / 100.0);
+		$quote->set_GrossAmount(($net + $tax) / 100.0);
+	}
+
+	/** Publish a new quote revision with the chosen alternatives as orderable lines. */
+	function revise_with_options(Quote $previous, int $expectedRevision, string $date, vector<string> $choices,
+		hash<TaxSubtotal,string> $optionTaxes): Quote
+	{
+		if ($previous->Status !== "offered" || $previous->Acceptance !== null || $previous->Revision !== $expectedRevision
+			|| !effective_on($date, $previous->IssueDate, $previous->ExpiresOn) || count($choices) === 0) {
+			throw new Exception("Stale offer or empty option selection");
+		}
+		$requested hash<bool,string> = [];
+		foreach ($choices as $code) {
+			if ($code === "" || hash_contains($requested, $code)) {
+				throw new Exception("Invalid or repeated option code in buyer selection");
+			}
+			$requested[$code] = true;
+		}
+		$next Quote = {
+			Number: $previous->Number, Revision: $expectedRevision + 1, Customer: $previous->Customer, Seller: $previous->Seller,
+			Opportunity: $previous->Opportunity, Currency: $previous->Currency, IssueDate: $date, ExpiresOn: $previous->ExpiresOn,
+			Status: "offered", NetAmount: 0.0, TaxAmount: 0.0, GrossAmount: 0.0
+		};
+		$position = 0;
+		foreach ($previous->Lines as $source)
+		{
+			if ($source->PriceValidUntil !== null && $source->PriceValidUntil < $date) {
+				throw new Exception("An original line needs repricing before revision");
+			}
+			$next->Lines[] = revised_offer_line($source);
+			if ($source->Position > $position) {
+				$position = $source->Position;
+			}
+		}
+		$selected = 0;
+		$groups hash<bool,string> = [];
+		foreach ($previous->Options as $agreed) {
+			if ($agreed->SelectionStatus === "selected" && ($agreed->AlternativeGroup ?? "") !== "") {
+				$groups[$agreed->AlternativeGroup ?? ""] = true;
+			}
+		}
+		foreach ($previous->Options as $option)
+		{
+			$take = hash_contains($requested, $option->Code);
+			$decision = $option->SelectionStatus === "selected" ? "selected" : "declined";
+			if ($take)
+			{
+				$alternative = $option->AlternativeGroup ?? "";
+				if ($option->SelectionStatus !== "offered" || ($alternative !== "" && hash_contains($groups, $alternative)) || !hash_contains($optionTaxes, $option->Code)
+					|| ($option->ValidUntil !== null && $option->ValidUntil < $date) || $option->Currency !== $next->Currency
+					|| ($option->Units ?? 0.0) <= 0.0 || $option->UnitPrice === null || $option->UnitCode === null
+					|| $option->NetAmount === null || $option->TaxAmount === null || $option->GrossAmount === null) {
+					throw new Exception("Conflicting, expired or unpriced quote option");
+				}
+				$tax = $optionTaxes[$option->Code];
+				if ($tax->Rate === null || $tax->Category === "" || cents($option->UnitPrice * $option->Units) !== cents($option->NetAmount)
+					|| cents($option->NetAmount * $tax->Rate / 100.0) !== cents($option->TaxAmount)
+					|| cents($option->GrossAmount) !== cents($option->NetAmount) + cents($option->TaxAmount)) {
+					throw new Exception("Selected option no longer agrees with its offered amounts");
+				}
+				$groups[$alternative] = true;
+				$decision = "selected";
+				$selected++;
+				$position++;
+				$line QuoteLine = {
+					Position: $position, ItemCode: $option->Code, Product: $option->Product, ItemName: $option->Title,
+					Quantity: $option->Units, UnitPrice: $option->UnitPrice, UnitCode: $option->UnitCode, BaseQuantity: 1.0,
+					NetAmount: $option->NetAmount, PriceValidUntil: $option->ValidUntil, TaxCategory: $tax->Category, TaxRate: $tax->Rate
+				};
+				$next->Lines[] = $line;
+			}
+			$record QuoteOption = {
+				Code: $option->Code, Title: $option->Title, Description: $option->Description, Product: $option->Product,
+				AlternativeGroup: $option->AlternativeGroup, Units: $option->Units, UnitCode: $option->UnitCode,
+				UnitPrice: $option->UnitPrice, NetAmount: $option->NetAmount, TaxAmount: $option->TaxAmount,
+				GrossAmount: $option->GrossAmount, Currency: $option->Currency, ValidUntil: $option->ValidUntil, SelectionStatus: $decision
+			};
+			$next->Options[] = $record;
+		}
+		if ($selected !== count($choices)) {
+			throw new Exception("Unknown or duplicate alternative in proposal");
+		}
+		total_proposal($next);
+		$previous->set_Status("superseded");
+		return $next;
+	}
+}

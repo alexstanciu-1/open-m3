@@ -1,0 +1,155 @@
+namespace OpenM3\Billing {
+	/** Convert a valid ISO billing date to a day number for elapsed payment terms. */
+	function billing_day(string $date): int
+	{
+		if (strlen($date) !== 10 || substr($date, 4, 1) !== "-" || substr($date, 7, 1) !== "-") {
+			throw new Exception("Invalid ISO billing date");
+		}
+		for ($i = 0; $i < 10; $i++) {
+			if ($i !== 4 && $i !== 7 && !str_contains("0123456789", substr($date, $i, 1))) {
+				throw new Exception("Expected decimal billing date");
+			}
+		}
+		$year = (int)substr($date, 0, 4);
+		$month = (int)substr($date, 5, 2);
+		$day = (int)substr($date, 8, 2);
+		if ($day < 1 || $day > month_length($year, $month)) {
+			throw new Exception("Day falls outside billing month");
+		}
+		$prior = $year - 1;
+		$total = $prior * 365 + (int)($prior / 4) - (int)($prior / 100) + (int)($prior / 400) + $day;
+		for ($m = 1; $m < $month; $m++) {
+			$total += month_length($year, $m);
+		}
+		return $total;
+	}
+
+	/** Split the issued balance by basis points, carrying fractional cents into later installments. */
+	function schedule_installments(Invoice $invoice, vector<string> $dates, vector<int> $shares, int $grace): void
+	{
+		if ($invoice->Kind !== "invoice" || $invoice->OpenAmount !== $invoice->AmountDueAtIssue || $invoice->OpenAmount <= 0.0
+			|| count($invoice->Installments) !== 0 || count($dates) === 0 || count($shares) !== count($dates) || $grace < 0) {
+			throw new Exception("Cannot schedule installments for this invoice");
+		}
+		$total = cents($invoice->AmountDueAtIssue);
+		$cumulative = 0;
+		$assigned = 0;
+		$previous = billing_day($invoice->IssueDate);
+		$schedule vector<Installment> = [];
+		foreach ($dates as $index => $date)
+		{
+			$due = billing_day($date);
+			$share = $shares[$index];
+			if ($due < $previous || ($index > 0 && $due === $previous) || $share <= 0 || $share > 10000 - $cumulative) {
+				throw new Exception("Invalid installment sequence, date or percentage");
+			}
+			$cumulative += $share;
+			$target = (int)($total * ($cumulative / 10000.0) + 0.5);
+			$amount = $target - $assigned;
+			if ($amount === 0) {
+				throw new Exception("Installment share rounds to zero");
+			}
+			$entry Installment = {
+				SequenceNo: $index + 1, DueDate: $date, Amount: $amount / 100.0,
+				PercentOfDocument: $share / 100.0, Currency: $invoice->Currency, GraceDays: $grace
+			};
+			$schedule[] = $entry;
+			$assigned = $target;
+			$previous = $due;
+		}
+		if ($cumulative !== 10000 || $assigned !== $total) {
+			throw new Exception("Installments must cover the entire balance");
+		}
+		$invoice->set_Installments($schedule);
+		$invoice->set_DueDate($dates[count($dates) - 1]);
+	}
+
+	/** Unpaid receivables in document currency, classified by days beyond the contractual grace period. */
+	class ReceivableAging {
+		public int $currentCents = 0;
+		public int $days1To30 = 0;
+		public int $days31To60 = 0;
+		public int $days61To90 = 0;
+		public int $daysOver90 = 0;
+		public int $creditCents = 0;
+	}
+
+	/** Classify a remaining due amount by its age on the statement date. */
+	function age_due_amount(ReceivableAging $aging, int $remaining, int $daysLate): void
+	{
+		if ($daysLate <= 0) {
+			$aging->currentCents += $remaining;
+		}
+		else if ($daysLate <= 30) {
+			$aging->days1To30 += $remaining;
+		}
+		else if ($daysLate <= 60) {
+			$aging->days31To60 += $remaining;
+		}
+		else if ($daysLate <= 90) {
+			$aging->days61To90 += $remaining;
+		}
+		else {
+			$aging->daysOver90 += $remaining;
+		}
+	}
+
+	/** Age supplied open balances at the statement date, consuming paid amounts against earliest installments first. */
+	function age_account(Customer $account, string $currency, string $asOf, vector<Invoice> $balances): ReceivableAging
+	{
+		$aging = new ReceivableAging();
+		$cutoff = billing_day($asOf);
+		$seen hash<bool,string> = [];
+		foreach ($balances as $invoice)
+		{
+			if ($invoice->Customer !== $account || $invoice->Seller !== $account->Seller || $invoice->Currency !== $currency
+				|| $invoice->IssueDate > $asOf || $invoice->OpenAmount === 0.0) {
+				continue;
+			}
+			$key = $invoice->Number ?? "";
+			if ($key === "" || hash_contains($seen, $key) || $invoice->OpenAmount < 0.0) {
+				throw new Exception("Invalid or duplicate open document on statement");
+			}
+			$seen[$key] = true;
+			$open = cents($invoice->OpenAmount);
+			if ($invoice->Kind === "credit_note") {
+				$aging->creditCents += $open;
+				continue;
+			}
+			if ($invoice->Kind !== "invoice" || $open > cents($invoice->AmountDueAtIssue)) {
+				throw new Exception("Cannot age document with invalid balance or type");
+			}
+			if (count($invoice->Installments) === 0)
+			{
+				$due = $invoice->DueDate;
+				if ($due === null) {
+					throw new Exception("Missing invoice due date");
+				}
+				age_due_amount($aging, $open, $cutoff - billing_day($due));
+				continue;
+			}
+			$paid = cents($invoice->AmountDueAtIssue) - $open;
+			$posted = 0;
+			$prior = 0;
+			foreach ($invoice->Installments as $index => $installment)
+			{
+				$due = billing_day($installment->DueDate);
+				$amount = cents($installment->Amount);
+				$grace = $installment->GraceDays ?? 0;
+				if ($amount <= 0 || ($installment->Currency ?? $currency) !== $currency || $due <= $prior
+					|| $grace < 0 || $installment->SequenceNo !== $index + 1) {
+					throw new Exception("Invalid invoice installment in aging");
+				}
+				$prior = $due;
+				$covered = $amount < $paid ? $amount : $paid;
+				$paid -= $covered;
+				$posted += $amount - $covered;
+				age_due_amount($aging, $amount - $covered, $cutoff - $due - $grace);
+			}
+			if ($posted !== $open || $paid !== 0) {
+				throw new Exception("Installment balances disagree with invoice");
+			}
+		}
+		return $aging;
+	}
+}

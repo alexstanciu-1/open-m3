@@ -1,0 +1,144 @@
+namespace OpenM3\Billing {
+	/** Establish the lead's commercial owner and record the qualification date. */
+	function qualify_lead(Lead $lead, SalesPerson $owner, string $date): void
+	{
+		if (($lead->Status !== "new" && $lead->Status !== "contacted") || $lead->CompanyName === ""
+			|| ($lead->Email === null && $lead->Telephone === null) || ($lead->ReceivedDate !== null && $date < $lead->ReceivedDate)
+			|| !effective_on($date, $owner->ActiveFrom, $owner->ActiveTo)) {
+			throw new Exception("Lead requires a reachable buyer and active owner for qualification");
+		}
+		$lead->set_Owner($owner);
+		$lead->set_QualificationDate($date);
+		$lead->set_Status("qualified");
+	}
+
+	/** Convert a qualified lead to an account for the identified legal party within one seller's book. */
+	function convert_lead(App $app, Lead $lead, Party $buyer, string $accountCode, string $currency, string $date): Customer
+	{
+		$converted = $lead->ConvertedCustomer;
+		if ($converted !== null)
+		{
+			if ($converted->Seller !== $lead->Seller || $converted->Party !== $buyer
+				|| $converted->AccountCode !== $accountCode || $converted->Currency !== $currency) {
+				throw new Exception("Converted lead already identifies a different account");
+			}
+			return $converted;
+		}
+		if ($lead->Status !== "qualified" || $accountCode === "" || $currency === "" || $lead->QualificationDate === null
+			|| $date < $lead->QualificationDate || $buyer === $lead->Seller) {
+			throw new Exception("Invalid qualified lead conversion");
+		}
+		$matched nullable<Customer> = null;
+		foreach ($app->Customers as $existing)
+		{
+			if ($existing->Seller !== $lead->Seller || ($existing->Party !== $buyer && $existing->AccountCode !== $accountCode)) {
+				continue;
+			}
+			if ($matched !== null || $existing->Party !== $buyer || $existing->AccountCode !== $accountCode
+				|| $existing->Currency !== $currency) {
+				throw new Exception("Party or account code conflicts with existing customer");
+			}
+			$matched = $existing;
+		}
+		if ($matched !== null) {
+			$lead->set_ConvertedCustomer($matched);
+			$lead->set_Status("converted");
+			return $matched;
+		}
+		$onboarding AccountOnboarding = {
+			RequestedDate: $date, BusinessSector: $lead->Sector, SourceChannel: $lead->Source, Currency: $currency
+		};
+		$customer Customer = {
+			Seller: $lead->Seller, Party: $buyer, AccountCode: $accountCode, DisplayName: $buyer->DisplayName,
+			State: "onboarding", Currency: $currency, Owner: $lead->Owner, Onboarding: $onboarding
+		};
+		if ($lead->ContactName !== null && $lead->ContactName !== "")
+		{
+			$contact Contact = {Name: $lead->ContactName, Email: $lead->Email, Phone: $lead->Telephone, ActiveFrom: $date};
+			$relationship AccountContact = {Contact: $contact, Role: "commercial", EffectiveFrom: $date};
+			$customer->Contacts[] = $relationship;
+			$app->Contacts[] = $contact;
+		}
+		$app->Customers[] = $customer;
+		$lead->set_ConvertedCustomer($customer);
+		$lead->set_Status("converted");
+		return $customer;
+	}
+
+	/** Submit the expected trade volume and the evidence to be reviewed before opening an account. */
+	function submit_onboarding(Customer $customer, float $monthlySpend, string $date, nullable<StoredFile> $evidence): void
+	{
+		$case = $customer->Onboarding;
+		if ($customer->State !== "onboarding" || $case === null || $case->SubmittedDate !== null
+			|| $monthlySpend < 0.0 || $case->Currency !== $customer->Currency || $date < ($case->RequestedDate ?? $date)) {
+			throw new Exception("Cannot submit this customer for review");
+		}
+		$case->set_ExpectedMonthlySpend($monthlySpend);
+		$case->set_Evidence($evidence);
+		$case->set_SubmittedDate($date);
+	}
+
+	/** Activate approved credit terms only after both registration and tax checks are complete. */
+	function open_credit_account(Customer $customer, SalesPerson $reviewer, string $date, string $reviewDue,
+		string $risk, float $limit, int $paymentDays, string $termsCode): void
+	{
+		$case = $customer->Onboarding;
+		if ($customer->State !== "onboarding" || $case === null || $case->SubmittedDate === null
+			|| $date < $case->SubmittedDate || $reviewDue <= $date || $risk === "" || $termsCode === ""
+			|| $limit < 0.0 || $paymentDays < 0 || !effective_on($date, $reviewer->ActiveFrom, $reviewer->ActiveTo)) {
+			throw new Exception("Invalid account credit decision");
+		}
+		if ($case->RegistrationCheckedDate === null || $case->TaxCheckedDate === null
+			|| $case->RegistrationCheckedDate > $date || $case->TaxCheckedDate > $date) {
+			throw new Exception("Registration and tax checks must precede credit approval");
+		}
+		$credit CreditTerms = {
+			LimitAmount: $limit, Currency: $customer->Currency, PaymentDays: $paymentDays, LastReviewed: $date,
+			LastApprovedBy: $reviewer, RiskRating: $risk, NextReviewDate: $reviewDue
+		};
+		$case->set_Reviewer($reviewer);
+		$case->set_ReviewDueDate($reviewDue);
+		$case->set_CompletedDate($date);
+		$case->set_CreditDecision("approved");
+		$case->set_ApprovedTermsCode($termsCode);
+		$case->set_RiskClass($risk);
+		$customer->set_Credit($credit);
+		$customer->set_OpenedDate($date);
+		$customer->set_State("active");
+	}
+
+	/** Available same-currency trade credit after issued open items and unused credit notes. */
+	function available_trade_credit(Customer $customer, string $date, vector<Invoice> $openItems): float
+	{
+		$terms = $customer->Credit;
+		if ($customer->State !== "active" || $terms === null || $terms->LimitAmount === null
+			|| $terms->Currency !== $customer->Currency || ($terms->HoldReason ?? "") !== ""
+			|| ($terms->NextReviewDate !== null && $date > $terms->NextReviewDate)) {
+			throw new Exception("Customer has no current approved credit facility");
+		}
+		$available = cents($terms->LimitAmount);
+		$numbers hash<bool,string> = [];
+		foreach ($openItems as $document)
+		{
+			if ($document->Seller !== $customer->Seller || $document->Customer !== $customer || $document->OpenAmount === 0.0) {
+				continue;
+			}
+			$number = $document->Number ?? "";
+			if ($number === "" || $document->IssueDate > $date || $document->Currency !== $terms->Currency || $document->OpenAmount < 0.0
+				|| hash_contains($numbers, $number)) {
+				throw new Exception("Open items must be distinct and valued in facility currency as of the review date");
+			}
+			$numbers[$number] = true;
+			if ($document->Kind === "credit_note") {
+				$available += cents($document->OpenAmount);
+			}
+			else if ($document->Kind === "invoice") {
+				$available -= cents($document->OpenAmount);
+			}
+			else {
+				throw new Exception("Unsupported credit exposure document");
+			}
+		}
+		return $available / 100.0;
+	}
+}

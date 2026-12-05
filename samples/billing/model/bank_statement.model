@@ -1,0 +1,23 @@
+{
+  "name": "BankStatement",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "BankAccount": {"type": "BankAccount", "struct.weakref": true, "struct.target": "BankAccounts", "required": true, "storage": {"notnull": true}},
+    "Number": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "FromDate": {"type": "date"},
+    "ToDate": {"type": "date"},
+    "OpeningBalance": {"type": "float"},
+    "ClosingBalance": {"type": "float"},
+    "Currency": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "SourceFile": {"type": "StoredFile", "struct.weakref": true, "struct.target": "Files"},
+    "Entries": {"type": "StatementEntry", "type.list": true, "struct.sub": true},
+    "StatementSequence": {"type": "int"},
+    "ReportDate": {"type": "date"},
+    "OpeningValueDate": {"type": "date"},
+    "ClosingValueDate": {"type": "date"},
+    "TotalDebits": {"type": "float"},
+    "TotalCredits": {"type": "float"},
+    "EntryCount": {"type": "int"},
+    "ElectronicSequence": {"type": "string"}
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "DealQualification",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "BusinessNeed": {"type": "string"},
+    "BudgetAmount": {"type": "float"},
+    "BudgetCurrency": {"type": "string"},
+    "BudgetConfirmedDate": {"type": "date"},
+    "DecisionMaker": {"type": "Contact", "struct.weakref": true, "struct.target": "Contacts"},
+    "DecisionCriteria": {"type": "string"},
+    "DecisionProcess": {"type": "string"},
+    "PreferredSupplier": {"type": "string"},
+    "Competition": {"type": "string"},
+    "NextDecisionDate": {"type": "date"},
+    "ProcurementMethod": {"type": "string"},
+    "FundingSource": {"type": "string"},
+    "ExpectedTermMonths": {"type": "int"},
+    "Champion": {"type": "Contact", "struct.weakref": true, "struct.target": "Contacts"},
+    "LossReasonCode": {"type": "string"}
+  }
+}

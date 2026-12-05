@@ -1,0 +1,12 @@
+{
+  "name": "TaxPolicy",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Code": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Category": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Jurisdiction": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Description": {"type": "string"},
+    "Rates": {"type": "TaxRate", "type.list": true, "struct.sub": true},
+    "Exemptions": {"type": "TaxExemption", "type.list": true, "struct.sub": true}
+  }
+}

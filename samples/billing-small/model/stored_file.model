@@ -1,0 +1,19 @@
+{
+  "name": "StoredFile",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "ObjectKey": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Sha256": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "MimeType": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "ByteCount": {"type": "uint32", "required": true, "storage": {"notnull": true}},
+    "FileName": {"type": "string"},
+    "CreatedDate": {"type": "date"},
+    "StorageRegion": {"type": "string"},
+    "BucketName": {"type": "string"},
+    "ObjectVersion": {"type": "string"},
+    "RetentionUntil": {"type": "date"},
+    "EncryptionKeyReference": {"type": "string"},
+    "ContentEncoding": {"type": "string"},
+    "DocumentClass": {"type": "string"}
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "name": "RevenueSchedule",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Seller": {"type": "Party", "struct.weakref": true, "struct.target": "Parties", "required": true, "storage": {"notnull": true}},
+    "Customer": {"type": "Customer", "struct.weakref": true, "struct.target": "Customers", "required": true, "storage": {"notnull": true}},
+    "Invoice": {"type": "Invoice", "struct.weakref": true, "struct.target": "Invoices", "required": true, "storage": {"notnull": true}},
+    "InvoiceLinePosition": {"type": "int"},
+    "Contract": {"type": "Contract", "struct.weakref": true, "struct.target": "Contracts"},
+    "RecognitionMethod": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "AccountCode": {"type": "string"},
+    "DeferredAccountCode": {"type": "string"},
+    "Currency": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "ServiceFrom": {"type": "date"},
+    "ServiceTo": {"type": "date"},
+    "Amount": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "PostedAmount": {"type": "float"},
+    "Status": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Periods": {"type": "RecognitionPeriod", "type.list": true, "struct.sub": true}
+  }
+}

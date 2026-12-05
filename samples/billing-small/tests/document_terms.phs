@@ -1,0 +1,28 @@
+namespace OpenM3\Billing {
+	/** Allocate a discount across two categories and apply taxable freight after the discount. */
+	function check_document_terms(Quote $quote): void
+	{
+		$invoice = issue_invoice($quote, "ADJ1", "2026-12-01");
+		$discount Adjustment = {Kind: "allowance", ReasonCode: "promotion", BasisAmount: 152.50, Percent: 10.0, Amount: 15.25};
+		$freight Adjustment = {Kind: "charge", ReasonCode: "freight", TaxCategory: "S", BasisQuantity: 2.0,
+			UnitCode: "BOX", PerUnitAmount: 3.0, Amount: 7.0};
+		$rules vector<Adjustment> = [$discount, $freight];
+		$denied = false;
+		try {
+			apply_document_adjustments($invoice, $rules);
+		}
+		catch (Exception $error) {
+			$denied = true;
+		}
+		if (!$denied || $invoice->Issued->Totals !== null || $invoice->NetAmount !== 152.5) {
+			throw new Exception("Invalid late freight changed invoice totals");
+		}
+		$freight->set_Amount(6.0);
+		apply_document_adjustments($invoice, $rules);
+		if ($invoice->NetAmount !== 143.25 || $invoice->TaxAmount !== 26.4 || $invoice->GrossAmount !== 169.65
+			|| $invoice->TaxBreakdown[0]->TaxableAmount !== 132.0 || $invoice->TaxBreakdown[1]->TaxableAmount !== 11.25
+			|| $invoice->Issued->Totals->AllowanceTotal !== 15.25 || $invoice->Adjustments[1]->BasisAmount !== 126.0) {
+			throw new Exception("Document discount or freight was allocated to the wrong tax base");
+		}
+	}
+}

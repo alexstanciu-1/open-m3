@@ -15,12 +15,12 @@ function save_nested_owned(mysqli $db, int $stored_customer, int $other_note): v
 	$addr->set_Street("invoice nested");
 	$invoice->set_Address($addr);
 	$graph->Invoices[] = $invoice;
-	$a = new AuthoredDeliveryNote();
+	$a = new Omi\OpenM3\InvoiceProject\AddressNote();
 	$a->set_Text("customer nested note");
 	$ca->set_Notes([$a]);
-	$b = new AuthoredDeliveryNote();
+	$b = new Omi\OpenM3\InvoiceProject\AddressNote();
 	$b->set_Text("first");
-	$c = new AuthoredDeliveryNote();
+	$c = new Omi\OpenM3\InvoiceProject\AddressNote();
 	$c->set_Text("invalid nested");
 	$addr->set_Notes([$b, $c]);
 	try {
@@ -49,7 +49,7 @@ function save_nested_owned(mysqli $db, int $stored_customer, int $other_note): v
 	$result = $db->query("SELECT COUNT(*) FROM Invoices_Address_Notes WHERE AddressId=$owner AND "
 		. "((Id=$keep AND Text='merged') OR (Id=$omitted AND Text='second'))");
 	if ((int)$result->fetch_row()[0] !== 2) { throw new Exception("Nested merge lost an omitted sibling"); }
-	$wrong = new AuthoredDeliveryNote();
+	$wrong = new Omi\OpenM3\InvoiceProject\AddressNote();
 	$wrong->Id = $other_note;
 	$wrong->set_Text("wrong owner");
 	$addr->set_Notes([$wrong]);

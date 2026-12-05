@@ -1,0 +1,16 @@
+{
+  "name": "Endpoint",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Scheme": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Identifier": {"type": "string", "required": true, "storage": {"notnull": true}},
+    "Network": {"type": "string"},
+    "UsageCode": {"type": "string"},
+    "ParticipantScheme": {"type": "string"},
+    "TransportProfile": {"type": "string"},
+    "EnvironmentCode": {"type": "string"},
+    "ValidFrom": {"type": "date"},
+    "ValidUntil": {"type": "date"},
+    "LastVerifiedDate": {"type": "date"}
+  }
+}

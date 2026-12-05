@@ -1,0 +1,19 @@
+{
+  "name": "PlanInstalment",
+  "namespace": "OpenM3\\Billing",
+  "properties": {
+    "Position": {"type": "int", "required": true, "storage": {"notnull": true}},
+    "DueDate": {"type": "date", "required": true, "storage": {"notnull": true}},
+    "Principal": {"type": "float", "required": true, "storage": {"notnull": true}},
+    "Interest": {"type": "float"},
+    "Fee": {"type": "float"},
+    "WaivedAmount": {"type": "float"},
+    "ReceivedAmount": {"type": "float"},
+    "LastReceiptDate": {"type": "date"},
+    "GraceDays": {"type": "int"},
+    "CollectionMethod": {"type": "string"},
+    "Mandate": {"type": "Mandate", "struct.weakref": true, "struct.target": "Mandates"},
+    "Reference": {"type": "string"},
+    "Status": {"type": "string"}
+  }
+}

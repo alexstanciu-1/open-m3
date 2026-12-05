@@ -1,0 +1,10 @@
+namespace OpenM3\Billing {
+	check_quote_receipt();
+	check_partial_sale();
+	check_usage_intake();
+	check_onboarding();
+	check_currency_settlement();
+	check_installments();
+	echo "Billing workflows passed.\n";
+	return 0;
+}
