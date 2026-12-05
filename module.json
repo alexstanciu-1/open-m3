@@ -9,9 +9,9 @@
     "samples/invoice/write/runtime/invoice_writes.phs",
     "samples/invoice/write/runtime/item_edits.phs",
     "samples/invoice/write/runtime/owned_one.phs",
-    "modules/orm/schema.phs",
+    "modules/orm/storage/schema.phs",
     "modules/orm/write/runtime/graph_delete.phs",
-    "modules/orm/transaction.phs",
+    "modules/orm/mariadb/transaction.phs",
     "modules/orm/mariadb/ddl.phs",
     "modules/orm/mariadb/schema_sync.phs",
     "modules/orm/mariadb/batch_sql.phs",
@@ -37,8 +37,9 @@
       "provider": "openm3.orm",
       "inputs": [
         "invoice-generated/metadata.json",
-        "modules/orm/schema.phs",
-        "modules/orm/storage_mapping.phs"
+        "modules/orm/storage/schema.phs",
+        "modules/orm/storage/occurrence_schema.phs",
+        "modules/orm/storage/storage_mapping.phs"
       ]
     }
   },

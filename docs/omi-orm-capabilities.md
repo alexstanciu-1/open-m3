@@ -125,9 +125,9 @@ singular traversal, identity sharing and root pagination. A second archived H2B 
 [gen]: ../samples/invoice/generated/Invoice.phs
 [edits]: ../samples/invoice/write/runtime/invoice_data.phs
 [delete]: ../modules/orm/write/runtime/graph_delete.phs
-[tx]: ../modules/orm/transaction.phs
-[mapping]: ../modules/orm/storage_mapping.phs
-[schema]: ../modules/orm/schema.phs
+[tx]: ../modules/orm/mariadb/transaction.phs
+[mapping]: ../modules/orm/storage/storage_mapping.phs
+[schema]: ../modules/orm/storage/schema.phs
 [msync]: ../modules/orm/mariadb/schema_sync.phs
 [tests]: ../samples/invoice/tests/check_db_save.py
 [grammar]: ../modules/query/README.md

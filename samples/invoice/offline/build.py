@@ -22,7 +22,7 @@ factory = out / "reflected_models.phs"
 factory.write_bytes(subprocess.check_output([adapter]))
 sources = [here / "main.phs", *(repo / path for path in (
     "modules/model/definitions.phs", "modules/model/path_resolution.phs",
-    "modules/orm/schema.phs", "modules/orm/mariadb/ddl.phs"))]
+    "modules/orm/storage/schema.phs", "modules/orm/mariadb/ddl.phs"))]
 for source in sources:
     shutil.copyfile(source, out / source.name)
 project = out / "module.json"

@@ -1,11 +1,11 @@
 {
   "name": "orm",
   "sources": [
-    "schema.phs",
-    "storage_mapping.phs",
-    "occurrence_schema.phs",
+    "storage/schema.phs",
+    "storage/storage_mapping.phs",
+    "storage/occurrence_schema.phs",
     "write/runtime/graph_delete.phs",
-    "transaction.phs",
+    "mariadb/transaction.phs",
     "mariadb/ddl.phs",
     "mariadb/schema_sync.phs",
     "mariadb/batch_sql.phs"

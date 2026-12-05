@@ -13,8 +13,8 @@
     "modules/model/definitions.phs",
     "modules/model/json_reader.phs",
     "modules/model/path_resolution.phs",
-    "modules/orm/schema.phs",
-    "modules/orm/storage_mapping.phs",
+    "modules/orm/storage/schema.phs",
+    "modules/orm/storage/storage_mapping.phs",
     "modules/orm/mariadb/ddl.phs"
   ],
   "general_api": true,

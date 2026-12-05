@@ -84,7 +84,7 @@ owned-item save test for omitted fields and explicit NULL.
 
 On `v0.2/develop-php` at `668d88ad8`, a `private mysqli $connection`
 field lowers to `::::scpp::mysqli` and Clang reports “expected unqualified-id”.
-In [transaction.phs](../modules/orm/transaction.phs), `DatabaseTransaction::__construct`
+In [transaction.phs](../modules/orm/mariadb/transaction.phs), `DatabaseTransaction::__construct`
 captures the connection in a typed zero-argument function. The grouped
 `execute` reads the same handle on each invocation. Once a native mysqli
 field compiles, store the connection directly,
@@ -94,7 +94,7 @@ and rerun the grouped commit, rollback and ID-publication checks.
 
 On `v0.2/develop-php` at `668d88ad8`, comparing two `mysqli` handles with
 `$a === $b` reports “Unsupported binary operands or operator”. In
-[transaction.phs](../modules/orm/transaction.phs), `DatabaseTransaction::run` uses a MariaDB
+[transaction.phs](../modules/orm/mariadb/transaction.phs), `DatabaseTransaction::run` uses a MariaDB
 session UUID to recognize the same connection. `DatabaseTransaction::registry`
 retains the registry through a typed static callable because initializing a
 static hash with `[]` reports “Expected scalar literal for global initializer”.
