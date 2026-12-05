@@ -117,7 +117,7 @@ def build_variants(work, compiler, reader, provider):
     exe = page.build(compiler, reader, provider, work, page.models, source)
     app = work / "app"
     adapter = app / "Invoice.graph.phs"
-    runtime = app / "modules/query/provider/graph_runtime.phs"
+    runtime = app / "modules/orm/read/runtime/graph.phs"
     original = adapter.read_text()
     runtime_source = runtime.read_text()
     start = runtime_source.index("\t\t\t$keys hash<OpenM3GraphOwners,int>")

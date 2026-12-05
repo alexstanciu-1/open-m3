@@ -1,6 +1,5 @@
 """Write Simple C++ classes, native reflection and byte maps from model-reader output."""
 from diagnostics import run as run_with_diagnostics
-from graph_models import graph_models
 
 import argparse
 import json
@@ -193,6 +192,9 @@ if __name__ == "__main__":
             if status:
                 sys.exit(status)
         if args.storage:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "modules/orm/read/generator"))
+            from graph_models import graph_models
+
             identities = storage_header(args.reader.resolve(), metadata, args.output)
             for filename, code in graph_models(metadata, identities):
                 target = args.output / filename

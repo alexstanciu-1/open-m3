@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory(prefix="om3-save-") as directory:
         assert rejected.returncode and "App.Invoices.Items.Quanity" in rejected.stderr and not invalid_output.exists()
         # Both selectors must use the same prepared invoice occurrence, including the nested item mask.
         sys.path.insert(0, str(sample))
-        from save_selectors import compile_selection
+        from write.generator.save_selectors import compile_selection
         definitions = [json.loads(path.read_text()) for path in (sample / "model").glob("*.json")]
         types = {model["name"]: model for model in definitions}
         probe = work / "app-selector.phs"

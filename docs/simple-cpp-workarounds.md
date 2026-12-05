@@ -19,7 +19,7 @@ yet interpret.
 
 On `v0.2/develop-php` at `668d88ad8`, passing a `vector<string>` directly
 to `json_encode` failed preparation with “Unsupported first argument type for
-json_encode”. In [invoice_write_plan.phs](../samples/invoice/app/invoice_write_plan.phs),
+json_encode”. In [invoice_write_plan.phs](../samples/invoice/write/runtime/invoice_write_plan.phs),
 `add_write_row` builds the grouping key from the operation and length-prefixed
 field names. If the PHP flavor gains typed vector encoding, compile a direct
 `json_encode($fields)` call and rerun the mixed-patch grouping check before
@@ -30,7 +30,7 @@ simplifying that key.
 On `v0.2/develop-php` at `668d88ad8`, appending a nullable string field directly
 to a dynamic list (`$bindings[] = $item->UnitPrice`) lowers to an unconditional
 `.value()` and throws `carrier_no_value` for NULL. The expected list element
-is boxed null. [invoice_writes.phs](../samples/invoice/app/invoice_writes.phs) uses
+is boxed null. [invoice_writes.phs](../samples/invoice/write/runtime/invoice_writes.phs) uses
 `resolved_text_binding` in `insert_invoice_graph` to box null explicitly.
 After a compiler fix, retain the required-field check, retest direct boxing, and rerun the native
 db_save integration test, which checks NULL prices alongside non-null quantities.
@@ -49,7 +49,7 @@ note still belongs to the expected invoice.
 
 The writer generator also reproduced this on `8c9b1a5ad`: assigning
 `$schema->tables[$key]->pair_key` reports the same writable-storage error.
-`samples/invoice/write_projection.py::writer_files` retains a named local for
+`samples/invoice/write/generator/write_projection.py::writer_files` retains a named local for
 each generated delete table and assigns its junction key through that local.
 After an upstream fix, regenerate using the indexed assignment and rerun
 the customer and invoice delete tests.
@@ -65,7 +65,7 @@ the selected-root retry case when indexed receivers become writable.
 On `v0.2/develop-php` at `668d88ad8`, a parameter declared
 `vector<int>|vector<InvoiceData>` reports “Union requires two distinct required
 classes with a common class base”. The desired call accepts either collection
-under the same method name. In [invoice_writes.phs](../samples/invoice/app/invoice_writes.phs),
+under the same method name. In [invoice_writes.phs](../samples/invoice/write/runtime/invoice_writes.phs),
 `Orm::db_delete_objects` extracts persistent IDs and delegates to
 `Orm::db_delete`. Once the compiler accepts vector unions or typed method
 overloads, put both forms under `db_delete` and rerun the MariaDB delete tests.
@@ -75,7 +75,7 @@ overloads, put both forms under `db_delete` and rerun the MariaDB delete tests.
 On `v0.2/develop-php` at `668d88ad8`, declaring `hash<?string,string>`
 reports “Unavailable runtime specialization: hash<nullable<string>,string>”.
 An item patch needs a map that distinguishes omitted fields from explicit SQL
-NULL. In [item_edits.phs](../samples/invoice/app/item_edits.phs),
+NULL. In [item_edits.phs](../samples/invoice/write/runtime/item_edits.phs),
 `InvoiceItemPatch::set_field` wraps the nullable string in `ItemFieldValue`. When
 the specialization is available, store nullable values directly and rerun the
 owned-item save test for omitted fields and explicit NULL.
@@ -139,17 +139,17 @@ On v0.2 revision `2f4c1b4fd`, passing a writable field such as
 `$item->bind_fields($model->item, $this->bindings)` to a `dynamic &$values`
 parameter reports “Reference argument requires stable variable storage: a named
 local or parameter”. The intended operation appends to the same batch buffer.
-`samples/invoice/write_projection.py::binders` generates a
+`samples/invoice/write/generator/write_projection.py::binders` generates a
 binder taking an `InvoiceInsertBatch` handle. It appends to the handle's values
-field in `samples/invoice/app/invoice_writes.phs::InvoiceInsertBatch`.
+field in `samples/invoice/write/runtime/invoice_writes.phs::InvoiceInsertBatch`.
 When field references are supported, retest passing the buffer directly through
 two successive 500-row batches before considering a narrower binder signature.
 
 On `f8d641d09` the same reference restriction applies to
 `InvoiceItemWriteFields::bulk($pending, $this->owners, $fields)` with a
 `vector<int> &$owners` parameter. The owner vector is read-only during binding.
-`samples/invoice/write_projection.py::bulk_item_binder` emits a by-value
-parameter, used by `samples/invoice/app/invoice_writes.phs::AuthoredItemInserts::flush`.
+`samples/invoice/write/generator/write_projection.py::bulk_item_binder` emits a by-value
+parameter, used by `samples/invoice/write/runtime/invoice_writes.phs::AuthoredItemInserts::flush`.
 When scoped borrowing of fields is supported, regenerate with a borrowed owner
 vector and retest a full batch followed by a single-item tail.
 
@@ -167,7 +167,7 @@ gain from borrowing both inputs. The existing signatures remain in use.
 On v0.2 revision `2f4c1b4fd`, the PHP-flavor field declaration
 `public ?Omi\OpenM3\InvoiceProject\Invoice $source;` reports “Expected variable
 name”. The desired field holds an optional generated invoice. In
-`samples/invoice/app/invoice_data.phs::InvoiceData`, a file-local type import
+`samples/invoice/write/runtime/invoice_data.phs::InvoiceData`, a file-local type import
 lets the field use `?AuthoredInvoice`. After upstream qualified type parsing
 changes, compile the fully qualified declaration and rerun the generated graph
 rollback and identity tests before simplifying the import.
@@ -185,7 +185,7 @@ Direct mysqli and mysqli_stmt properties on these two classes also emit
 `::::scpp::mysqli` and `::::scpp::mysqli_stmt`, rejected by Clang. Each
 object retains its handle in a typed closure until native fields compile.
 On the provider pin `8c9b1a5ad`, `OpenM3QuerySession` in
-`modules/query/provider/runtime.phs` uses the same connection closure and
+`modules/orm/read/runtime/query.phs` uses the same connection closure and
 `SaveStatement` holder for its single cached read statement. When direct
 handle fields are available, retest connection switching, result ownership
 and eviction with the invoice provider regression before simplifying these fields.
@@ -206,7 +206,7 @@ On Simple C++ `8c9b1a5ad` with the experimental typed mysqli publication,
 `db_read_one_int_string($stmt, $id, $item->Number)` fails in a generated
 PHP companion with “Reference argument requires stable variable storage: a
 named local or parameter”. The desired destination is the public string field.
-`ProviderPlan::body` in `modules/query/provider/plan.phs` supplies named
+`ProviderPlan::body` in `modules/orm/read/generator/query/plan.phs` supplies named
 integer and string locals, then initializes the invoice fields after a hit.
 If mutable field arguments become supported, rerun the invoice provider
 regression with the property argument and benchmark it against the locals.
@@ -217,7 +217,7 @@ The optional invoice Id also needs a conversion from the non-null integer.
 On Simple C++ `8c9b1a5ad`, a method parameter declared as
 `string $items_mode = Orm::MERGE` fails with `Parameter defaults require literals`.
 The typed string constant works in method bodies and at call sites. In
-`samples/invoice/app/invoice_writes.phs`, both `Orm::db_save` and
+`samples/invoice/write/runtime/invoice_writes.phs`, both `Orm::db_save` and
 `OrmTransaction::db_save` use the equivalent literal `"merge"` in their
 signatures. When named constants become valid defaults, substitute `Orm::MERGE`
 in both signatures and rerun `samples/invoice/tests/check_db_save.py` to verify
@@ -232,7 +232,7 @@ mysqli_batch with three items and call `execute_batch`. In
 `mysql_stmt_free_result` returns 1 and sets statement errno 5025 ("Statement
 has no result set"). The runtime propagates the cleanup failure before issuing
 the bulk write. The expected result is three generated item/owner pairs.
-The affected OpenM3 call is `samples/invoice/app/invoice_writes.phs::AuthoredItemInserts::flush`.
+The affected OpenM3 call is `samples/invoice/write/runtime/invoice_writes.phs::AuthoredItemInserts::flush`.
 Rollback left invoice, item, note and recipient tables empty.
 
 For diagnosis only, an isolated copy of that runtime treated errno 5025 on
@@ -248,7 +248,7 @@ Resolved in the [upstream fix](https://github.com/alexstanciu-1/simplecpp/commit
 At `5524a021e`, calling `$run->consume($index, $this, $row)` inside an
 `OpenM3GraphStep` method fails with “Owning this values for classes are deferred”.
 The consumer needs the live step handle for its relationship layout. In
-`modules/query/provider/graph_runtime.phs`, `openm3_consume_batch` accepts the
+`modules/orm/read/runtime/graph.phs`, `openm3_consume_batch` accepts the
 step handle explicitly and consumes either typed cursor through EOF. Retest the direct
 method call when owning class receivers are supported. The loop may then move
 onto the step while retaining cursor cleanup before rollback.
@@ -262,10 +262,10 @@ InvoiceSaveSelection member. The intended result is a nonnull selection.
 The writer initializes from the cached default and overrides it after an explicit
 null check. Retest the original expression on the next compiler update and
 restore it when both omitted and explicit selectors pass the writer suite.
-[Save entry point](../samples/invoice/app/invoice_writes.phs)
+[Save entry point](../samples/invoice/write/runtime/invoice_writes.phs)
 
 On `3f6c46ad9`, `InvoiceSaveSelection::__construct` in
-[load_models.phs](../samples/invoice/app/load_models.phs) also rejects
+[writer_model.phs](../samples/invoice/write/runtime/writer_model.phs) also rejects
 `$root_fields ?? new SaveFieldMask($unrestricted, [])` with that diagnostic.
 The optional mask and fallback refer to the same class. An empty vector
 parameter default (`vector<int> $root_words = []`) also fails with “Parameter
@@ -303,7 +303,7 @@ On `v0.2/develop-php` at `4a07064f0`, using
 `PendingCustomers::write` failed preparation with “Unknown function: min”.
 The writer caps the exclusive end at the record count with an integer
 comparison. When the PHP flavor supports the two-integer minimum, restore
-the expression and verify the final short batch. [Batch calculation](../samples/invoice/app/invoice_writes.phs)
+the expression and verify the final short batch. [Batch calculation](../samples/invoice/write/runtime/invoice_writes.phs)
 
 ## Rebuilding tools after application source generation
 
@@ -321,7 +321,7 @@ restore direct manifest builds and keep staging only for the historical typed-pa
 At the OpenM3 pin `3f6c46ad9`, `parse php` accepts `return App::{*};`.
 It rejects `return App::*;` with “Expected identifier” and `return *;` with
 “Expected variable name”. OpenM3 writer declarations accept all three forms.
-`selector_input` in [save_selectors.py](../samples/invoice/save_selectors.py)
+`selector_input` in [save_selectors.py](../samples/invoice/write/generator/save_selectors.py)
 supplies the declared entry type and outer braces for shorthand before calling
 the compiler. Fields, nesting and wildcards still pass through its selector
 parser. If upstream adds entry-relative selector parsing, retest the three
@@ -342,14 +342,14 @@ support and replace the helper once `reader/tests/table_paths.py` passes.
 At Simple C++ `3f6c46ad9`, a fluent selector setter declared to return the
 selector and ending in `return $this;` failed to compile. The expected
 result is the same selector instance. In
-`samples/invoice/app/load_models.phs::InvoiceSaveSelection::set_owned_mask`
-the setter returns void, and `samples/invoice/save_selectors.py` emits a
+`samples/invoice/write/runtime/writer_model.phs::InvoiceSaveSelection::set_owned_mask`
+the setter returns void, and `samples/invoice/write/generator/save_selectors.py` emits a
 separate call after construction. Retest a chained setter before folding
 these calls into selector construction.
 
 At the same revision, passing `$commit ? $row->allocated : null` to
 `orm_finish_insert(?int)` failed type checking. The expected argument is a
-nullable identity. In `samples/invoice/owned_projection.py::bind_method`
+nullable identity. In `samples/invoice/write/generator/owned_projection.py::bind_method`
 the emitted commit callback calls the setter separately in each branch.
 Retest the conditional argument with the native compiler and the rollback
 and retry case before simplifying the callback.

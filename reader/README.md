@@ -32,7 +32,7 @@ From the repository root, build both tools against the pinned compiler and regis
 
 ```sh
 python3 reader/build.py "$SCPP_ROOT" /tmp/openm3-model-build
-python3 modules/query/provider/build.py "$SCPP_ROOT" /tmp/openm3-provider-build
+python3 modules/orm/read/generator/query/build.py "$SCPP_ROOT" /tmp/openm3-provider-build
 export SCPP_SOURCE_GENERATORS='{"openm3.models":"/tmp/openm3-model-build/openm3-modelgen"}'
 export SCPP_EXPRESSION_PROVIDERS='{"openm3.orm":{"executable":"/tmp/openm3-provider-build/openm3-query-provider"}}'
 python3 reader/diagnostics.py php8.5 "$SCPP_ROOT/compiler/main.php" build module.json \
@@ -161,8 +161,12 @@ directory and compares its output with the JSON-backed invoice sample.
 
 ## Saving the generated invoice graph
 
-Writer regeneration reads the authored definitions, resolves occurrence rules with the model reader,
-and emits typed scalar binders and prepared writer records. After editing an authored model, refresh the checked-in
+The invoice model generator resolves storage once for reads and writes. The scripts in
+`samples/invoice/write/generator/` emit typed binders, prepared writer records and save-selector masks.
+The invoice save operations and cached writer metadata live in `samples/invoice/write/runtime/`.
+Reusable graph deletion lives in `modules/orm/write/runtime/`.
+
+After editing an authored model, refresh the checked-in
 inputs and rebuild the invoice application. Use `--check` to verify regeneration.
 
 ```sh

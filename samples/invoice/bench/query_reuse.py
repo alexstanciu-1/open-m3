@@ -13,7 +13,7 @@ from temporary_db import temporary_db
 
 here = Path(__file__).resolve().parent
 repo = here.parents[2]
-runtime = Path("modules/query/provider/runtime.phs")
+runtime = Path("modules/orm/read/runtime/query.phs")
 
 
 def build_pair(work, compiler, provider, baseline, typed_provider):

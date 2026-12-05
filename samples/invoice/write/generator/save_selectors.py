@@ -5,8 +5,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from write_projection import scalar_type, relation_kind, literal
-from owned_projection import owned_properties, nested_lists
+from .write_projection import scalar_type, relation_kind, literal
+from .owned_projection import owned_properties, nested_lists
 
 
 def resolve_fields(source, fields, models, root, prefix):

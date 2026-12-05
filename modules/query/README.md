@@ -219,7 +219,7 @@ test "$(git -C "$SCPP_ROOT" rev-parse HEAD)" = "$(cat simplecpp.rev)" &&
   (cd "$SCPP_ROOT" && cmake --preset default -DSCPP_ENABLE_PROCESS=ON -DSCPP_ENABLE_IO=ON -DSCPP_ENABLE_NUMERIC=ON -DSCPP_ENABLE_JSON=ON -DSCPP_ENABLE_FILESYSTEM=ON -DSCPP_ENABLE_MYSQLI=ON &&
    cmake --build --preset default --target scpp_process scpp_io scpp_json scpp_filesystem scpp_mysqli scpp_runtime scpp_layout_facts) &&
   python3 reader/build.py "$SCPP_ROOT" /tmp/openm3-model-build &&
-  python3 modules/query/provider/build.py "$SCPP_ROOT" /tmp/openm3-provider
+  python3 modules/orm/read/generator/query/build.py "$SCPP_ROOT" /tmp/openm3-provider
 export SCPP_SOURCE_GENERATORS='{"openm3.models":"/tmp/openm3-model-build/openm3-modelgen"}'
 export SCPP_EXPRESSION_PROVIDERS='{"openm3.orm":{"executable":"/tmp/openm3-provider/openm3-query-provider"}}'
 ```
@@ -432,7 +432,7 @@ capture 1 and the item step binds capture 0 after its owner IDs.
 The model build (`reader/generate.py --storage`) emits one `<Model>.graph.phs` source per mapped model,
 containing its typed decoder and identity map. Each graph adapter reserves 16 identities on construction.
 The root adapter is allocated per execution, and related adapters are created when needed. Include those sources
-and `modules/query/provider/graph_runtime.phs` in the application manifest.
+and `modules/orm/read/runtime/graph.phs` in the application manifest.
 Each graph companion supplies capture values, a fresh root adapter and a compiled
 descriptor. The descriptor contains the root occurrence, SQL fragments, bind
 positions, scalar slots, owner columns and attachment instructions. Its exact

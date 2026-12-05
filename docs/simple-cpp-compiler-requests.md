@@ -8,7 +8,7 @@
 | 2 | Typed operations by reflected slot and discovery of concrete descendant types | Prepare a polymorphic relationship once and hydrate it without per-row name lookup. See requests 2 and 4 below. |
 
 
-Simple C++ `6f41cceb5` delivered borrowed owner-ID slices with trailing scalar values. The graph reader uses a connection-local cached statement for each resident SQL shape and width. Its invoice regression changes the owner IDs and filter values and checks that the full and tail batches reuse both statements. [Graph executor](../modules/query/provider/graph_runtime.phs) · [Invoice regression](../samples/invoice/tests/query/provider/main.phs)
+Simple C++ `6f41cceb5` delivered borrowed owner-ID slices with trailing scalar values. The graph reader uses a connection-local cached statement for each resident SQL shape and width. Its invoice regression changes the owner IDs and filter values and checks that the full and tail batches reuse both statements. [Graph executor](../modules/orm/read/runtime/graph.phs) · [Invoice regression](../samples/invoice/tests/query/provider/main.phs)
 
 The OpenM3 pin `7fc9accb5` includes typed hash `reserve(expected_entries)`. The hint covers the total live entries and the lookup index. Choosing bounded estimates for filtered collections is now reader work. See the [public API experiment](../samples/invoice/bench/qquery/README.md#published-hash-reservation).
 
@@ -86,4 +86,4 @@ graph reader can use this in a separate change and fall back to SQL when status
 is unavailable. Test explicit BEGIN, COMMIT, ROLLBACK, autocommit changes and
 connection replacement, including changes made outside the ORM.
 
-[Native consumer](../samples/invoice/app/invoice_reader.hpp) · [Compiled graph reader](../modules/query/provider/graph_runtime.phs)
+[Native consumer](../samples/invoice/app/invoice_reader.hpp) · [Compiled graph reader](../modules/orm/read/runtime/graph.phs)

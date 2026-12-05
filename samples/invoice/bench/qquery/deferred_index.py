@@ -73,7 +73,7 @@ def configure(app, originals, mode):
 
 def paths(app):
     return [app / name for name in ("Invoice.graph.phs", "InvoiceItem.graph.phs", "Customer.graph.phs",
-                                    "modules/query/provider/graph_runtime.phs")]
+                                    "modules/orm/read/runtime/graph.phs")]
 
 
 def main():

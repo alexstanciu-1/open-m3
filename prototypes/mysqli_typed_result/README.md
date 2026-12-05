@@ -25,12 +25,12 @@ git -C "$TYPED" apply "$PWD/prototypes/mysqli_typed_result/simplecpp-8c9b1a5ad.p
 for compiler in "$STOCK" "$TYPED"; do
     (cd "$compiler" && cmake --preset default -DSCPP_ENABLE_JSON=ON -DSCPP_ENABLE_FILESYSTEM=ON -DSCPP_ENABLE_MYSQLI=ON && cmake --build --preset default)
 done
-python3 modules/query/provider/build.py "$STOCK" /tmp/provider-stock
-python3 modules/query/provider/build.py "$TYPED" /tmp/provider-typed
+python3 modules/orm/read/generator/query/build.py "$STOCK" /tmp/provider-stock
+python3 modules/orm/read/generator/query/build.py "$TYPED" /tmp/provider-typed
 python3 -B samples/invoice/tests/query/provider/check.py "$STOCK" /tmp/provider-stock/openm3-query-provider
 python3 -B samples/invoice/tests/query/provider/check.py "$TYPED" /tmp/provider-typed/openm3-query-provider
 python3 -B samples/invoice/bench/query_reuse.py "$TYPED" /tmp/provider-stock/openm3-query-provider \
-    modules/query/provider/runtime.phs --typed-provider /tmp/provider-typed/openm3-query-provider --pairs 24 --reads 5000
+    modules/orm/read/runtime/query.phs --typed-provider /tmp/provider-typed/openm3-query-provider --pairs 24 --reads 5000
 ```
 
 The benchmark compiles both applications against the patched runtime, using

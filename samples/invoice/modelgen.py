@@ -5,11 +5,12 @@ import sys
 
 sample = Path(__file__).resolve().parent
 sys.path.insert(0, str(sample.parents[1] / "reader"))
+sys.path.insert(0, str(sample.parents[1] / "modules/orm/read/generator"))
 from generate import generate, storage_rows
 from graph_models import graph_models
-from save_selectors import catalog
-from owned_projection import owned_adapters
-from write_projection import writer_files
+from write.generator.save_selectors import catalog
+from write.generator.owned_projection import owned_adapters
+from write.generator.write_projection import writer_files
 
 
 def configured_storage():

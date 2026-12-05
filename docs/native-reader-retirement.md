@@ -12,7 +12,7 @@ Historical audit of OpenM3 `3e081f4` with Simple C++ pinned at `4a07064f0`. The 
 | [InvoiceReader sample](../samples/invoice/app/invoice_reader.hpp) | Publicly documented C++ facade taking a connection, query string and positional arguments. Its only in-tree caller is the [native database regression](../samples/invoice/tests/query/invoice_reader.cpp). | Move the regression cases to compiled reads. Decide explicitly whether the runtime string API remains a supported product feature before retiring its documentation. External callers are unknown. |
 | [Native invoice benchmark](../samples/invoice/bench/read.cpp) | Uses the junction decoder and statement wrapper directly for the direct/prepared comparison. Their includes bring in the other reader headers. | Freeze benchmark support under the benchmark and give it an independent build target. Preserve SQL, fixture, transaction scope and driver modes for historical comparisons. |
 
-The [build script](../samples/invoice/tests/query/read_plan.py) wires all three together. The compiled invoice provider, Hotel reader and writer have no include dependency on those headers. The generated reflection and storage headers have independent consumers, including the [generation regression](../reader/check.py). The provider's [Simple C++ pipe host](../modules/query/provider/pipe.phs) is a separate build-time component.
+The [build script](../samples/invoice/tests/query/read_plan.py) wires all three together. The compiled invoice provider, Hotel reader and writer have no include dependency on those headers. The generated reflection and storage headers have independent consumers, including the [generation regression](../reader/check.py). The provider's [Simple C++ pipe host](../modules/orm/read/generator/query/pipe.phs) is a separate build-time component.
 
 ## Behavior to carry forward
 
@@ -47,11 +47,11 @@ At the audit revision, protocol probes against the retained invoice provider acc
 - `Invoices.{Number WHERE DeliveryNote IS NULL}` — relationship used as a null predicate.
 - `Invoices.{Number WHERE Number='A' OR Number='can''t' LIMIT 0,1}` — scalar literal in a flat comparison.
 
-For a selected filtered note, an empty join tells the caller that the selection returned no match. It cannot establish whether an unfiltered note exists. The native facade exposes this distinction through selection metadata and the nullable object. [Native assertions](../samples/invoice/tests/query/invoice_reader.cpp) · [Graph planner](../modules/query/provider/graph.phs) · [Generated invoice adapter](../samples/invoice/generated/Invoice.graph.phs)
+For a selected filtered note, an empty join tells the caller that the selection returned no match. It cannot establish whether an unfiltered note exists. The native facade exposes this distinction through selection metadata and the nullable object. [Native assertions](../samples/invoice/tests/query/invoice_reader.cpp) · [Graph planner](../modules/orm/read/generator/query/graph.phs) · [Generated invoice adapter](../samples/invoice/generated/Invoice.graph.phs)
 
 ## Handoff to Simple C++
 
-Simple C++ delivered typed streaming cursors for direct SELECTs at `433ea63a5`. OpenM3 now opens the cursor on the connection using the compiled output layout. Flat and graph model reads reuse their prepared-path hydration code. The invoice provider tests exercise long strings with embedded NULs and connection reuse after a required-NULL failure. [Reader runtime](../modules/query/provider/runtime.phs)
+Simple C++ delivered typed streaming cursors for direct SELECTs at `433ea63a5`. OpenM3 now opens the cursor on the connection using the compiled output layout. Flat and graph model reads reuse their prepared-path hydration code. The invoice provider tests exercise long strings with embedded NULs and connection reuse after a required-NULL failure. [Reader runtime](../modules/orm/read/runtime/query.phs)
 
 Simple C++ delivered synchronous prepared execution with a borrowed integer-vector slice and trailing scalar binds at `6f41cceb5`. Compiled child reads now pass their owner IDs, offset and count straight to the driver. A 501-owner fixture exercises the short final batch and changes IDs and filter values on cached statements. Prepared typed cursors and connector transaction status already ship. OpenM3 can adopt the status API locally with its unknown-state fallback. [Existing compiler requests](simple-cpp-compiler-requests.md)
 

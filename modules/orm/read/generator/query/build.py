@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 
-repo = Path(__file__).resolve().parents[3]
+repo = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(repo / "tools"))
 from tool_project import tool_project
 

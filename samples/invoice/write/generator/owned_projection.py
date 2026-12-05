@@ -1,5 +1,5 @@
 """Generate typed graph access for owned records and their nested collections."""
-from write_projection import literal, scalar_type, source_value
+from .write_projection import literal, scalar_type, source_value
 
 
 def owned_properties(app, models, fresh=False):
